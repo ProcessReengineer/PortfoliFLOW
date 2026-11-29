@@ -31,6 +31,8 @@ Coverage
 * CW-09: the shared guards — every writer refuses a closed case and bumps
   ``updated_at`` on an open one; a waiting case is writable.
 * CW-10: cross-tenant invisibility (RLS smoke).
+* CW-11: a ``reading_excerpt`` (ADR-0141) — no attachment, the payload by
+  value and hashed, kept by ``via="keep"`` only, referenced by a snapshot.
 """
 
 from __future__ import annotations
@@ -60,6 +62,7 @@ from core.repositories import (
     tenant_context,
 )
 from core.repositories.case_repository import CaseRepository
+from core.repositories.case_snapshot import build_file_snapshot, snapshot_kept_refs
 from core.repositories.case_working_file_repository import (
     CaseConversationRepository,
     CaseDecisionRepository,
@@ -875,3 +878,77 @@ async def test_cw10_cross_tenant_invisibility(app_engine: AsyncEngine, seed_tena
         # A write aimed at another tenant's thread finds nothing.
         with pytest.raises(CaseWorkingFileInvalid):
             await repo.update(thread.id, now=_T2, prose="x")
+
+
+# ---------------------------------------------------------------------------
+# CW-11: a reading excerpt
+# ---------------------------------------------------------------------------
+
+
+_READING_EXCERPT = {
+    "passage": "We expect to call a further 8–10% of commitments before the end of Q1 2027.",
+    "page": 4,
+    "filename": "Nordlicht_II_Q3_2026_Quarterly_Report.pdf",
+    "document_date": "2026-09-30",
+    "document_type": "quarterly_report",
+    "document_type_label": "Quarterly report",
+    "reading_number": 47,
+}
+
+
+async def test_cw11_a_reading_excerpt_is_kept_by_keep_only(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    """ADR-0141 §1–§2: no attachment, the payload by value, ``via="keep"`` only."""
+    tenant_id = await seed_tenant("CW-11")
+    user_id = await _seed_user(app_engine, tenant_id, "pm@cw11.example")
+    case = await _open_case(app_engine, tenant_id, user_id)
+
+    async with tenant_context(app_engine, tenant_id) as session:
+        repo = CaseKeptRepository(session)
+        kept = await repo.keep(
+            case.id,
+            artifact="reading_excerpt",
+            payload=dict(_READING_EXCERPT),
+            kept_by=user_id,
+            via="keep",
+            now=_T1,
+            caption="Call outlook",
+        )
+        assert kept.artifact == "reading_excerpt" and kept.via == "keep"
+        assert kept.attachment_id is None
+        assert kept.payload == _READING_EXCERPT
+        assert kept.payload_sha256 == kept_payload_sha256(_READING_EXCERPT)
+
+        for via in ("shirley", "proposal"):
+            with pytest.raises(CaseWorkingFileInvalid) as refused:
+                await repo.keep(
+                    case.id,
+                    artifact="reading_excerpt",
+                    payload=dict(_READING_EXCERPT),
+                    kept_by=user_id,
+                    via=via,
+                    now=_T2,
+                )
+            assert refused.value.field == "via"
+        with pytest.raises(CaseWorkingFileInvalid) as attached:
+            await repo.keep(
+                case.id,
+                artifact="reading_excerpt",
+                payload=dict(_READING_EXCERPT),
+                kept_by=user_id,
+                via="keep",
+                now=_T2,
+                attachment_id=kept.id,
+            )
+        assert attached.value.field == "attachment_id"
+        # The refusals wrote nothing: the one kept row stands alone.
+        assert [k.id for k in await repo.list_for_case(case.id)] == [kept.id]
+
+        # A snapshot references the row by id and hash — never by value.
+        snapshot = await build_file_snapshot(session, case.id)
+    refs = {ref["kept_id"]: ref for ref in snapshot_kept_refs(snapshot)}
+    ref = refs[str(kept.id)]
+    assert ref["artifact"] == "reading_excerpt"
+    assert ref["payload_sha256"] == kept.payload_sha256
+    assert "payload" not in ref

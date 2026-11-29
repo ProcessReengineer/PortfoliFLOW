@@ -9,7 +9,8 @@ Layers, mirroring ``tests/assistants/test_case_tools.py``:
    own loop-local engine from the context URL, exactly the production path:
    the five kinds (CA-01…05), every refusal with nothing written (CA-06), a
    waiting case takes the write and stays waiting (CA-07), another tenant's
-   case is unknown (CA-08).
+   case is unknown (CA-08), no kind for a ``reading_excerpt`` (CA-12,
+   ADR-0141 §2).
 2. **No database** — the ADR-0022 lock on the real tool (CA-09), the
    registry at twenty-three with the description carrying the behaviour (CA-10),
    and the core's ``case_write`` side channel (CA-11).
@@ -42,6 +43,7 @@ from core.repositories.case_repository import CaseDTO, CaseRepository
 from core.repositories.case_working_file_repository import (
     CaseConversationRepository,
     CaseFigureRepository,
+    CaseKeptRepository,
     CasePointRepository,
     CaseThreadRepository,
 )
@@ -681,3 +683,28 @@ async def test_ca11_the_core_turns_the_envelope_into_a_case_write_event(httpx_mo
     second = json.loads([r for r in httpx_mock.get_requests() if r.method == "POST"][1].content)
     tool_message = next(m for m in second["messages"] if m["role"] == "tool")
     assert tool_message["content"] == envelope["llm_response"]
+
+
+async def test_ca12_case_add_has_no_kind_for_a_reading_excerpt(
+    book: _Book, app_engine: AsyncEngine
+) -> None:
+    """CA-12 (ADR-0141 §2): Shirley never writes a ``reading_excerpt`` — no kind, no row."""
+    assert "reading_excerpt" not in case_tools._KINDS
+    AIServiceCore()
+    definition = next(
+        d["function"]
+        for d in get_tool_registry().get_tool_definitions()
+        if d["function"]["name"] == "case_add"
+    )
+    assert "reading_excerpt" not in definition["parameters"]["properties"]["kind"]["enum"]
+
+    _context(book.tenant_id, book.pm)
+    result = case_add(
+        book.open_number,
+        "reading_excerpt",
+        "We expect to call a further 8–10% of commitments before the end of Q1 2027.",
+    )
+    assert result == "kind must be one of figure, thread, point, conversation, prose."
+    async with tenant_context(app_engine, book.tenant_id, user_id=book.pm) as session:
+        assert await CaseKeptRepository(session).list_for_case(book.open_id) == []
+        assert await CaseFigureRepository(session).list_for_case(book.open_id) == []

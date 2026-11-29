@@ -81,6 +81,7 @@ _KEPT_ARTIFACTS: frozenset[str] = frozenset(
         "chart_snapshot",
         "document_excerpt",
         "generated_document",
+        "reading_excerpt",
     }
 )
 # The kept classes that address an attachment; for every other class
@@ -88,6 +89,8 @@ _KEPT_ARTIFACTS: frozenset[str] = frozenset(
 _ATTACHMENT_ARTIFACTS: frozenset[str] = frozenset({"document", "document_excerpt"})
 # The one kept class whose payload is edited in place (§9).
 _MUTABLE_PAYLOAD_ARTIFACT = "generated_document"
+# The one kept class only the PM's Keep writes (ADR-0141 §2).
+_KEEP_ONLY_ARTIFACT = "reading_excerpt"
 _KEPT_VIAS: frozenset[str] = frozenset({"keep", "shirley", "proposal"})
 _FIGURE_SOURCES: frozenset[str] = frozenset(
     {"book", "typed", "document", "kept", "conversation", "external"}
@@ -638,10 +641,11 @@ class CaseKeptRepository(_WorkingFileRepository):
 
         Args:
             case_id: The case.
-            artifact: One of the six kept classes of ADR-0138 §9.
+            artifact: One of the seven kept classes (ADR-0138 §9, ADR-0141 §1).
             payload: The class contract (opaque JSONB).
             kept_by: The user who kept (or accepted) it.
-            via: ``keep`` · ``shirley`` · ``proposal`` — the channel of §8.
+            via: ``keep`` · ``shirley`` · ``proposal`` — the channel of §8. A
+                ``reading_excerpt`` takes ``keep`` only (ADR-0141 §2).
             now: ``kept_at`` and the case's new ``updated_at``.
             thread_id: A live thread of this case, or ``None``.
             caption: Optional caption.
@@ -658,6 +662,8 @@ class CaseKeptRepository(_WorkingFileRepository):
         """
         _require_in(artifact, _KEPT_ARTIFACTS, "artifact")
         _require_in(via, _KEPT_VIAS, "via")
+        if artifact == _KEEP_ONLY_ARTIFACT and via != "keep":
+            raise _invalid(f"A kept {artifact!r} is written by Keep only.", "via")
         if not isinstance(payload, dict):
             raise _invalid("A kept payload must be a JSON object.", "payload")
         if artifact in _ATTACHMENT_ARTIFACTS and attachment_id is None:

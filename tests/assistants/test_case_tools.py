@@ -15,7 +15,9 @@ Layers, mirroring ``tests/assistants/test_analysis_tools.py``:
 2. **DB-backed** — each tool reads a seeded tenant end to end, building its
    own loop-local engine from the context URL, exactly the production path:
    ``list_cases`` (CT-04), ``get_case`` (CT-05), ``search_cases`` (CT-06), the
-   DMS boundary on the tool path (CT-07) and tenant isolation (CT-08).
+   DMS boundary on the tool path (CT-07), tenant isolation (CT-08) and a kept
+   reading excerpt — its passage searched, its file name not, its line in
+   ``get_case`` (CT-10, ADR-0141 §4/§5).
 
 The DB fixtures are defined locally (not imported from
 ``tests._db_fixtures``) so the autouse ``reset_schema`` there does not leak
@@ -55,6 +57,7 @@ from services.tools._tool_context import (
     clear_tool_data,
     set_tool_context,
 )
+import services.cases.file_text as file_text_module
 from services.tools.case_tools import get_case, list_cases, search_cases
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
@@ -426,3 +429,49 @@ async def test_ct08_another_tenants_cases_are_invisible(
     )
     assert search_cases("gated") == '0 matches for "gated"\nnone'
     assert list_cases(mine=True).startswith("There is no signed-in user in this context")
+
+
+async def test_ct10_search_cases_finds_a_kept_reading_passage(
+    book: _Book, app_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CT-10 (ADR-0141 §4/§5): the passage is found, the file name is not; ``get_case`` reads it.
+
+    The line is longer than the file text's line bound, so ``get_case`` is
+    read with the bound widened (P-RD-3b1 F-1, as FT-10).
+    """
+    async with tenant_context(app_engine, book.tenant_id, user_id=book.pm) as session:
+        case = await CaseRepository(session).get_by_number(book.open_theirs)
+        assert case is not None
+        await CaseKeptRepository(session).keep(
+            case.id,
+            artifact="reading_excerpt",
+            payload={
+                "passage": (
+                    "We expect to call a further 8–10% of commitments before the end of Q1 2027."
+                ),
+                "page": 4,
+                "filename": "Nordlicht_II_Q3_2026_Quarterly_Report.pdf",
+                "document_date": "2026-09-30",
+                "document_type": "quarterly_report",
+                "document_type_label": "Quarterly report",
+                "reading_number": 47,
+            },
+            kept_by=book.pm,
+            via="keep",
+            caption="Call outlook",
+            now=_T0 + timedelta(hours=1),
+        )
+    _context(book.tenant_id, book.pm)
+
+    found = search_cases("call a further")
+    assert found.splitlines()[0] == '1 match for "call a further"'
+    assert _badges(found) == [_badge(book.open_theirs)]
+    assert search_cases("Nordlicht_II_Q3") == '0 matches for "Nordlicht_II_Q3"\nnone'
+
+    monkeypatch.setattr(file_text_module, "LINE_CHARS", 400)
+    lines = [line.strip() for line in get_case(book.open_theirs).splitlines()]
+    assert (
+        "kept: reading excerpt · Call outlook · “We expect to call a further 8–10% of"
+        " commitments before the end of Q1 2027.” · as read, p. 4 ·"
+        " Nordlicht_II_Q3_2026_Quarterly_Report.pdf · R-0047"
+    ) in lines

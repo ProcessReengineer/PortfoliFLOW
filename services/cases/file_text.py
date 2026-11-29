@@ -46,7 +46,8 @@ the Watch Desk only through :class:`~services.cases.stand.StandContext` — the
 package guards (``tests/regression/test_cases_stand_reads_only.py``,
 ``tests/regression/test_watch_desk_single_resolution.py``) hold the package
 to that. It carries no kept payload beyond captions and an excerpt's passage
-— never a chart spec, never a document's bytes, a generated document as its
+— a reading excerpt's with *as read*, its page, file name and ``R-nnnn``
+(ADR-0141 §4) — never a chart spec, never a document's bytes, a generated document as its
 title and first line — no user id and no tenant id (users appear by name,
 resolved by the caller through :func:`file_user_ids`), and no finding
 payload beyond the subject and the band (D-CS-B-112).
@@ -524,12 +525,31 @@ def _render_question(
     return _section(_QUESTION_HEADINGS[_framing(case)], lines)
 
 
+def _as_read_parts(payload: Mapping[str, Any]) -> list[str]:
+    """A reading excerpt's provenance: *as read* with the page, the file name, ``R-nnnn``.
+
+    The three parts ADR-0141 §4 admits to the file text; the document type,
+    its label and the document date stay out.
+    """
+    page = payload.get("page")
+    has_page = isinstance(page, int) and not isinstance(page, bool)
+    number = payload.get("reading_number")
+    has_number = isinstance(number, int) and not isinstance(number, bool) and number > 0
+    return [
+        f"as read, p. {page}" if has_page else "as read",
+        _one_line(payload.get("filename")),
+        f"R-{number:04d}" if has_number else "",
+    ]
+
+
 def _kept_line(row: CaseKeptDTO) -> str:
     """One kept row as its caption line — never its payload beyond the caption.
 
-    An excerpt adds its quoted passage; a generated document reads as its
-    title and the first line of its body. A chart's spec, a document's bytes
-    and every other payload field stay out (D-CS-B-112).
+    An excerpt adds its quoted passage — a reading excerpt also *as read*,
+    the page, the file name and ``R-nnnn`` (ADR-0141 §4); a generated
+    document reads as its title and the first line of its body. A chart's
+    spec, a document's bytes and every other payload field stay out
+    (D-CS-B-112).
     """
     payload = row.payload if isinstance(row.payload, Mapping) else {}
     label = row.artifact.replace("_", " ")
@@ -541,6 +561,9 @@ def _kept_line(row: CaseKeptDTO) -> str:
     elif row.artifact == "document_excerpt":
         passage = _one_line(payload.get("passage"))
         parts = [label, caption, f"“{passage}”" if passage else ""]
+    elif row.artifact == "reading_excerpt":
+        passage = _one_line(payload.get("passage"))
+        parts = [label, caption, f"“{passage}”" if passage else "", *_as_read_parts(payload)]
     else:
         parts = [label, caption]
     return "kept: " + " · ".join(part for part in parts if part)

@@ -25,6 +25,9 @@ Coverage
 * FT-09: a stand that raises — in the composition, or on the database —
   reads *Where we stand: not available — …*, and the rest of the file follows
   (5a F-4, D-CS-B-120).
+* FT-10: a ``reading_excerpt`` reads its passage, *as read* with the page,
+  the file name and ``R-nnnn`` — never its type or document date (ADR-0141
+  §4); a line of a realistic passage is clipped at :data:`LINE_CHARS`.
 """
 
 from __future__ import annotations
@@ -591,3 +594,78 @@ async def test_ft09_a_failing_stand_never_fails_the_text(
     assert "Where we stand: not available — " in on_the_database
     assert "  Alpha NAV · not available · book (Alpha · NAV)" in on_the_database
     assert "Record" in _headings(on_the_database)
+
+
+# ---------------------------------------------------------------------------
+# FT-10
+# ---------------------------------------------------------------------------
+
+_READING_EXCERPT = {
+    "passage": "We expect to call a further 8–10% of commitments before the end of Q1 2027.",
+    "page": 4,
+    "filename": "Nordlicht_II_Q3_2026_Quarterly_Report.pdf",
+    "document_date": "2026-09-30",
+    "document_type": "quarterly_report",
+    "document_type_label": "Quarterly report",
+    "reading_number": 47,
+}
+
+#: FT-10's line in full — as the composition builds it, before the clip.
+READING_EXCERPT_LINE = (
+    "kept: reading excerpt · Call outlook · “We expect to call a further 8–10% of"
+    " commitments before the end of Q1 2027.” · as read, p. 4 ·"
+    " Nordlicht_II_Q3_2026_Quarterly_Report.pdf · R-0047"
+)
+
+
+async def test_ft10_a_reading_excerpt_reads_as_read_with_page_file_and_number(
+    app_engine: AsyncEngine, seed_tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FT-10 (ADR-0141 §4): *as read*, the page, the file name, ``R-nnnn`` — nothing else.
+
+    The full line is longer than :data:`LINE_CHARS`, so it is asserted with
+    the bound widened; at the real bound the clip cuts it before the file
+    name and the number (a finding of P-RD-3b1, F-1).
+    """
+    tenant_id, pm, _ = await _people(app_engine, seed_tenant, "FT 10")
+    async with tenant_context(app_engine, tenant_id, user_id=pm) as session:
+        case = await _open(session, pm, "Capital calls")
+        kept = CaseKeptRepository(session)
+        await kept.keep(
+            case.id,
+            artifact="reading_excerpt",
+            payload=dict(_READING_EXCERPT),
+            kept_by=pm,
+            via="keep",
+            caption="Call outlook",
+            now=_now(),
+        )
+        await kept.keep(
+            case.id,
+            artifact="reading_excerpt",
+            payload={**_READING_EXCERPT, "page": None, "reading_number": "47"},
+            kept_by=pm,
+            via="keep",
+            caption="Second look",
+            now=_now(),
+        )
+
+    clipped_text = await _render(app_engine, tenant_id, pm, case.id)
+    monkeypatch.setattr(file_text_module, "LINE_CHARS", 400)
+    text = await _render(app_engine, tenant_id, pm, case.id)
+
+    lines = [line.strip() for line in text.splitlines()]
+    assert READING_EXCERPT_LINE in lines
+    second = next(line for line in lines if "Second look" in line)
+    assert second == (
+        "kept: reading excerpt · Second look · “We expect to call a further 8–10% of"
+        " commitments before the end of Q1 2027.” · as read ·"
+        " Nordlicht_II_Q3_2026_Quarterly_Report.pdf"
+    )
+    for absent in ("Quarterly report", "quarterly_report", "2026-09-30"):
+        assert absent not in text, absent
+
+    # At the real bound the line is cut — the provenance after the passage is lost.
+    clipped = next(line for line in clipped_text.splitlines() if "Call outlook" in line)
+    assert len(clipped) == LINE_CHARS and clipped.endswith("…")
+    assert "R-0047" not in clipped_text

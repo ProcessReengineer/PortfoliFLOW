@@ -1096,6 +1096,18 @@ def _paragraphs(body: Any) -> list[str]:
     return [part.strip() for part in re.split(r"\n\s*\n", text) if part.strip()]
 
 
+def _reading_link(number: Any) -> tuple[str, str] | None:
+    """A reading's label ``R-nnnn`` and its address, or ``None`` without a usable number.
+
+    The number is a reference only (ADR-0141 §1): nothing here reads the
+    reading, so the address of a removed one answers with its identity and
+    removal (D-RD-2-14, D-RD-2-22).
+    """
+    if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+        return None
+    return f"R-{number:04d}", f"/assistants/readings/{number}"
+
+
 def _project_kept_payload(
     artifact: str,
     payload: dict[str, Any],
@@ -1106,8 +1118,11 @@ def _project_kept_payload(
 ) -> dict[str, Any]:
     """Project one artefact class's payload for ``_partials/cases_artifact.html``.
 
-    The one projection of the six classes, shared by a legacy pin in the
-    Record and a kept row in the file (D-CS-B-90): ``document`` — the
+    The one projection of the seven classes, shared by a legacy pin in the
+    Record and a kept row in the file (D-CS-B-90): ``reading_excerpt`` — the
+    passage as read, its page, the file name as text, the type's label, the
+    document date and the reading's label and address, from the payload
+    alone (ADR-0141 §3); ``document`` — the
     filename linking to the download endpoint and the human-legible size;
     ``scenario_snapshot`` — the frozen Planning Desk snapshot (ADR-0107 C5:
     the parameter chips, the four KPI pairs, the headroom *count*, the two
@@ -1148,6 +1163,19 @@ def _project_kept_payload(
             "passage": str(payload.get("passage") or ""),
             "page": page if isinstance(page, int) and not isinstance(page, bool) else None,
             "download_href": _attachment_href(case_id, attachment_id),
+        }
+    if artifact == "reading_excerpt":
+        page = payload.get("page")
+        document_date = _as_date(payload.get("document_date"))
+        link = _reading_link(payload.get("reading_number"))
+        return {
+            "passage": str(payload.get("passage") or ""),
+            "page": page if isinstance(page, int) and not isinstance(page, bool) else None,
+            "filename": str(payload.get("filename") or ""),
+            "type_label": str(payload.get("document_type_label") or ""),
+            "document_date": _day(document_date) if document_date is not None else "",
+            "reading_label": link[0] if link is not None else "",
+            "reading_href": link[1] if link is not None else "",
         }
     if artifact == "generated_document":
         sources = payload.get("sources")
@@ -2163,6 +2191,7 @@ _KEPT_FROM: dict[str, str] = {
     "chart_snapshot": "Shirley",
     "generated_document": "Shirley",
     "scenario_snapshot": "the Planning Desk",
+    "reading_excerpt": "the Reading Desk",
 }
 
 #: The kept classes that address an attachment; their chip names the document.
@@ -2208,7 +2237,8 @@ def _project_kept_row(
     """One kept row for ``_partials/cases_kept_row.html`` (D-CS-B-90, D-CS-B-97…99, D-CS-B-105).
 
     The head: a ``pf-src`` chip — *kept from Shirley · dd Mon* / *kept from
-    the Planning Desk · dd Mon*, *document · filename* for a document,
+    the Planning Desk · dd Mon* / *kept from the Reading Desk · dd Mon* (a
+    reading excerpt, ADR-0141), *document · filename* for a document,
     *document · filename, p. n* for an excerpt, *generated · Shirley · dd Mon*
     for a generated document — the caption (a generated document's title)
     and *kept by <name>*, then the actions right-aligned (D-CS-B-105):
@@ -2401,6 +2431,24 @@ async def _investment_names(
     return names
 
 
+def _reading_ref(source_ref: Any) -> dict[str, Any] | None:
+    """A kept finding's reference for the Figures block (ADR-0141 §6), or ``None``.
+
+    ``{label, href, page}`` from ``source_ref``'s ``reading_number`` and
+    ``page``; the file name it also names is not shown.
+    """
+    ref = source_ref if isinstance(source_ref, dict) else {}
+    link = _reading_link(ref.get("reading_number"))
+    if link is None:
+        return None
+    page = ref.get("page")
+    return {
+        "label": link[0],
+        "href": link[1],
+        "page": page if isinstance(page, int) and not isinstance(page, bool) else None,
+    }
+
+
 def _figure_as_of(raw: Any, *, is_book: bool) -> str:
     """A figure's as-of for display: a book date as ``dd Mon YYYY``, a typed one verbatim."""
     if raw is None or raw == "":
@@ -2423,7 +2471,9 @@ def _project_figure(
     applied at the freeze). An empty value is *pending* on a typed row and
     *not available* on a ``book`` row (the template words it). A ``book`` row
     of a closed case is frozen, not live, so its chip takes the stand block's
-    frozen tone.
+    frozen tone. A ``document`` row whose ``source_ref`` names a reading
+    carries ``reading_ref`` (ADR-0141 §6); a row of any other source carries
+    ``None``, whatever its ``source_ref`` holds.
     """
     source = str(_field(row, "source") or "")
     is_book = source == "book"
@@ -2447,6 +2497,7 @@ def _project_figure(
         "chip_css": tone,
         "chip_label": chip,
         "ref_label": ref_label,
+        "reading_ref": _reading_ref(_field(row, "source_ref")) if source == "document" else None,
         "note": str(_field(row, "note") or ""),
         "as_of": _figure_as_of(as_of, is_book=is_book),
         "is_book": is_book,

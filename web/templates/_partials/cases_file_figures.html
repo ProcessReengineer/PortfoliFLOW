@@ -30,7 +30,10 @@
 
    Context: case_id, csrf_token, is_mutable, stamp, figures — {figures:
    [{id, label, value, pending, source, editable_source, chip_css,
-   chip_label, ref_label, note, as_of, is_book, live}], empty, reveal,
+   chip_label, ref_label, reading_ref ({label, href, page} or none — a
+   `document` row kept from a reading shows "R-nnnn, p. n" in its chip, the
+   label linking to the reading, ADR-0141 §6), note, as_of, is_book, live}],
+   empty, reveal,
    investments: [{id, name, linked}], metrics: [{key, label}], sources:
    [{value, label}]}. #}
 {% set block = figures %}
@@ -75,7 +78,7 @@
                                 {% else %}
                                     <td class="pf-num"><input class="pf-input pf-input--num{% if row.pending %} is-pending{% endif %}" type="text" name="value_text" value="{{ row.value }}" form="{{ form_id }}" aria-label="Value" autocomplete="off" placeholder="pending" data-pf-cs="figure-value"></td>
                                     <td>
-                                        <span class="pf-src pf-src--{{ row.chip_css }}" data-pf-cs="figure-source">{{ row.chip_label }}</span>
+                                        <span class="pf-src pf-src--{{ row.chip_css }}" data-pf-cs="figure-source">{{ row.chip_label }}{% if row.reading_ref %} · <a class="pf-table__link" href="{{ row.reading_ref.href }}" data-pf-cs="figure-reading">{{ row.reading_ref.label }}</a>{% if row.reading_ref.page is not none %}, p. {{ row.reading_ref.page }}{% endif %}{% endif %}</span>
                                         {% if row.editable_source %}
                                             <select class="pf-select" name="source" form="{{ form_id }}" aria-label="Source"
                                                     hx-post="/api/cases/{{ case_id }}/figures/{{ row.id }}?rerender=1"
@@ -109,7 +112,7 @@
                             {% else %}
                                 <td>{{ row.label }}</td>
                                 <td class="pf-num{% if row.pending %} is-pending{% endif %}" data-pf-cs="figure-value">{% if not row.pending %}{{ row.value }}{% elif row.is_book %}not available{% else %}pending{% endif %}</td>
-                                <td><span class="pf-src pf-src--{{ row.chip_css }}" data-pf-cs="figure-source">{{ row.chip_label }}{% if row.ref_label %} · {{ row.ref_label }}{% endif %}</span>{% if row.note %} {{ row.note }}{% endif %}</td>
+                                <td><span class="pf-src pf-src--{{ row.chip_css }}" data-pf-cs="figure-source">{{ row.chip_label }}{% if row.ref_label %} · {{ row.ref_label }}{% endif %}{% if row.reading_ref %} · <a class="pf-table__link" href="{{ row.reading_ref.href }}" data-pf-cs="figure-reading">{{ row.reading_ref.label }}</a>{% if row.reading_ref.page is not none %}, p. {{ row.reading_ref.page }}{% endif %}{% endif %}</span>{% if row.note %} {{ row.note }}{% endif %}</td>
                                 <td>{{ row.as_of or "—" }}</td>
                             {% endif %}
                         </tr>

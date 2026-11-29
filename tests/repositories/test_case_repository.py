@@ -58,6 +58,9 @@ Coverage
   the waiting ones by ``wait_until``; a closed case absent (D-CS-B-92).
 * CR-20: ``get_by_number`` — a case by its number in the active tenant, any
   state; another tenant's number reads ``None`` (P-CS-5a, ``get_case``).
+* CR-21: ``search_working_file`` over a ``reading_excerpt`` (ADR-0141 §5) —
+  its passage is searched; its file name, type, date and number are not; a
+  removed row is not.
 
 Legacy record rows (``note``, ``pin``, ``decision_record``) are seeded through
 ``tests/_case_record_seed.py`` — no repository method writes them (D-CS-B-91).
@@ -1267,3 +1270,58 @@ async def test_cr20_get_by_number_reads_the_tenants_case_only(
         seen = await CaseRepository(session).get_by_number(1)
         assert seen is not None and seen.id == only_b.id
         assert await CaseRepository(session).get_by_number(second.case_number) is None
+
+
+# ---------------------------------------------------------------------------
+# CR-21: the search over a reading excerpt (ADR-0141 §5)
+# ---------------------------------------------------------------------------
+
+
+async def test_cr21_search_finds_a_reading_excerpts_passage_and_nothing_else_of_it(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    """CR-21: the passage is searched; file name, type, date and number are not."""
+    tenant_id = await seed_tenant("CR-21")
+    user_id = await _seed_user(app_engine, tenant_id, "pm@cr21.example")
+
+    async with tenant_context(app_engine, tenant_id) as session:
+        repo = CaseRepository(session)
+        case = await repo.create(
+            title="Capital calls", opened_by=user_id, opened_actor="pm", now=_T0
+        )
+        kept_repo = CaseKeptRepository(session)
+        kept = await kept_repo.keep(
+            case.id,
+            artifact="reading_excerpt",
+            payload={
+                "passage": (
+                    "We expect to call a further 8–10% of commitments before the end of Q1 2027."
+                ),
+                "page": 4,
+                "filename": "Nordlicht_II_Q3_2026_Quarterly_Report.pdf",
+                "document_date": "2026-09-30",
+                "document_type": "quarterly_report",
+                "document_type_label": "Quarterly report",
+                "reading_number": 47,
+            },
+            kept_by=user_id,
+            via="keep",
+            caption="Call outlook",
+            now=_T0 + timedelta(minutes=1),
+        )
+
+        async def hits(query: str) -> list:
+            return [x.id for x in await repo.search_working_file(query)]
+
+        assert await hits("call a further 8–10%") == [case.id]
+        for query in (
+            "Nordlicht_II_Q3",
+            "Quarterly report",
+            "quarterly_report",
+            "2026-09-30",
+            "R-0047",
+        ):
+            assert await hits(query) == [], query
+
+        await kept_repo.remove(kept.id, now=_T0 + timedelta(minutes=2))
+        assert await hits("call a further 8–10%") == []

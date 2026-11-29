@@ -94,6 +94,17 @@ survives the P-CS-3d restyle.
 * CS-H1-03 — a PDF opens inline, any other upload downloads.
 * CS-H1-04 — a package older than today carries its day.
 * CS-H1-06 — the bundle's stamps go to the rendered blocks only.
+* RD3b1-01 — a ``reading_excerpt`` renders its passage *as read* with its
+  provenance, from the payload alone: no Open, ``R-nnnn`` the link to the
+  reading (ADR-0141 §3, D-RD-3-15…17, D-RD-3-20).
+* RD3b1-02 — a ``document`` figure kept from a reading shows ``R-nnnn, p. n``
+  in its chip; another source hides it, the stored ``source_ref`` stays
+  (ADR-0141 §6, D-RD-3-18…20).
+* RD3b1-03 — File as … renders both after they were removed from the file
+  (ADR-0141 §8, D-CS-M-5).
+* RD3b1-04 — a closed case shows the figure's reference read-only.
+* RD3b1-05 — what is kept from a reading stays inert — the case page, the
+  frozen file and the list search (ADR-0141 §3).
 
 The file tests below (origin embed, timeline, legacy pins, composers, close,
 downloads) were the stand-alone detail page's; they now read the sub-surface
@@ -6490,3 +6501,321 @@ async def test_the_bundle_stamps_only_the_rendered_blocks(
     assert stamps == ["question", "stand", "threads"]  # ADR order, the rendered ones only
     updated = (await _case_now(app_engine, pm1, case.id)).updated_at.isoformat()
     assert f'id="cs-stamp-threads" value="{updated}"' in saved.text
+
+
+# ---------------------------------------------------------------------------
+# P-RD-3b1 — what is kept from a reading (ADR-0141; RD3b1-01 … RD3b1-05)
+# ---------------------------------------------------------------------------
+
+_READING_EXCERPT: dict[str, Any] = {
+    "passage": "We expect to call a further 8–10% of commitments before the end of Q1 2027.",
+    "page": 4,
+    "filename": "Nordlicht_II_Q3_2026_Quarterly_Report.pdf",
+    "document_date": "2026-09-30",
+    "document_type": "quarterly_report",
+    "document_type_label": "Quarterly report",
+    "reading_number": 47,
+}
+_READING_CITE = (
+    "as read, p. 4 · Nordlicht_II_Q3_2026_Quarterly_Report.pdf · Quarterly report"
+    " · 30 Sep 2026 · R-0047"
+)
+_READING_REF: dict[str, Any] = {
+    "reading_number": 47,
+    "filename": "Nordlicht_II_Q3_2026_Quarterly_Report.pdf",
+    "page": 7,
+}
+_READING_HREF = 'href="/assistants/readings/47"'
+
+
+async def _seed_reading_figure(
+    app_engine: AsyncEngine,
+    user_id: UUID,
+    case_id: UUID,
+    *,
+    source: str = "document",
+    source_ref: dict[str, Any] | None = None,
+    label: str = "NAV, investor's share",
+) -> CaseFigureDTO:
+    """A figure as Keep on a finding writes it (ADR-0141 §6), through the repository."""
+    return await _seed_figure(
+        app_engine,
+        user_id,
+        case_id,
+        label=label,
+        source=source,
+        value_text="41236000 EUR",
+        as_of="30 Sep 2026",
+        source_ref=source_ref,
+    )
+
+
+def _figure_row(markup: str, figure_id: UUID) -> str:
+    return cs_block(markup, "figure", id=f"cs-figure-{figure_id}")
+
+
+def _inline_text(markup: str, name: str) -> str:
+    """The visible text of one hooked element whose inline tags join without a gap.
+
+    ``cs_text`` turns each tag into a space, so ``<a>R-0047</a>, p. 7`` reads
+    ``R-0047 , p. 7``; this reads it as a browser shows it.
+    """
+    block = cs_block(markup, name)
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]*>", "", block))).strip()
+
+
+async def test_a_reading_excerpt_renders_as_read_with_its_provenance(
+    web_client: AsyncClient,
+    seeded_user: tuple[UUID, str, str],
+    app_engine: AsyncEngine,
+) -> None:
+    """RD3b1-01 (ADR-0141 §3): the passage, *as read* and its provenance — no reading is read."""
+    pm1, email, password = seeded_user
+    case = await _seed_case(app_engine, opened_by=pm1, title="Capital calls", opened_at=_T0)
+    thread = await _seed_thread(app_engine, pm1, case.id, title="Call outlook")
+    await _keep_row(
+        app_engine,
+        pm1,
+        case.id,
+        artifact="reading_excerpt",
+        payload=dict(_READING_EXCERPT),
+        caption="Call outlook",
+        thread_id=thread.id,
+    )
+    await _keep_row(
+        app_engine,
+        pm1,
+        case.id,
+        artifact="reading_excerpt",
+        payload={**_READING_EXCERPT, "page": None, "document_date": None, "reading_number": 0},
+        caption="Second look",
+        thread_id=thread.id,
+        hours=2,
+    )
+    await _login(web_client, email, password)
+    body = (await web_client.get(f"/api/cases/{case.id}", follow_redirects=False)).text
+    block = cs_block(_threads(body), "thread", id=f"cs-thread-{thread.id}")
+    first, second = cs_blocks(block, "kept", data_pf_cs_kind="reading_excerpt")
+
+    assert cs_count(first, "kept-fallback") == 0
+    assert "kept from the Reading Desk · 21 Jul" in cs_text(first)
+    assert cs_text(first, "kept-caption") == "Call outlook"
+    assert _READING_EXCERPT["passage"] in cs_text(first, "reading-quote")
+    assert cs_text(first, "reading-cite") == _READING_CITE
+    assert _READING_HREF in first
+    assert cs_text(first, "reading-link") == "R-0047"
+    assert "/attachments/" not in first
+    assert cs_count(first, "kept-open") == 0
+    assert cs_count(first, "kept-remove") == 1
+
+    assert cs_text(second, "reading-cite") == (
+        "as read · Nordlicht_II_Q3_2026_Quarterly_Report.pdf · Quarterly report"
+    )
+    assert cs_count(second, "reading-link") == 0
+    assert "/assistants/readings/" not in second
+
+
+async def test_a_document_figure_shows_its_reading_reference(
+    web_client: AsyncClient,
+    seeded_user: tuple[UUID, str, str],
+    app_engine: AsyncEngine,
+    fresh_superuser_engine: AsyncEngine,
+) -> None:
+    """RD3b1-02 (ADR-0141 §6, D-RD-3-18…20): ``R-nnnn, p. n`` beside a ``document`` chip only."""
+    pm1, email, password = seeded_user
+    case = await _seed_case(app_engine, opened_by=pm1, title="Kept findings", opened_at=_T0)
+    kept = await _seed_reading_figure(app_engine, pm1, case.id, source_ref=dict(_READING_REF))
+    no_page = await _seed_reading_figure(
+        app_engine, pm1, case.id, source_ref={**_READING_REF, "page": None}
+    )
+    typed_by_hand = await _seed_reading_figure(app_engine, pm1, case.id)
+    unusable = [
+        await _seed_reading_figure(
+            app_engine, pm1, case.id, source_ref={**_READING_REF, "reading_number": number}
+        )
+        for number in ("47", True, 0)
+    ]
+    typed = await _seed_reading_figure(
+        app_engine, pm1, case.id, source="typed", source_ref=dict(_READING_REF)
+    )
+    await _login(web_client, email, password)
+    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    body = (await web_client.get(f"/api/cases/{case.id}", follow_redirects=False)).text
+    block = cs_block(body, "block", data_pf_cs_name="figures")
+
+    row = _figure_row(block, kept.id)
+    assert _inline_text(row, "figure-source") == "document · R-0047, p. 7"
+    assert _READING_HREF in cs_block(row, "figure-source")
+    assert cs_text(row, "figure-reading") == "R-0047"
+    assert _inline_text(_figure_row(block, no_page.id), "figure-source") == "document · R-0047"
+    assert _inline_text(_figure_row(block, typed_by_hand.id), "figure-source") == "document"
+    for figure in unusable:
+        unusable_row = _figure_row(block, figure.id)
+        assert _inline_text(unusable_row, "figure-source") == "document"
+        assert cs_count(unusable_row, "figure-reading") == 0
+    typed_row = _figure_row(block, typed.id)
+    assert _inline_text(typed_row, "figure-source") == "typed"
+    assert cs_count(typed_row, "figure-reading") == 0
+    assert "/assistants/readings/" not in typed_row
+    assert "Nordlicht" not in block
+
+    response = await _post_form(
+        web_client,
+        f"/api/cases/{case.id}/figures/{kept.id}?rerender=1",
+        csrf,
+        source="conversation",
+    )
+    assert response.status_code == 200
+    moved = _figure_row(response.text, kept.id)
+    assert _inline_text(moved, "figure-source") == "conversation"
+    assert cs_count(moved, "figure-reading") == 0
+    stored = await _figure_now(app_engine, pm1, kept.id)
+    assert stored is not None
+    assert stored.source == "conversation" and stored.source_ref == _READING_REF
+
+
+async def test_file_as_renders_a_reading_excerpt_and_a_figure_reference(
+    web_client: AsyncClient,
+    seeded_user: tuple[UUID, str, str],
+    app_engine: AsyncEngine,
+    fresh_superuser_engine: AsyncEngine,
+) -> None:
+    """RD3b1-03 (ADR-0141 §8, D-CS-M-5): freeze, remove both — File as … still shows them."""
+    pm1, email, password = seeded_user
+    case = await _seed_case(app_engine, opened_by=pm1, title="Frozen reading", opened_at=_T0)
+    thread = await _seed_thread(app_engine, pm1, case.id, title="Call outlook")
+    kept_id = await _keep_row(
+        app_engine,
+        pm1,
+        case.id,
+        artifact="reading_excerpt",
+        payload=dict(_READING_EXCERPT),
+        caption="Call outlook",
+        thread_id=thread.id,
+    )
+    figure = await _seed_reading_figure(app_engine, pm1, case.id, source_ref=dict(_READING_REF))
+    await _record_decision(
+        app_engine,
+        pm1,
+        case.id,
+        options=[{"key": "a", "text": "Hold the cash for the call"}],
+        chosen_key="a",
+        rationale="The GP expects a further call.",
+        now=datetime.now(timezone.utc),
+    )
+    await _login(web_client, email, password)
+    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    removed = await _post_form(web_client, f"/api/cases/{case.id}/kept/{kept_id}/remove", csrf)
+    assert removed.status_code == 200
+    deleted = await _post_form(web_client, f"/api/cases/{case.id}/figures/{figure.id}/remove", csrf)
+    assert deleted.status_code == 200
+
+    live = (await web_client.get(f"/api/cases/{case.id}", follow_redirects=False)).text
+    assert _READING_EXCERPT["passage"] not in live
+    assert "41236000 EUR" not in live
+    assert "/assistants/readings/" not in live
+    (decision,) = [
+        e for e in await _entries(app_engine, pm1, case.id) if e.kind == "decision_record"
+    ]
+    view = (await web_client.get(f"/api/cases/{case.id}/record/{decision.id}/file")).text
+    frozen = cs_block(
+        cs_block(view, "frozen-thread"), "frozen-kept", data_pf_cs_kind="reading_excerpt"
+    )
+    assert _READING_EXCERPT["passage"] in cs_text(frozen, "reading-quote")
+    assert cs_text(frozen, "reading-cite") == _READING_CITE
+    assert _READING_HREF in frozen
+    assert cs_count(frozen, "kept-remove") == 0
+    frozen_figure = cs_block(view, "frozen-figure")
+    assert "41236000 EUR" in cs_text(frozen_figure)
+    assert _inline_text(frozen_figure, "frozen-figure-reading") == "R-0047, p. 7"
+    assert _READING_HREF in cs_block(frozen_figure, "frozen-figure-reading")
+    assert "<form" not in view
+
+
+async def test_a_closed_case_shows_the_reference_read_only(
+    web_client: AsyncClient,
+    seeded_user: tuple[UUID, str, str],
+    app_engine: AsyncEngine,
+) -> None:
+    """RD3b1-04 (D-RD-3-18): the read-only row of a closed case carries the reference."""
+    pm1, email, password = seeded_user
+    case = await _seed_case(app_engine, opened_by=pm1, title="Closed reading", opened_at=_T0)
+    figure = await _seed_reading_figure(app_engine, pm1, case.id, source_ref=dict(_READING_REF))
+    async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=pm1) as session:
+        await CaseRepository(session).close(
+            case.id, closed_by=pm1, closing_note="filed", now=_T0 + timedelta(hours=5)
+        )
+    await _login(web_client, email, password)
+    body = (await web_client.get(f"/api/cases/{case.id}", follow_redirects=False)).text
+    row = _figure_row(cs_block(body, "block", data_pf_cs_name="figures"), figure.id)
+
+    assert _inline_text(row, "figure-source") == "document · R-0047, p. 7"
+    assert _READING_HREF in cs_block(row, "figure-source")
+    assert "41236000 EUR" in cs_text(row, "figure-value")
+    assert "<input" not in row
+
+
+async def test_what_is_kept_from_a_reading_stays_inert(
+    web_client: AsyncClient,
+    seeded_user: tuple[UUID, str, str],
+    app_engine: AsyncEngine,
+) -> None:
+    """RD3b1-05 (ADR-0141 §3): a planted script is text — page, frozen file and list search."""
+    pm1, email, password = seeded_user
+    planted = "<script>alert(1)</script>"
+    escaped = "&lt;script&gt;alert(1)&lt;/script&gt;"
+    case = await _seed_case(app_engine, opened_by=pm1, title="Planted", opened_at=_T0)
+    thread = await _seed_thread(app_engine, pm1, case.id, title="What was read")
+    await _keep_row(
+        app_engine,
+        pm1,
+        case.id,
+        artifact="reading_excerpt",
+        payload={
+            **_READING_EXCERPT,
+            "passage": f"We expect a call. {planted}",
+            "filename": f"{planted}.pdf",
+            "document_type_label": planted,
+        },
+        caption=f"Caption {planted}",
+        thread_id=thread.id,
+    )
+    await _seed_figure(
+        app_engine,
+        pm1,
+        case.id,
+        label=f"NAV {planted}",
+        source="document",
+        value_text=planted,
+        as_of="30 Sep 2026",
+        source_ref={**_READING_REF, "filename": planted},
+    )
+    await _record_decision(
+        app_engine,
+        pm1,
+        case.id,
+        options=[{"key": "a", "text": "Hold"}],
+        chosen_key="a",
+        rationale="Read it.",
+        now=datetime.now(timezone.utc),
+    )
+    await _login(web_client, email, password)
+
+    page = (await web_client.get(f"/api/cases/{case.id}", follow_redirects=False)).text
+    assert planted not in page
+    kept = cs_block(_threads(page), "kept", data_pf_cs_kind="reading_excerpt")
+    assert escaped in cs_block(kept, "reading-quote")
+    cite = cs_block(kept, "reading-cite")
+    assert f"{escaped}.pdf" in cite  # the file name
+    assert cite.count(escaped) == 2  # the file name and the type label
+
+    (decision,) = [
+        e for e in await _entries(app_engine, pm1, case.id) if e.kind == "decision_record"
+    ]
+    view = (await web_client.get(f"/api/cases/{case.id}/record/{decision.id}/file")).text
+    assert cs_count(view, "frozen-kept", data_pf_cs_kind="reading_excerpt") == 1
+    assert planted not in view
+
+    listed = await web_client.get("/api/cases/list", params={"q": "alert(1)"})
+    assert _row_badges(listed.text) == [f"CASE-{case.case_number:04d}"]
+    assert planted not in listed.text

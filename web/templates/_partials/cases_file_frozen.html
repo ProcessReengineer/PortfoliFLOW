@@ -148,7 +148,7 @@
                             <tr data-pf-cs="frozen-figure">
                                 <td>{{ figure.label }}{% if figure.note %} <span class="pf-hint">· {{ figure.note }}</span>{% endif %}</td>
                                 <td class="pf-num">{% if figure.pending %}<span class="is-pending">{% if figure.is_book %}not available{% else %}pending{% endif %}</span>{% else %}{{ figure.value }}{% endif %}</td>
-                                <td><span class="pf-src pf-src--{{ figure.chip_css }}">{{ figure.chip_label }}</span>{% if figure.ref_label %} <span class="pf-hint">{{ figure.ref_label }}</span>{% endif %}</td>
+                                <td><span class="pf-src pf-src--{{ figure.chip_css }}">{{ figure.chip_label }}</span>{% if figure.ref_label %} <span class="pf-hint">{{ figure.ref_label }}</span>{% endif %}{% if figure.reading_ref %} <span class="pf-hint" data-pf-cs="frozen-figure-reading"><a class="pf-table__link" href="{{ figure.reading_ref.href }}">{{ figure.reading_ref.label }}</a>{% if figure.reading_ref.page is not none %}, p. {{ figure.reading_ref.page }}{% endif %}</span>{% endif %}</td>
                                 <td>{{ figure.as_of }}</td>
                             </tr>
                         {% endfor %}

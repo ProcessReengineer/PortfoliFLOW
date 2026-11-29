@@ -367,9 +367,10 @@ class CaseKept(Base):
     """One kept artefact in a case's working file (ADR-0138 §9).
 
     Placed in a thread (``thread_id``) or at file level (null). ``artifact``
-    is one of the six kept classes — ``document`` · ``consultation`` ·
+    is one of the seven kept classes — ``document`` · ``consultation`` ·
     ``scenario_snapshot`` · ``chart_snapshot`` · ``document_excerpt`` ·
-    ``generated_document``. The ``payload`` (JSONB, the class contract) is
+    ``generated_document`` · ``reading_excerpt`` (ADR-0141; written by the
+    PM's Keep only). The ``payload`` (JSONB, the class contract) is
     **immutable once kept** for every class except ``generated_document``;
     ``payload_sha256`` is its canonical hash, recomputed when a
     ``generated_document`` is edited. Placement (thread, caption, comment,

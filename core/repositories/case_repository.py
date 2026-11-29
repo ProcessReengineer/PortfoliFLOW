@@ -1482,8 +1482,9 @@ class CaseRepository(BaseRepository):
         conversations' ``with_whom`` / ``what_was_said`` /
         ``what_was_promised``; its decisions' ``rationale`` / ``decided_by``
         and option texts; its kept rows' ``comment``, their ``caption``
-        except on a ``document`` row, and — for ``document_excerpt`` rows
-        only — the quoted ``passage`` (removed kept rows excluded). Closed
+        except on a ``document`` row, and — for ``document_excerpt`` and
+        ``reading_excerpt`` rows only (ADR-0141 §5) — the quoted ``passage``
+        (removed kept rows excluded). Closed
         cases are searched too: the archive is the institution's memory.
 
         **The DMS boundary holds** (ADR-0138 §11): never an attachment's
@@ -1549,7 +1550,7 @@ class CaseRepository(BaseRepository):
                 matches(CaseKept.comment),
                 and_(CaseKept.artifact != "document", matches(CaseKept.caption)),
                 and_(
-                    CaseKept.artifact == "document_excerpt",
+                    CaseKept.artifact.in_(("document_excerpt", "reading_excerpt")),
                     matches(CaseKept.payload["passage"].astext),
                 ),
             ),

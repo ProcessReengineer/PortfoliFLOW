@@ -659,7 +659,7 @@ class TestScraperServiceContract:
         _read(pdf_attachment)
 
         kwargs = stub_ai_service["calls"][0]["kwargs"]
-        assert kwargs == {"timeout": 600.0, "max_tokens": 16000}
+        assert kwargs == {"timeout": 600.0, "max_tokens": 16000, "max_retries": 0}
 
     def test_prompt_version_is_the_hash_prefix_of_the_prompt(
         self, stub_ai_service, pdf_attachment

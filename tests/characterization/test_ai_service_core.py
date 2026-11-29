@@ -853,3 +853,96 @@ def test_one_shot_rejects_a_budget_below_one(httpx_mock: Any) -> None:
         core.send_one_shot_extraction(messages=messages, max_tokens=0)
 
     assert httpx_mock.get_requests() == []
+
+
+# ---------------------------------------------------------------------------
+# send_one_shot_extraction — the retry count (ADR-0139 §3, RD-D-28)
+# ---------------------------------------------------------------------------
+
+
+def test_one_shot_timeout_is_sent_once_without_retries(httpx_mock: Any) -> None:
+    """OS-6: with ``max_retries=0`` a timeout is raised after one request."""
+    import httpx
+    import openai
+
+    httpx_mock.add_exception(
+        httpx.ReadTimeout("read timed out"), method="POST", url=_LLM_COMPLETIONS_URL
+    )
+
+    with pytest.raises(openai.APITimeoutError):
+        AIServiceCore().send_one_shot_extraction(
+            messages=[{"role": "user", "content": "extract"}], llm=_budget_llm(), max_retries=0
+        )
+
+    assert len(httpx_mock.get_requests()) == 1
+
+
+def test_one_shot_server_error_is_sent_once_without_retries(httpx_mock: Any) -> None:
+    """OS-7: with ``max_retries=0`` a 500 is raised after one request (D-RD-3-32)."""
+    import openai
+
+    httpx_mock.add_response(
+        method="POST",
+        url=_LLM_COMPLETIONS_URL,
+        status_code=500,
+        json={"error": {"message": "upstream failed"}},
+    )
+
+    with pytest.raises(openai.InternalServerError):
+        AIServiceCore().send_one_shot_extraction(
+            messages=[{"role": "user", "content": "extract"}], llm=_budget_llm(), max_retries=0
+        )
+
+    assert len(httpx_mock.get_requests()) == 1
+
+
+def test_one_shot_default_keeps_the_sdk_retry_count(httpx_mock: Any) -> None:
+    """OS-8: without ``max_retries`` the SDK's own count stands, as before.
+
+    The web-research callers pass nothing; this is their proof. The test waits
+    through the SDK's own backoff between the attempts.
+    """
+    import httpx
+    import openai
+
+    attempts = 1 + openai.DEFAULT_MAX_RETRIES
+    for _ in range(attempts):
+        httpx_mock.add_exception(
+            httpx.ReadTimeout("read timed out"), method="POST", url=_LLM_COMPLETIONS_URL
+        )
+
+    with pytest.raises(openai.APITimeoutError):
+        AIServiceCore().send_one_shot_extraction(
+            messages=[{"role": "user", "content": "extract"}], llm=_budget_llm()
+        )
+
+    assert len(httpx_mock.get_requests()) == attempts
+
+
+def test_one_shot_retry_count_stays_out_of_the_request(httpx_mock: Any) -> None:
+    """OS-9: the retry count belongs to the client; the body holds the three keys."""
+    httpx_mock.add_response(
+        method="POST", url=_LLM_COMPLETIONS_URL, json=_one_shot_response("Extracted.")
+    )
+
+    result = AIServiceCore().send_one_shot_extraction(
+        messages=[{"role": "user", "content": "extract"}], llm=_budget_llm(), max_retries=0
+    )
+
+    assert result == "Extracted."
+    body = json.loads(httpx_mock.get_requests()[0].content)
+    assert set(body) == {"model", "messages", "temperature"}
+
+
+def test_one_shot_rejects_a_retry_count_below_zero(httpx_mock: Any) -> None:
+    """OS-10: an invalid retry count is refused first, and nothing is sent."""
+    core = AIServiceCore()
+    messages = [{"role": "user", "content": "extract"}]
+
+    with pytest.raises(ValueError, match="max_retries"):
+        core.send_one_shot_extraction(messages=messages, llm=_budget_llm(), max_retries=-1)
+    # Ahead of the connection gate, too.
+    with pytest.raises(ValueError, match="max_retries"):
+        core.send_one_shot_extraction(messages=messages, max_retries=-1)
+
+    assert httpx_mock.get_requests() == []

@@ -63,9 +63,12 @@ _PROMPT_PATH = _PROMPT_DIR / "Scraper_Prompt.md"
 # delimiters.
 _FENCE_RE = re.compile(r"^```\s*$", re.MULTILINE)
 
-# RD-D-28. The timeout is per attempt: the SDK client may retry twice.
+# RD-D-28, ADR-0139 §3. One file is one request: the call is not sent again
+# after a timeout, nor after a connection error, a 429 or a 5xx. A file costs
+# at most one timeout and then reads as failed.
 _EXTRACTION_TIMEOUT_S = 600.0
 _EXTRACTION_MAX_TOKENS = 16000
+_EXTRACTION_MAX_RETRIES = 0
 
 _PROMPT_VERSION_CHARS = 12
 
@@ -281,6 +284,7 @@ class ScraperService:
                 llm=llm,
                 timeout=_EXTRACTION_TIMEOUT_S,
                 max_tokens=_EXTRACTION_MAX_TOKENS,
+                max_retries=_EXTRACTION_MAX_RETRIES,
             )
         except OutputBudgetExceeded:
             extraction.error = (

@@ -1032,6 +1032,7 @@ class AIServiceCore:
         *,
         llm: ResolvedLLM | None = None,
         max_tokens: int | None = None,
+        max_retries: int | None = None,
     ) -> str:
         """Synchronous, non-streaming, no-tools extraction call.
 
@@ -1074,6 +1075,11 @@ class AIServiceCore:
             max_tokens: Output budget for this call, at least 1 (ADR-0139 §3).
                 With the default the request is unchanged (the web-research
                 callers rely on that).
+            max_retries: How often the SDK may send this call again after a
+                timeout, a connection error, a 429 or a 5xx; at least 0
+                (ADR-0139 §3). With the default the SDK's own count stands
+                (the web-research callers rely on that). The Reading Desk
+                passes ``0``: one file is one request.
 
         Returns:
             The assistant's response content; empty string when the
@@ -1083,7 +1089,7 @@ class AIServiceCore:
             RuntimeError: If ``llm`` is ``None`` and the core is not
                 connected.
             ValueError: If both ``llm`` and ``model`` are given, or neither,
-                or ``max_tokens`` is below 1.
+                or ``max_tokens`` is below 1, or ``max_retries`` is below 0.
             OutputBudgetExceeded: If ``max_tokens`` is given and the call
                 stopped at it.
             openai.OpenAIError: Any error class the SDK raises.
@@ -1091,6 +1097,10 @@ class AIServiceCore:
         if max_tokens is not None and max_tokens < 1:
             raise ValueError(
                 "AIServiceCore.send_one_shot_extraction: `max_tokens` must be at least 1."
+            )
+        if max_retries is not None and max_retries < 0:
+            raise ValueError(
+                "AIServiceCore.send_one_shot_extraction: `max_retries` must be at least 0."
             )
         if llm is not None:
             if model is not None:
@@ -1114,7 +1124,7 @@ class AIServiceCore:
         def _run_in_new_loop() -> str:
             return asyncio.run(
                 self._send_one_shot_extraction_async(
-                    messages, model, temperature, timeout, llm, max_tokens
+                    messages, model, temperature, timeout, llm, max_tokens, max_retries
                 )
             )
 
@@ -1158,6 +1168,7 @@ class AIServiceCore:
         timeout: float,
         llm: ResolvedLLM | None = None,
         max_tokens: int | None = None,
+        max_retries: int | None = None,
     ) -> str:
         """Async implementation of :meth:`send_one_shot_extraction`.
 
@@ -1171,10 +1182,18 @@ class AIServiceCore:
         ``max_tokens`` is the output budget; a call that stops at it raises
         :class:`OutputBudgetExceeded`. With the default the request is
         unchanged (the web-research callers rely on that).
+
+        ``max_retries`` is how often the SDK may send the call again; ``0``
+        sends it once. With the default the client is used as it was built,
+        with the SDK's own count (the web-research callers rely on that).
         """
         active_model = llm.model if llm is not None else model
         client = self._make_async_client(llm)
         try:
+            # The retry count belongs to the client, not to the request: a copy
+            # of the client carries it. The copy shares the HTTP client that
+            # ``client.close()`` closes below.
+            sender = client if max_retries is None else client.with_options(max_retries=max_retries)
             kwargs: dict[str, Any] = {
                 "model": active_model,
                 "messages": messages,
@@ -1188,7 +1207,7 @@ class AIServiceCore:
                 active_model,
                 len(messages),
             )
-            response = await client.chat.completions.create(**kwargs)
+            response = await sender.chat.completions.create(**kwargs)
         finally:
             await client.close()
         if max_tokens is not None and response.choices[0].finish_reason == "length":

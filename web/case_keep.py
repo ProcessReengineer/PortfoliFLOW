@@ -10,10 +10,10 @@ no dialog. The target is the session's case brief plus its optional thread
 (:class:`web.brief_stash.ActiveBrief`, D-CS-B-86); the Planning Desk's
 capturing marker wins over it (D-CS-B-89).
 
-Helpers only, no router — the ``web/htmx_poll.py`` precedent: the chat routes
-and the Planning Desk route both use them. This module imports neither route
-module (``planning_desk.py`` is imported by ``cases.py``, which ``chat.py``
-imports), so it reads the persistence layer directly.
+Helpers only, no router — the ``web/htmx_poll.py`` precedent: the chat routes,
+the Planning Desk route and the Reading Desk route use them. This module
+imports no route module (``planning_desk.py`` is imported by ``cases.py``,
+which ``chat.py`` imports), so it reads the persistence layer directly.
 
 Keep writes ``case_kept`` rows with ``via = "keep"`` through
 :meth:`CaseKeptRepository.keep` and nothing else; the record is untouched (a
@@ -27,13 +27,21 @@ helper is :func:`undo_case_write` — a figure, a point or a conversation is
 deleted (the repositories' own delete), a thread removed (``removed_at``),
 and an appended paragraph stripped again while the thread's prose still ends
 with it.
+
+The Reading Desk is the third consumer (ADR-0141 §2, §6, §7): *Keep* on a
+live reading's page keeps a quote through :func:`keep_artifact` as a
+``reading_excerpt`` and a finding through :func:`keep_figure` as a
+``document`` row of the case's Figures — the figure path, whose kept line is
+:func:`figure_line_context` and whose *Undo* is :func:`undo_case_write`
+(``kind="figure"``), the helper of Shirley's dock line. Target, picker and
+trigger are the same as for the chat and the Planning Desk.
 """
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 from uuid import UUID
 
@@ -49,6 +57,7 @@ from core.repositories._case_common import _MUTABLE_STATES
 from core.repositories.case_repository import CaseDTO, CaseRepository
 from core.repositories.case_working_file_repository import (
     CaseConversationRepository,
+    CaseFigureDTO,
     CaseFigureRepository,
     CaseKeptDTO,
     CaseKeptRepository,
@@ -332,6 +341,66 @@ def kept_line_context(kept: CaseKeptDTO, target: KeepTarget) -> dict[str, str]:
         "where": target_label(target.thread),
         "when": f"{kept.kept_at.astimezone(timezone.utc):%H:%M}",
         "kept_id": str(kept.id),
+    }
+
+
+def figure_as_of(day: date | None) -> str | None:
+    """A kept finding's ``as_of``: ``dd Mon YYYY``, the form the Figures block writes dates.
+
+    ``None`` for a reading without a document date — the read date is not
+    substituted (ADR-0141 §6).
+    """
+    return day.strftime("%d %b %Y") if day is not None else None
+
+
+async def keep_figure(
+    db: AsyncSession,
+    *,
+    target: KeepTarget,
+    label: str,
+    value_text: str,
+    as_of: str | None,
+    source_ref: dict[str, Any],
+    now: datetime,
+) -> CaseFigureDTO:
+    """Keep one finding of a reading into ``target`` as a Figures row (ADR-0141 §6).
+
+    The one write of a kept finding: ``source="document"``, the stored value
+    with its unit, the reading's reference, no note. A figure has no place
+    in a thread — the target's thread plays no part.
+
+    Raises:
+        CaseClosedError: If the case closed since the target was resolved.
+        CaseStateInvalid: If the case vanished.
+        CaseWorkingFileInvalid: If the repository refuses a field.
+    """
+    return await CaseFigureRepository(db).add(
+        target.case.id,
+        label=label,
+        source="document",
+        now=now,
+        value_text=value_text,
+        source_ref=source_ref,
+        as_of=as_of,
+    )
+
+
+def figure_line_context(figure: CaseFigureDTO, target: KeepTarget) -> dict[str, str]:
+    """A kept finding's line: ``{badge, href, where, when, figure_id, case_id}`` (ADR-0141 §7).
+
+    The shape of :func:`kept_line_context`: ``href`` opens the case at its
+    Figures (``#cs-figures``), ``where`` is ``Figures``, ``when`` is ``HH:MM``
+    in UTC; ``figure_id`` and ``case_id`` are what *Undo* posts to
+    :func:`undo_case_write`.
+    """
+    case = target.case
+    return {
+        "badge": _badge(case),
+        "href": f"/cases/{case.id}#cs-figures",
+        "where": "Figures",
+        "when": f"{figure.created_at.astimezone(timezone.utc):%H:%M}",
+        "figure_id": str(figure.id),
+        "case_id": str(case.id),
     }
 
 

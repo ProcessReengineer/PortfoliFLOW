@@ -10,8 +10,9 @@
  * A refused write on a reading (P-RD-2c1) answers 400 or 409 with the
  * fragment that says why; htmx 1.9.12 does not swap an error response, so
  * the two statuses are let through for exactly the places such an answer
- * lands — #rd-reading, a proposed assignment and the Retention pane
- * (P-RD-2c2) — and only when the answer is HTML: a JSON error stays out of
+ * lands — #rd-reading, a proposed assignment, the Retention pane (P-RD-2c2)
+ * and the slot beneath a quote or a finding that Keep answers into
+ * (P-RD-3b2) — and only when the answer is HTML: a JSON error stays out of
  * the page.
  *
  * The panes are only ever hidden, never swapped away, so a run streaming in
@@ -154,7 +155,8 @@
         const landsHere =
             target.id === "rd-reading" ||
             target.id === "rd-retention" ||
-            target.matches('[data-pf-rd="proposal"]');
+            target.matches('[data-pf-rd="proposal"]') ||
+            target.matches('[data-pf-rd="keep-slot"]');
         const isHtml = (detail.xhr.getResponseHeader("Content-Type") || "").indexOf("text/html") === 0;
         if (refusal && landsHere && isHtml) {
             detail.shouldSwap = true;

@@ -24,17 +24,42 @@ Endpoints:
                                                        assignment.
 * ``POST /api/reading-desk/readings/{reading_number}/remove`` — remove one
                                                        reading, with a reason.
+* ``POST /api/reading-desk/readings/{reading_number}/keep`` — keep a quote
+                                                       or a finding into a
+                                                       case: the kept line,
+                                                       the picker, or a
+                                                       refusal.
+* ``GET /api/reading-desk/readings/{reading_number}/keep/picker`` — the
+                                                       picker for the chosen
+                                                       case; writes nothing.
+* ``GET /api/reading-desk/keep/cancel``             — the picker's Cancel:
+                                                       an empty body.
+* ``POST /api/reading-desk/keep/undo``              — undo a keep: an empty
+                                                       body, or Undo's calm
+                                                       line.
 * ``GET /api/reading-desk/retention``               — the Retention pane;
                                                        with ``years`` the
                                                        preview of a run.
 * ``POST /api/reading-desk/retention/run``          — the retention run.
 
-The GET routes have no role gate: every role reads, ``auditor`` included
-(RD-D-16, RD-D-19), and row-level security keeps other tenants out — a
-reading of another tenant is simply not found. What a role cannot *use* is
-not rendered (D-RD-2-2); ``can_read`` (owner or member — the roles that
-start a run, assign and remove, RD-D-19) decides it. The two POST routes
-are gated to those roles and verify the CSRF token; everyone else gets 403.
+The GET routes of the Library and the reading have no role gate: every
+role reads, ``auditor`` included (RD-D-16, RD-D-19), and row-level security
+keeps other tenants out — a reading of another tenant is simply not found.
+What a role cannot *use* is not rendered (D-RD-2-2); ``can_read`` (owner or
+member — the roles that start a run, assign, remove and keep, RD-D-19)
+decides it. The assign, remove and keep routes are gated to those roles,
+the POST routes among them verify the CSRF token; everyone else gets 403.
+
+Keep (ADR-0141 §2, §6, §7; ADR-0138 §8 channel 2) copies a quote of a live
+reading's note into a case as a ``reading_excerpt`` kept row, and a found
+finding as a ``document`` row of the case's Figures. The route is the third
+consumer of ``web/case_keep.py``: the target is the session's case brief,
+the picker, the write, the kept line and *Undo* come from there, in the
+order of the Planning Desk's ``post_keep`` (D-CS-B-86). What is written is
+built on the server from the stored reading (``services.reading_desk.keep``),
+addressed by the item's kind and its index in the stored list; nothing else
+the form posts is used. A refusal the PM can act on answers 409 as HTML
+into the slot beneath the item; a request that names no item answers 400.
 
 A write answers with the reading as it now stands. A refused write does
 too, with the reason first in the panel that caused it: 400 for an input
@@ -66,8 +91,15 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.exceptions import ReadingInvalid, ReadingRemoved
+from core.exceptions import (
+    CaseClosedError,
+    CaseStateInvalid,
+    CaseWorkingFileInvalid,
+    ReadingInvalid,
+    ReadingRemoved,
+)
 from core.repositories import (
     DocumentReadingDTO,
     DocumentReadingRepository,
@@ -80,9 +112,28 @@ from core.repositories import (
 from core.repositories._session import tenant_context
 from core.repositories.user_repository import UserDTO
 from services.auth.session import SessionDTO
-from services.reading_desk import propose_for_names
+from services.reading_desk import excerpt_payload, keepable, kept_finding, propose_for_names
 from services.scraper.profiles import PROFILE_IDS, ProfileError, load_profiles
 from web.auth import require_session, verify_csrf
+from web.brief_stash import BRIEF_KIND_CASE, ActiveBrief, _get_active_brief, _set_active_brief
+from web.case_keep import (
+    KEEP_CASE_GONE_MESSAGE,
+    KEEP_THREAD_GONE_MESSAGE,
+    UNDO_ALREADY_REMOVED_MESSAGE,
+    KeepTarget,
+    consultation_caption,
+    figure_as_of,
+    figure_line_context,
+    keep_artifact,
+    keep_figure,
+    keep_trigger,
+    kept_line_context,
+    picker_options,
+    posted_target,
+    resolve_keep_target,
+    undo_case_write,
+    undo_keep,
+)
 from web.permissions import get_authenticated_user, require_role
 
 logger = logging.getLogger(__name__)
@@ -139,6 +190,16 @@ _CONFIDENCES: dict[str, tuple[str, str]] = {
 }
 
 _NUMERIC_TYPES = frozenset({"Number", "Percentage"})
+
+#: Keep (ADR-0141): what an item may be, the partial that answers into its
+#: slot, and the addresses the partial posts to.
+_KEEP_KINDS = frozenset({"quote", "finding"})
+_KEEP_TEMPLATE = "_partials/reading_desk_keep.html"
+_KEEP_CANCEL_URL = "/api/reading-desk/keep/cancel"
+_KEEP_UNDO_URL = "/api/reading-desk/keep/undo"
+_CASES_AREA_URL = "/cases"
+_UNKNOWN_ITEM = "Unknown item."
+_KEEP_REMOVED = "This reading was removed — nothing can be kept from it."
 
 #: A number as the model writes it: digits, at most one decimal point.
 _PLAIN_NUMBER = re.compile(r"([+-]?)(\d+)(\.\d+)?")
@@ -508,13 +569,15 @@ def project_findings(findings: Iterable[dict] | None) -> dict[str, Any]:
 
     Returns:
         ``total``, ``found_count``, ``rows`` (the found findings, a list value
-        split into ``lines``),
+        split into ``lines``; each with ``index`` — its position in the
+        stored list, counted over every stored finding — and ``keepable``,
+        whether Keep is offered on it, ADR-0141 §6),
         ``not_found`` (their labels) and ``not_found_summary``.
     """
     rows: list[dict[str, Any]] = []
     not_found: list[str] = []
     total = 0
-    for finding in findings or ():
+    for index, finding in enumerate(findings or ()):
         total += 1
         label = _text(finding.get("label")) or _text(finding.get("key"))
         value = _text(finding.get("value"))
@@ -536,6 +599,8 @@ def project_findings(findings: Iterable[dict] | None) -> dict[str, Any]:
         state, state_label = _CONFIDENCES.get(confidence, ("low", "Low"))
         rows.append(
             {
+                "index": index,
+                "keepable": keepable(finding),
                 "label": label,
                 "adhoc": finding.get("origin") == "adhoc",
                 "kind": kind,
@@ -577,13 +642,15 @@ def project_note(note: dict | None, language: str | None) -> dict[str, Any]:
         language: The document's language by name, or ``None`` when unknown.
 
     Returns:
-        ``sub``, ``highlights``, ``quotes`` (``text`` and ``cite``),
-        ``events``, ``outlook`` and ``empty``.
+        ``sub``, ``highlights``, ``quotes`` (``text``, ``cite`` and
+        ``index`` — the quote's position in the stored list, counted over
+        every entry, also those skipped here), ``events``, ``outlook`` and
+        ``empty``.
     """
     note = note or {}
-    quotes: list[dict[str, str]] = []
+    quotes: list[dict[str, Any]] = []
     raw_quotes = note.get("quotes")
-    for quote in raw_quotes if isinstance(raw_quotes, list) else []:
+    for index, quote in enumerate(raw_quotes if isinstance(raw_quotes, list) else []):
         if not isinstance(quote, dict):
             continue
         quote_text = _text(quote.get("text"))
@@ -592,7 +659,11 @@ def project_note(note: dict | None, language: str | None) -> dict[str, Any]:
         page = quote.get("page")
         has_page = isinstance(page, int) and not isinstance(page, bool)
         quotes.append(
-            {"text": quote_text, "cite": f"as read, p. {page}" if has_page else "as read"}
+            {
+                "text": quote_text,
+                "cite": f"as read, p. {page}" if has_page else "as read",
+                "index": index,
+            }
         )
     highlights = _lines(note.get("highlights"))
     events = _lines(note.get("events_and_risks"))
@@ -684,7 +755,11 @@ def _reading_context(
     remove_error: str | None = None,
     remove_reason: str = "",
 ) -> dict[str, Any]:
-    """The context of a live reading; for ``can_read`` with its write side."""
+    """The context of a live reading; for ``can_read`` with its write side.
+
+    The write side includes ``keep`` — the address of the Keep gestures; no
+    other context sets it, so a result block of a run renders none.
+    """
     type_label = type_labels.get(reading.document_type, reading.document_type)
     language = language_name(reading.language)
     investment_names = {investment.id: investment.name for investment in investments}
@@ -749,6 +824,7 @@ def _reading_context(
                 remove_reason=remove_reason,
             )
         )
+        context["keep"] = {"url": _keep_url(reading.reading_number)}
     return context
 
 
@@ -1233,6 +1309,404 @@ async def reading_desk_remove(
             remove_reason=reason,
         )
     return await _render_reading(request, session, user, reading_number)
+
+
+# ---------------------------------------------------------------------------
+# Keep: POST …/keep · GET …/keep/picker · GET /keep/cancel · POST /keep/undo
+# ---------------------------------------------------------------------------
+
+
+def _keep_url(reading_number: int) -> str:
+    """Where a reading's Keep gestures and the picker's form post."""
+    return f"/api/reading-desk/readings/{reading_number}/keep"
+
+
+def _keep_picker_url(reading_number: int) -> str:
+    """Where the picker's *Another case* select re-renders the picker."""
+    return f"/api/reading-desk/readings/{reading_number}/keep/picker"
+
+
+@dataclass(frozen=True)
+class _KeepItem:
+    """One item of a stored reading Keep names, built on the server (ADR-0141 §1, §6).
+
+    ``payload`` is set for a quote, ``label`` · ``value_text`` ·
+    ``source_ref`` for a finding.
+    """
+
+    kind: str
+    index: int
+    payload: dict[str, Any] | None = None
+    label: str = ""
+    value_text: str = ""
+    source_ref: dict[str, Any] | None = None
+
+
+def _unknown_item() -> HTTPException:
+    return HTTPException(status.HTTP_400_BAD_REQUEST, _UNKNOWN_ITEM)
+
+
+def _keep_item(reading: DocumentReadingDTO, kind: str, index: str) -> _KeepItem:
+    """The item ``kind`` and ``index`` name in the stored reading, or a 400.
+
+    ``index`` is a non-negative integer written in ASCII digits. The quote's
+    payload carries the document type's label as the profiles give it now.
+
+    Raises:
+        HTTPException: 400 for a kind outside the two, an index that is not
+            a non-negative integer, or one that names no keepable item.
+    """
+    text = index.strip()
+    if kind not in _KEEP_KINDS or not text.isascii() or not text.isdigit():
+        raise _unknown_item()
+    position = int(text)
+    if kind == "quote":
+        label = document_type_labels().get(reading.document_type, reading.document_type)
+        payload = excerpt_payload(reading, position, document_type_label=label)
+        if payload is None:
+            raise _unknown_item()
+        return _KeepItem(kind=kind, index=position, payload=payload)
+    finding = kept_finding(reading, position)
+    if finding is None:
+        raise _unknown_item()
+    return _KeepItem(
+        kind=kind,
+        index=position,
+        label=finding.label,
+        value_text=finding.value_text,
+        source_ref=finding.source_ref,
+    )
+
+
+def _render_keep(
+    request: Request,
+    context: dict[str, Any],
+    *,
+    status_code: int = status.HTTP_200_OK,
+    headers: dict[str, str] | None = None,
+) -> HTMLResponse:
+    return cast(
+        HTMLResponse,
+        _templates(request).TemplateResponse(
+            request, _KEEP_TEMPLATE, context, status_code=status_code, headers=headers
+        ),
+    )
+
+
+def _keep_refusal(request: Request, message: str, *, tone: str) -> HTMLResponse:
+    """One calm line in the slot, 409: the reading removed, or Undo refused."""
+    return _render_keep(
+        request,
+        {"mode": "refusal", "message": message, "tone": tone},
+        status_code=status.HTTP_409_CONFLICT,
+    )
+
+
+async def _keep_picker_context(
+    db: AsyncSession,
+    reading_number: int,
+    item: _KeepItem,
+    *,
+    target: KeepTarget | None,
+    requested: str = "",
+    error: str | None = None,
+) -> dict[str, Any]:
+    """The picker's context (the header of ``reading_desk_keep.html``)."""
+    options, selected = await picker_options(db, requested=requested, target=target)
+    return {
+        "mode": "picker",
+        "kind": item.kind,
+        "index": item.index,
+        "keep_url": _keep_url(reading_number),
+        "picker_url": _keep_picker_url(reading_number),
+        "cancel_url": _KEEP_CANCEL_URL,
+        "cases_area_url": _CASES_AREA_URL,
+        "options": options,
+        "selected_thread": selected,
+        "error": error,
+    }
+
+
+@router.post(
+    "/api/reading-desk/readings/{reading_number}/keep",
+    response_class=HTMLResponse,
+    dependencies=[Depends(require_role("owner", "member"))],
+)
+async def reading_desk_keep(
+    request: Request,
+    reading_number: int,
+    kind: str = Form(""),
+    index: str = Form(""),
+    pick: str = Form(""),
+    case_id: str = Form(""),
+    thread_id: str = Form(""),
+    session: SessionDTO = Depends(require_session),
+    _csrf: None = Depends(verify_csrf),
+) -> HTMLResponse:
+    """Keep a quote or a finding of a live reading into a case (ADR-0141 §2, §6, §7).
+
+    ``kind`` (``quote`` or ``finding``) and ``index`` name the item in the
+    stored reading; from the picker come ``case_id`` and, for a quote,
+    ``thread_id`` (``""`` = the file); ``pick=1`` is *Keep to…*. Gates in
+    order, nothing written on any of them: the reading exists (else 404)
+    and is live (else 409, one calm line) → the item exists and can be
+    kept (else 400) → a target: the posted one (a refusal is the picker
+    with it, 409), else none for ``pick=1``, else the session's brief —
+    without one, the picker (200) → the write; a case closed or a thread
+    removed in between is the picker with the refusal, 409.
+
+    A quote becomes a ``reading_excerpt`` kept row, ``via="keep"``, its
+    caption the passage's first line; a finding becomes a ``document`` row
+    of the case's Figures, whose place is the case — a posted thread is
+    ignored. The kept line answers with ``HX-Trigger`` ``pf:case-kept``,
+    and ``pf:brief-changed`` when a posted target became the brief
+    (D-CS-B-86, D-RD-3-28).
+
+    Raises:
+        HTTPException: 400 for an item the reading does not hold, 404 for a
+            number the tenant does not have.
+    """
+    session_id = str(session.id)
+    stashed = _get_active_brief(request, session_id)
+    kept_id: UUID | None = None
+    figure_id: UUID | None = None
+    engine = request.app.state.engine
+    async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db:
+        reading = await DocumentReadingRepository(db).get_by_number(reading_number)
+        if reading is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, _NOT_FOUND)
+        if reading.is_removed:
+            return _keep_refusal(request, _KEEP_REMOVED, tone="block")
+        item = _keep_item(reading, kind, index)
+        posted_thread = thread_id if item.kind == "quote" else ""
+        current = await resolve_keep_target(db, brief=stashed)
+        target: KeepTarget | None = current
+        refusal: str | None = None
+        if case_id.strip():
+            posted = await posted_target(db, case_id=case_id, thread_id=posted_thread)
+            if isinstance(posted, str):
+                refusal, target = posted, None
+            else:
+                target = posted
+        elif pick == "1":
+            target = None
+        line: dict[str, str] = {}
+        undo: dict[str, str] = {}
+        if target is not None:
+            now = _now()
+            try:
+                if item.payload is not None:
+                    kept = await keep_artifact(
+                        db,
+                        target=target,
+                        artifact="reading_excerpt",
+                        payload=item.payload,
+                        caption=consultation_caption(str(item.payload["passage"])),
+                        kept_by=session.user_id,
+                        now=now,
+                    )
+                    kept_id = kept.id
+                    line = kept_line_context(kept, target)
+                    undo = {"kept_id": str(kept.id)}
+                else:
+                    figure = await keep_figure(
+                        db,
+                        target=target,
+                        label=item.label,
+                        value_text=item.value_text,
+                        as_of=figure_as_of(reading.document_date),
+                        source_ref=dict(item.source_ref or {}),
+                        now=now,
+                    )
+                    figure_id = figure.id
+                    line = figure_line_context(figure, target)
+                    undo = {"figure_id": str(figure.id), "case_id": str(target.case.id)}
+            except (CaseClosedError, CaseStateInvalid):
+                # Closed or vanished between the gate and the write.
+                refusal, target = KEEP_CASE_GONE_MESSAGE, None
+            except CaseWorkingFileInvalid as exc:
+                if exc.field != "thread_id":
+                    raise
+                refusal, target = KEEP_THREAD_GONE_MESSAGE, None
+        if target is None:
+            context = await _keep_picker_context(
+                db,
+                reading_number,
+                item,
+                target=current,
+                requested=case_id if refusal == KEEP_THREAD_GONE_MESSAGE else "",
+                error=refusal,
+            )
+            return _render_keep(
+                request,
+                context,
+                status_code=status.HTTP_409_CONFLICT if refusal else status.HTTP_200_OK,
+            )
+
+    # A target the picker posted becomes the brief (D-CS-B-86, D-RD-3-28). A
+    # finding has no place in a thread, so a brief on its case keeps its own.
+    brief_changed = False
+    if case_id.strip():
+        if item.kind == "quote":
+            kept_brief = ActiveBrief(
+                BRIEF_KIND_CASE,
+                target.case.id,
+                target.thread.id if target.thread is not None else None,
+            )
+            brief_changed = kept_brief != stashed
+        else:
+            kept_brief = ActiveBrief(BRIEF_KIND_CASE, target.case.id)
+            brief_changed = not (
+                stashed is not None
+                and stashed.kind == BRIEF_KIND_CASE
+                and stashed.id == target.case.id
+            )
+        if brief_changed:
+            _set_active_brief(request, session_id, kept_brief)
+    if item.kind == "quote":
+        logger.info(
+            "reading desk: quote kept tenant=%s user=%s reading=%s case=%s thread=%s kept=%s",
+            session.tenant_id,
+            session.user_id,
+            reading_number,
+            target.case.id,
+            target.thread.id if target.thread is not None else None,
+            kept_id,
+        )
+    else:
+        logger.info(
+            "reading desk: finding kept tenant=%s user=%s reading=%s case=%s figure=%s",
+            session.tenant_id,
+            session.user_id,
+            reading_number,
+            target.case.id,
+            figure_id,
+        )
+    return _render_keep(
+        request,
+        {"mode": "done", "undo_url": _KEEP_UNDO_URL, "undo": undo, **line},
+        headers={"HX-Trigger": keep_trigger(target.case.id, brief_changed=brief_changed)},
+    )
+
+
+@router.get(
+    "/api/reading-desk/readings/{reading_number}/keep/picker",
+    response_class=HTMLResponse,
+    dependencies=[Depends(require_role("owner", "member"))],
+)
+async def reading_desk_keep_picker(
+    request: Request,
+    reading_number: int,
+    kind: str = "",
+    index: str = "",
+    case_id: str = "",
+    session: SessionDTO = Depends(require_session),
+) -> HTMLResponse:
+    """The picker for the case the *Another case* select chose; writes nothing (D-CS-B-87).
+
+    The select includes its form, so the place chosen (``thread_id``) comes
+    along too; it is not used — the place preselected is the target's thread
+    when the picker shows the target's case, else the file. The reading and
+    the item are gated as for the keep itself: 404, 409 for a removed
+    reading, 400 for an item it does not hold.
+
+    Raises:
+        HTTPException: 400 for an item the reading does not hold, 404 for a
+            number the tenant does not have.
+    """
+    engine = request.app.state.engine
+    async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db:
+        reading = await DocumentReadingRepository(db).get_by_number(reading_number)
+        if reading is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, _NOT_FOUND)
+        if reading.is_removed:
+            return _keep_refusal(request, _KEEP_REMOVED, tone="block")
+        item = _keep_item(reading, kind, index)
+        target = await resolve_keep_target(db, brief=_get_active_brief(request, str(session.id)))
+        context = await _keep_picker_context(
+            db, reading_number, item, target=target, requested=case_id
+        )
+    return _render_keep(request, context)
+
+
+@router.get(
+    _KEEP_CANCEL_URL,
+    response_class=HTMLResponse,
+    dependencies=[Depends(require_role("owner", "member"))],
+)
+async def reading_desk_keep_cancel(
+    session: SessionDTO = Depends(require_session),
+) -> HTMLResponse:
+    """The picker's Cancel: an empty body, which empties the slot."""
+    return HTMLResponse("")
+
+
+def _uuid_or_none(value: str) -> UUID | None:
+    try:
+        return UUID(value.strip())
+    except ValueError:
+        return None
+
+
+@router.post(
+    _KEEP_UNDO_URL,
+    response_class=HTMLResponse,
+    dependencies=[Depends(require_role("owner", "member"))],
+)
+async def reading_desk_keep_undo(
+    request: Request,
+    kept_id: str = Form(""),
+    figure_id: str = Form(""),
+    case_id: str = Form(""),
+    session: SessionDTO = Depends(require_session),
+    _csrf: None = Depends(verify_csrf),
+) -> HTMLResponse:
+    """Undo a keep from its kept line (ADR-0141 §7, D-CS-B-99, D-CS-B-115).
+
+    ``kept_id`` names a kept quote, which leaves the file by ``removed_at``
+    (:func:`web.case_keep.undo_keep`); ``figure_id`` with ``case_id`` names a
+    kept finding, whose figure is deleted
+    (:func:`web.case_keep.undo_case_write`). Success empties the slot and
+    raises ``pf:case-kept``. A row gone already, an id that is no UUID, a
+    case closed since: the calm line, 409, nothing written.
+    """
+    engine = request.app.state.engine
+    if kept_id.strip() or not figure_id.strip():
+        kept_uuid = _uuid_or_none(kept_id)
+        if kept_uuid is None:
+            return _keep_refusal(request, UNDO_ALREADY_REMOVED_MESSAGE, tone="info")
+        async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db:
+            undone = await undo_keep(db, kept_id=kept_uuid)
+        if isinstance(undone, str):
+            return _keep_refusal(request, undone, tone="info")
+        undone_case = undone.case_id
+        logger.info(
+            "reading desk: kept quote undone tenant=%s user=%s case=%s kept=%s",
+            session.tenant_id,
+            session.user_id,
+            undone_case,
+            undone.id,
+        )
+    else:
+        figure_uuid = _uuid_or_none(figure_id)
+        case_uuid = _uuid_or_none(case_id)
+        if figure_uuid is None or case_uuid is None:
+            return _keep_refusal(request, UNDO_ALREADY_REMOVED_MESSAGE, tone="info")
+        async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db:
+            refused = await undo_case_write(
+                db, kind="figure", row_id=figure_uuid, case_id=case_uuid, appended=""
+            )
+        if refused is not None:
+            return _keep_refusal(request, refused, tone="info")
+        undone_case = case_uuid
+        logger.info(
+            "reading desk: kept finding undone tenant=%s user=%s case=%s figure=%s",
+            session.tenant_id,
+            session.user_id,
+            undone_case,
+            figure_uuid,
+        )
+    return HTMLResponse("", headers={"HX-Trigger": keep_trigger(undone_case, brief_changed=False)})
 
 
 # ---------------------------------------------------------------------------

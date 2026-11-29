@@ -39,3 +39,6 @@
 .pf-reading-desk .pf-chip input { accent-color: var(--ui-text-primary); margin: 0; }
 /* Q-UX-S-RD-2: pf-tabs' first user. A family that sets display needs its own [hidden] guard (cf. .pf-blk[hidden]). */
 .pf-reading-desk .pf-tabs[hidden], .pf-reading-desk .pf-note[hidden], .pf-reading-desk .pf-panel[hidden] { display: none; }
+/* Q-UX-S-RD-9: the slot Keep answers into, between two quotes — the quotes keep their stack gap, and what fills the slot takes the same one. */
+.pf-reading-desk .pf-quote ~ .pf-quote { margin-top: var(--ui-space-2); }
+.pf-reading-desk .pf-quote + div > .pf-note, .pf-reading-desk .pf-quote + div > .pf-panel { margin-top: var(--ui-space-2); }

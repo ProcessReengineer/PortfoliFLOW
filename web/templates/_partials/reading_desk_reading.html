@@ -16,7 +16,8 @@
 
    Context (web/routes/reading_desk.py::_reading_context): head, reading,
    findings, note, can_read and, for can_read, proposal (dict | None),
-   assign and remove. #}
+   assign, remove and keep ({url} — it switches on the Keep gestures of the
+   findings table and of the note's quotes, ADR-0141). #}
 <h2 class="pf-view__title pf-crumb" id="reading-desk-title" hx-swap-oob="outerHTML" data-pf-rd="crumb">
     <button type="button" class="pf-crumb__back" data-pf-rd="back" hx-get="/api/reading-desk/head" hx-swap="none">{{ pf_icon("back") }}Reading Desk</button>
     <span class="pf-crumb__sep" aria-hidden="true">›</span>

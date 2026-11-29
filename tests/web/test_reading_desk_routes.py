@@ -28,6 +28,12 @@ What every signed-in user of the tenant may see of the Reading Desk:
 8. The "Documents read" section of ``GET /investments/<id>`` (P-RD-2d) —
    the list, what "As read" shows per document type, the order, the roles,
    the tenant, the escaping.
+9. Keep from a reading into a case (P-RD-3b2, ADR-0141): ``POST
+   /api/reading-desk/readings/<n>/keep``, its picker, Cancel and Undo — the
+   gestures and slots on a live reading's page, the kept quote and the kept
+   finding, the picker and the brief, the refusals, Undo, what outlives the
+   reading, the Cases search, the escaping, the item the server builds
+   (K-01 … K-16).
 
 Assertions bind to ``data-pf-rd`` hooks, ids and copy, and to a class only
 where the class is the point. All dates are fixed, except the day a write
@@ -38,6 +44,7 @@ from today's UTC date.
 from __future__ import annotations
 
 import html
+import json
 import os
 import re
 from collections.abc import AsyncGenerator
@@ -62,10 +69,30 @@ from core.repositories import (
     UserRepository,
     tenant_context,
 )
+from core.repositories.case_repository import CaseDTO, CaseRepository
+from core.repositories.case_working_file_repository import (
+    CaseDecisionRepository,
+    CaseFigureDTO,
+    CaseFigureRepository,
+    CaseKeptDTO,
+    CaseKeptRepository,
+    CaseThreadRepository,
+    kept_payload_sha256,
+)
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
+from services.tools._tool_context import (
+    ToolExecutionContext,
+    clear_tool_context,
+    set_tool_context,
+)
+from services.tools.case_tools import get_case, search_cases
+from tests.web.conftest import cs_block, cs_blocks, cs_count, cs_text, wd_attr
+from web.brief_stash import BRIEF_KIND_CASE, ActiveBrief
+from web.case_keep import figure_as_of
 from web.main import create_app
-from web.routes.reading_desk import project_findings
+from web.routes.cases import _day as cases_day
+from web.routes.reading_desk import document_type_labels, project_findings
 from web.settings import WebSettings
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
@@ -939,8 +966,9 @@ async def test_live_reading(web_client_factory: Any, seeded_users: dict[str, UUI
     assert "in the document&#39;s language (German) · quotes are as read" in note
     assert "<li>NAV rose 3.1%.</li>" in note
     assert note.count("<li>") == 2
-    assert "We expect two calls.<cite>as read, p. 4</cite>" in note
-    assert "Volumes fell.<cite>as read</cite>" in note
+    # For the owner the cite also carries the Keep gestures (P-RD-3b2, K-01).
+    assert 'We expect two calls.<cite>as read, p. 4 <span data-pf-rd="keep">' in note
+    assert 'Volumes fell.<cite>as read <span data-pf-rd="keep">' in note
     assert "<li>Grid delay.</li>" in note
     assert "<p>Stable distributions.</p>" in note
     for title in ("Highlights", "Quotes", "Events and risks", "Outlook"):
@@ -2656,3 +2684,845 @@ async def test_investment_page_keeps_to_the_tenant(
     page = await _investment_page(client, fund)
     assert _inv_rows(_readings_section(page)) == ["R-0001"]
     assert "foreign-0.pdf" not in page
+
+
+# ---------------------------------------------------------------------------
+# Keep from a reading into a case (P-RD-3b2)
+# ---------------------------------------------------------------------------
+
+_KEEP_FILE = "Nordlicht_II_Q3_2026_Quarterly_Report.pdf"
+_KEEP_QUOTE = "We expect to call a further 8–10% of commitments before the end of Q1 2027."
+_OTHER_QUOTE = "Distributions are planned for the second half of 2027."
+_KEEP_UNDO = "/api/reading-desk/keep/undo"
+_KEEP_CANCEL = "/api/reading-desk/keep/cancel"
+_KEEP_REMOVED = "This reading was removed — nothing can be kept from it."
+_CASE_GONE = "That case is closed or gone — pick another."
+_THREAD_GONE = "That thread is gone — pick another."
+_FIGURES_SUB = "A finding is kept as a row of the case's Figures."
+
+_FINDINGS_HEAD = re.compile(r'<table class="pf-table"><thead><tr>(.*?)</tr></thead>', re.S)
+_FINDING_ROW = re.compile(
+    r'<tr data-pf-rd="finding">(.*?)</tr>\s*'
+    r'(?:<tr[^>]*><td colspan="5" id="(rd-keep-finding-\d+)" data-pf-rd="keep-slot">(.*?)</td></tr>)?',
+    re.S,
+)
+_QUOTE_BLOCK = re.compile(
+    r'<blockquote[^>]*data-pf-rd="quote">(.*?)</blockquote>'
+    r'(?:<div id="(rd-keep-quote-\d+)" data-pf-rd="keep-slot">(.*?)</div>)?',
+    re.S,
+)
+_UNDO_VALS = re.compile(r"""data-pf-rd="keep-undo"[^>]*hx-vals='([^']*)'""", re.S)
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _keep_findings() -> list[dict[str, Any]]:
+    """Four stored findings: not found, NAV, a list, an IRR — Keep is offered on 1 and 3."""
+    return [
+        _finding(key="dpi", label="DPI", value="", confidence="Not_Found"),
+        _finding(),
+        _finding(
+            key="key_persons", label="Key persons", value="A. Lind\nB. Roth", unit="", type="List"
+        ),
+        _finding(key="irr", label="Net IRR", value="9.4%", unit="%", type="Percentage", page=3),
+    ]
+
+
+def _keep_note() -> dict[str, Any]:
+    """Three stored quotes: a blank one (skipped), the kept one, another one."""
+    return {
+        "highlights": ["Two exits signed in the quarter."],
+        "quotes": [
+            {"text": "   ", "page": 1},
+            {"text": _KEEP_QUOTE, "page": 4},
+            {"text": _OTHER_QUOTE},
+        ],
+    }
+
+
+async def _keep_reading(engine: AsyncEngine, owner: UUID, **overrides: Any) -> DocumentReadingDTO:
+    kwargs: dict[str, Any] = {
+        "filename": _KEEP_FILE,
+        "findings": _keep_findings(),
+        "note": _keep_note(),
+    }
+    kwargs.update(overrides)
+    return await _create(engine, owner, **kwargs)
+
+
+async def _open_case(engine: AsyncEngine, user_id: UUID, title: str) -> CaseDTO:
+    async with tenant_context(engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
+        return await CaseRepository(session).create(
+            title=title, opened_by=user_id, opened_actor="pm", now=_now()
+        )
+
+
+async def _add_thread(engine: AsyncEngine, user_id: UUID, case_id: UUID, title: str) -> UUID:
+    async with tenant_context(engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
+        return (await CaseThreadRepository(session).add(case_id, title=title, now=_now())).id
+
+
+async def _remove_thread(engine: AsyncEngine, user_id: UUID, thread_id: UUID) -> None:
+    async with tenant_context(engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
+        await CaseThreadRepository(session).remove(thread_id, now=_now())
+
+
+async def _close_case(engine: AsyncEngine, user_id: UUID, case_id: UUID) -> None:
+    async with tenant_context(engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
+        await CaseRepository(session).close(
+            case_id, closed_by=user_id, closing_note="closed for the test", now=_now()
+        )
+
+
+async def _wait_case(engine: AsyncEngine, user_id: UUID, case_id: UUID) -> None:
+    async with tenant_context(engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
+        await CaseRepository(session).wait(
+            case_id, wait_until=date(2099, 1, 1), by=user_id, now=_now()
+        )
+
+
+async def _kept_rows(engine: AsyncEngine, user_id: UUID, case_id: UUID) -> list[CaseKeptDTO]:
+    """The case's kept rows that are still in the file."""
+    async with tenant_context(engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
+        return await CaseKeptRepository(session).list_for_case(case_id)
+
+
+async def _kept_get(engine: AsyncEngine, user_id: UUID, kept_id: UUID) -> CaseKeptDTO | None:
+    async with tenant_context(engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
+        return await CaseKeptRepository(session).get(kept_id)
+
+
+async def _figures(engine: AsyncEngine, user_id: UUID, case_id: UUID) -> list[CaseFigureDTO]:
+    async with tenant_context(engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
+        return await CaseFigureRepository(session).list_for_case(case_id)
+
+
+async def _set_brief(
+    client: AsyncClient, app: Any, token: str, case_id: UUID, thread_id: UUID | None = None
+) -> None:
+    """Hand the case to Shirley from its page (the brief), then choose its thread."""
+    response = await client.post(
+        f"/chat/brief/case/{case_id}", data={"csrf_token": token}, follow_redirects=False
+    )
+    assert response.status_code == 200, response.text
+    store = app.state.brief_stash
+    (session_id,) = list(store)
+    assert (store[session_id].kind, store[session_id].id) == (BRIEF_KIND_CASE, case_id)
+    if thread_id is not None:
+        store[session_id] = ActiveBrief(BRIEF_KIND_CASE, case_id, thread_id)
+
+
+async def _keep(client: AsyncClient, token: str | None, number: int = 1, **form: str) -> Any:
+    return await _post(client, number, "keep", token, **form)
+
+
+async def _undo(client: AsyncClient, token: str, **form: str) -> Any:
+    return await client.post(_KEEP_UNDO, data=form, headers={"X-CSRF-Token": token})
+
+
+def _badge(case: CaseDTO) -> str:
+    return f"CASE-{case.case_number:04d}"
+
+
+def _hh_mm(moment: datetime) -> str:
+    return f"{moment.astimezone(timezone.utc):%H:%M}"
+
+
+def _kept_line(body: str) -> str:
+    """The kept line's lead as a reader sees it."""
+    match = re.search(r'data-pf-rd="keep-done">.*?<p[^>]*>(.*?)</p>', body, re.S)
+    assert match is not None, body
+    return " ".join(html.unescape(re.sub(r"<[^>]*>", "", match.group(1))).split())
+
+
+def _undo_vals(body: str) -> dict[str, str]:
+    match = _UNDO_VALS.search(body)
+    assert match is not None, body
+    return json.loads(html.unescape(match.group(1)))
+
+
+def _header_cells(body: str) -> int:
+    match = _FINDINGS_HEAD.search(body)
+    assert match is not None, "no findings table"
+    return match.group(1).count("<th>")
+
+
+def _places(body: str) -> list[str]:
+    """The picker's places: the labels of its radios, in order."""
+    group = re.search(r'data-pf-rd="keep-places">(.*?)</div>', body, re.S)
+    if group is None:
+        return []
+    return [
+        " ".join(html.unescape(re.sub(r"<[^>]*>", " ", label)).split())
+        for label in re.findall(r"<label[^>]*>(.*?)</label>", group.group(1), re.S)
+    ]
+
+
+def _expected_payload(reading: DocumentReadingDTO, passage: str, page: int | None) -> dict:
+    return {
+        "passage": passage,
+        "page": page,
+        "filename": reading.filename,
+        "document_date": "2026-09-30",
+        "document_type": "quarterly_report",
+        "document_type_label": document_type_labels()["quarterly_report"],
+        "reading_number": reading.reading_number,
+    }
+
+
+def _plain_text(markup: str, name: str) -> str:
+    """The visible text of one Cases element, inline tags joined without a gap."""
+    block = cs_block(markup, name)
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]*>", "", block))).strip()
+
+
+async def _decide(engine: AsyncEngine, user_id: UUID, case_id: UUID) -> UUID:
+    """Record a decision (the freeze) and return its milestone entry."""
+    now = _now()
+    async with tenant_context(engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
+        await CaseDecisionRepository(session).upsert_draft(
+            case_id,
+            now=now,
+            options=[{"key": "a", "text": "Hold the cash for the call"}],
+            chosen_key="a",
+            rationale="The GP expects a further call.",
+        )
+        await CaseRepository(session).record_decision(case_id, recorded_by=user_id, now=now)
+        entries = await CaseRepository(session).list_entries(case_id, include_frozen=True)
+    (decision,) = [entry for entry in entries if entry.kind == "decision_record"]
+    return decision.id
+
+
+def _tool_context(tenant_id: UUID, user_id: UUID) -> None:
+    assert DATABASE_URL is not None
+    set_tool_context(
+        ToolExecutionContext(tenant_id=tenant_id, database_url=DATABASE_URL, user_id=user_id)
+    )
+
+
+async def test_k01_keep_is_offered_on_a_live_readings_page_to_owner_and_member(
+    web_client_factory: Any, seeded_users: dict[str, UUID]
+) -> None:
+    """K-01 (ADR-0141 §2, §6, D-RD-3-23): the gestures and their slots, by stored index."""
+    owner = seeded_users["owner"]
+    for role in ("owner", "member", "auditor"):
+        client, app = await web_client_factory(role)
+        if role == "owner":
+            await _keep_reading(app.state.engine, owner)
+        body = (await client.get("/api/reading-desk/readings/1")).text
+
+        if role == "auditor":
+            for hook in ("keep-now", "keep-to", "keep-slot"):
+                assert f'data-pf-rd="{hook}"' not in body, hook
+            assert _header_cells(body) == 4
+            token = await _page_token(client)
+            responses = [
+                await _keep(client, token, kind="quote", index="1"),
+                await client.get(
+                    "/api/reading-desk/readings/1/keep/picker",
+                    params={"kind": "quote", "index": "1"},
+                ),
+                await client.get(_KEEP_CANCEL),
+                await _undo(client, token, kept_id=str(uuid4())),
+            ]
+            for response in responses:
+                assert response.status_code == 403
+                assert response.json() == {"detail": "insufficient role"}
+            continue
+
+        assert _header_cells(body) == 5, role
+        rows = {
+            re.sub(r"<[^>]*>.*", "", cells.split("<td>", 2)[1], flags=re.S).strip(): (
+                cells,
+                slot,
+                inside,
+            )
+            for cells, slot, inside in _FINDING_ROW.findall(body)
+        }
+        assert set(rows) == {"NAV", "Key persons", "Net IRR"}
+        for label, index in (("NAV", 1), ("Net IRR", 3)):
+            cells, slot, inside = rows[label]
+            assert 'data-pf-rd="keep-now"' in cells and 'data-pf-rd="keep-to"' in cells
+            assert f'hx-target="#rd-keep-finding-{index}"' in cells
+            assert (slot, inside) == (f"rd-keep-finding-{index}", ""), label
+        cells, slot, _inside = rows["Key persons"]
+        assert 'data-pf-rd="keep' not in cells
+        assert slot == ""
+        quotes = _QUOTE_BLOCK.findall(body)
+        assert [(slot, inside) for _cite, slot, inside in quotes] == [
+            ("rd-keep-quote-1", ""),
+            ("rd-keep-quote-2", ""),
+        ]
+        for cite, slot, _inside in quotes:
+            assert 'data-pf-rd="keep-now"' in cite and 'data-pf-rd="keep-to"' in cite
+            assert f'hx-target="#{slot}"' in cite
+            assert 'hx-post="/api/reading-desk/readings/1/keep"' in cite
+
+
+async def test_k02_a_removed_reading_offers_and_takes_no_keep(
+    web_client_factory: Any, seeded_users: dict[str, UUID]
+) -> None:
+    """K-02 (ADR-0141 §2): a tombstone has no Keep; a keep on it is refused with 409."""
+    client, app = await web_client_factory("owner")
+    engine = app.state.engine
+    owner = seeded_users["owner"]
+    reading = await _keep_reading(engine, owner)
+    case = await _open_case(engine, owner, "Capital calls")
+    token = await _section_token(client)
+    await _set_brief(client, app, token, case.id)
+    await _remove(engine, owner, reading.id, "Wrong file.", _now())
+
+    page = (await client.get("/api/reading-desk/readings/1")).text
+    assert 'data-pf-rd="keep' not in page
+    for form in ({"kind": "quote", "index": "1"}, {"kind": "finding", "index": "1"}):
+        refused = await _keep(client, token, **form)
+        assert refused.status_code == 409
+        assert refused.headers["content-type"].startswith("text/html")
+        assert 'data-pf-rd="keep-refusal"' in refused.text
+        assert _KEEP_REMOVED in refused.text
+        assert "HX-Trigger" not in refused.headers
+    assert await _kept_rows(engine, owner, case.id) == []
+    assert await _figures(engine, owner, case.id) == []
+
+
+async def test_k03_keep_a_quote_into_the_briefs_thread(
+    web_client_factory: Any, seeded_users: dict[str, UUID]
+) -> None:
+    """K-03 (ADR-0141 §1, §2): one ``reading_excerpt`` row, built from the stored reading."""
+    client, app = await web_client_factory("owner")
+    engine = app.state.engine
+    owner = seeded_users["owner"]
+    long_line = "We expect to call a further 8–10% of commitments " * 3
+    passage = f"{long_line.strip()}\nThe second line of the quote."
+    reading = await _keep_reading(
+        engine, owner, note={"quotes": [{"text": passage, "page": 4}, {"text": _OTHER_QUOTE}]}
+    )
+    case = await _open_case(engine, owner, "Capital calls")
+    thread_id = await _add_thread(engine, owner, case.id, "Call outlook")
+    token = await _section_token(client)
+    await _set_brief(client, app, token, case.id, thread_id)
+
+    response = await _keep(client, token, kind="quote", index="0")
+
+    assert response.status_code == 200, response.text
+    (row,) = await _kept_rows(engine, owner, case.id)
+    assert (row.artifact, row.via, row.attachment_id) == ("reading_excerpt", "keep", None)
+    assert row.thread_id == thread_id
+    assert row.caption == long_line.strip()[:119].rstrip() + "…"
+    assert len(row.caption) == 120
+    assert row.payload == _expected_payload(reading, passage, 4)
+    assert row.payload_sha256 == kept_payload_sha256(row.payload)
+    assert 'data-pf-rd="keep-done"' in response.text
+    assert _kept_line(response.text) == (
+        f'Kept to {_badge(case)} · thread "Call outlook" · {_hh_mm(row.kept_at)}'
+    )
+    assert f'<a href="/cases/{case.id}#cs-thread-{thread_id}">{_badge(case)}</a>' in response.text
+    assert _undo_vals(response.text) == {"kept_id": str(row.id)}
+    trigger = json.loads(response.headers["HX-Trigger"])
+    assert trigger == {"pf:case-kept": {"case_id": str(case.id)}}
+
+    # Without a thread in the brief the quote goes to the file.
+    store = app.state.brief_stash
+    (session_id,) = list(store)
+    store[session_id] = ActiveBrief(BRIEF_KIND_CASE, case.id)
+    filed = await _keep(client, token, kind="quote", index="1")
+    assert filed.status_code == 200, filed.text
+    second = next(r for r in await _kept_rows(engine, owner, case.id) if r.id != row.id)
+    assert second.thread_id is None
+    assert _kept_line(filed.text) == f"Kept to {_badge(case)} · the file · {_hh_mm(second.kept_at)}"
+    assert f'<a href="/cases/{case.id}#cs-threads">' in filed.text
+
+
+async def test_k04_keep_a_finding_as_a_figures_row(
+    web_client_factory: Any, seeded_users: dict[str, UUID]
+) -> None:
+    """K-04 (ADR-0141 §6, D-RD-3-30): the stored value with its unit, the reference, no note."""
+    client, app = await web_client_factory("owner")
+    engine = app.state.engine
+    owner = seeded_users["owner"]
+    reading = await _keep_reading(engine, owner)
+    case = await _open_case(engine, owner, "Capital calls")
+    thread_id = await _add_thread(engine, owner, case.id, "Call outlook")
+    token = await _section_token(client)
+    await _set_brief(client, app, token, case.id, thread_id)
+    page = (await client.get("/api/reading-desk/readings/1")).text
+    assert "41,236,000" in page
+
+    response = await _keep(client, token, kind="finding", index="1")
+
+    assert response.status_code == 200, response.text
+    (figure,) = await _figures(engine, owner, case.id)
+    assert figure.label == "NAV"
+    assert figure.source == "document"
+    assert figure.value_text == "41236000 EUR"
+    assert figure.as_of == "30 Sep 2026"
+    assert figure.source_ref == {
+        "reading_number": reading.reading_number,
+        "filename": _KEEP_FILE,
+        "page": 7,
+    }
+    assert figure.note is None
+    assert await _kept_rows(engine, owner, case.id) == []
+    assert _kept_line(response.text) == (
+        f"Kept to {_badge(case)} · Figures · {_hh_mm(figure.created_at)}"
+    )
+    assert f'<a href="/cases/{case.id}#cs-figures">{_badge(case)}</a>' in response.text
+    assert _undo_vals(response.text) == {"figure_id": str(figure.id), "case_id": str(case.id)}
+    assert json.loads(response.headers["HX-Trigger"]) == {"pf:case-kept": {"case_id": str(case.id)}}
+
+    await _keep_reading(engine, owner, document_date=None, now=_T0 + timedelta(1))
+    undated = await _keep(client, token, number=2, kind="finding", index="3")
+    assert undated.status_code == 200, undated.text
+    irr = next(f for f in await _figures(engine, owner, case.id) if f.id != figure.id)
+    assert (irr.label, irr.value_text, irr.as_of) == ("Net IRR", "9.4%", None)
+    assert await _kept_rows(engine, owner, case.id) == []
+
+
+async def test_k05_without_a_target_keep_answers_the_picker(
+    web_client_factory: Any, seeded_users: dict[str, UUID]
+) -> None:
+    """K-05 (D-RD-3-23, D-RD-3-25): the picker, its places and cases; the no-case state."""
+    client, app = await web_client_factory("owner")
+    engine = app.state.engine
+    owner = seeded_users["owner"]
+    await _keep_reading(engine, owner)
+    token = await _section_token(client)
+
+    nothing = await _keep(client, token, kind="quote", index="1")
+    assert nothing.status_code == 200
+    assert "There is no open case to keep this in." in nothing.text
+    assert '<a class="pf-btn" href="/cases">Go to Cases</a>' in nothing.text
+    assert f'hx-get="{_KEEP_CANCEL}"' in nothing.text
+
+    waiting = await _open_case(engine, owner, "On hold")
+    await _wait_case(engine, owner, waiting.id)
+    closed = await _open_case(engine, owner, "Shut case")
+    await _close_case(engine, owner, closed.id)
+    other = await _open_case(engine, owner, "Other live case")
+    case = await _open_case(engine, owner, "Capital calls")
+    await _add_thread(engine, owner, case.id, "Call outlook")
+    gone = await _add_thread(engine, owner, case.id, "Old thread")
+    await _remove_thread(engine, owner, gone)
+    await _add_thread(engine, owner, case.id, "Liquidity")
+
+    picker = await _keep(client, token, kind="quote", index="1")
+    assert picker.status_code == 200
+    assert 'data-pf-rd="keep-picker"' in picker.text
+    assert f"Keep this in {_badge(case)} · Capital calls" in picker.text
+    assert _places(picker.text) == ["The file", "Call outlook Open", "Liquidity Open"]
+    assert 'name="thread_id" value="" checked' in picker.text
+    select = re.search(r'<select[^>]*data-pf-rd="keep-case".*?</select>', picker.text, re.S)
+    assert select is not None
+    options = html.unescape(select.group(0))
+    assert f"{_badge(other)} — Other live case" in options
+    assert f"{_badge(waiting)} — On hold · waiting" in options
+    assert "Shut case" not in options
+    assert 'hx-get="/api/reading-desk/readings/1/keep/picker"' in select.group(0)
+    assert "HX-Trigger" not in picker.headers
+
+    finding = await _keep(client, token, kind="finding", index="1")
+    assert finding.status_code == 200
+    assert 'data-pf-rd="keep-picker"' in finding.text
+    assert 'type="radio"' not in finding.text
+    assert html.unescape(_FIGURES_SUB) in html.unescape(finding.text)
+
+    await _set_brief(client, app, token, case.id)
+    picked = await _keep(client, token, kind="quote", index="1", pick="1")
+    assert picked.status_code == 200
+    assert 'data-pf-rd="keep-picker"' in picked.text
+
+    chosen = await client.get(
+        "/api/reading-desk/readings/1/keep/picker",
+        params={"kind": "quote", "index": "1", "case_id": str(other.id), "thread_id": ""},
+    )
+    assert chosen.status_code == 200
+    assert f"Keep this in {_badge(other)} · Other live case" in chosen.text
+    assert _places(chosen.text) == ["The file"]
+
+    cancel = await client.get(_KEEP_CANCEL)
+    assert (cancel.status_code, cancel.text) == (200, "")
+    for each in (case, other, waiting, closed):
+        assert await _kept_rows(engine, owner, each.id) == []
+        assert await _figures(engine, owner, each.id) == []
+
+
+async def test_k06_the_pickers_choice_keeps_there_and_becomes_the_brief(
+    web_client_factory: Any, seeded_users: dict[str, UUID]
+) -> None:
+    """K-06 (D-RD-3-28, D-CS-B-86): the posted thread, ``pf:brief-changed``, then Keep → there."""
+    client, app = await web_client_factory("owner")
+    engine = app.state.engine
+    owner = seeded_users["owner"]
+    await _keep_reading(engine, owner)
+    case = await _open_case(engine, owner, "Capital calls")
+    thread_id = await _add_thread(engine, owner, case.id, "Call outlook")
+    token = await _section_token(client)
+
+    posted = await _keep(
+        client, token, kind="quote", index="1", case_id=str(case.id), thread_id=str(thread_id)
+    )
+    assert posted.status_code == 200, posted.text
+    assert json.loads(posted.headers["HX-Trigger"]) == {
+        "pf:case-kept": {"case_id": str(case.id)},
+        "pf:brief-changed": {},
+    }
+    follow = await _keep(client, token, kind="quote", index="2")
+    assert follow.status_code == 200, follow.text
+    assert "pf:brief-changed" not in json.loads(follow.headers["HX-Trigger"])
+    rows = await _kept_rows(engine, owner, case.id)
+    assert [row.thread_id for row in rows] == [thread_id, thread_id]
+    assert [row.payload["passage"] for row in rows] == [_KEEP_QUOTE, _OTHER_QUOTE]
+
+
+async def test_k07_a_closed_or_foreign_case_is_refused(
+    web_client_factory: Any,
+    seeded_users: dict[str, UUID],
+    fresh_superuser_engine: AsyncEngine,
+) -> None:
+    """K-07 (D-RD-3-27): a posted closed or foreign case → 409; a stale brief → the picker."""
+    client, app = await web_client_factory("owner")
+    engine = app.state.engine
+    owner = seeded_users["owner"]
+    await _keep_reading(engine, owner)
+    live = await _open_case(engine, owner, "Capital calls")
+    closed = await _open_case(engine, owner, "Shut case")
+    await _close_case(engine, owner, closed.id)
+    other_tenant, other_user = await _other_tenant(fresh_superuser_engine, engine)
+    async with tenant_context(engine, other_tenant, user_id=other_user) as session:
+        foreign = await CaseRepository(session).create(
+            title="Foreign case", opened_by=other_user, opened_actor="pm", now=_now()
+        )
+    token = await _section_token(client)
+
+    for case_id in (closed.id, foreign.id):
+        for kind in ("quote", "finding"):
+            refused = await _keep(
+                client, token, kind=kind, index="1", case_id=str(case_id), thread_id=""
+            )
+            assert refused.status_code == 409, (case_id, kind)
+            assert 'data-pf-rd="keep-picker"' in refused.text
+            assert 'data-pf-rd="keep-error"' in refused.text
+            assert _CASE_GONE in html.unescape(refused.text)
+            assert "Foreign case" not in refused.text
+            assert "HX-Trigger" not in refused.headers
+
+    await _set_brief(client, app, token, live.id)
+    await _close_case(engine, owner, live.id)
+    stale = await _keep(client, token, kind="quote", index="1")
+    assert stale.status_code == 200
+    assert 'data-pf-rd="keep-picker"' in stale.text
+    assert "There is no open case to keep this in." in stale.text
+    for case in (live, closed):
+        assert await _kept_rows(engine, owner, case.id) == []
+        assert await _figures(engine, owner, case.id) == []
+
+
+async def test_k08_a_removed_thread_is_refused_for_the_posted_case(
+    web_client_factory: Any, seeded_users: dict[str, UUID]
+) -> None:
+    """K-08 (D-RD-3-27): a posted thread removed since → 409, the picker of the posted case."""
+    client, app = await web_client_factory("owner")
+    engine = app.state.engine
+    owner = seeded_users["owner"]
+    await _keep_reading(engine, owner)
+    posted = await _open_case(engine, owner, "Posted case")
+    thread_id = await _add_thread(engine, owner, posted.id, "Call outlook")
+    await _remove_thread(engine, owner, thread_id)
+    newer = await _open_case(engine, owner, "Newer case")
+    token = await _section_token(client)
+
+    refused = await _keep(
+        client, token, kind="quote", index="1", case_id=str(posted.id), thread_id=str(thread_id)
+    )
+
+    assert refused.status_code == 409
+    assert 'data-pf-rd="keep-picker"' in refused.text
+    assert _THREAD_GONE in html.unescape(refused.text)
+    assert f"Keep this in {_badge(posted)} · Posted case" in refused.text
+    assert "HX-Trigger" not in refused.headers
+    for case in (posted, newer):
+        assert await _kept_rows(engine, owner, case.id) == []
+
+
+async def test_k09_undo_of_a_kept_quote_marks_it_removed(
+    web_client_factory: Any, seeded_users: dict[str, UUID]
+) -> None:
+    """K-09 (ADR-0141 §7, D-CS-B-99): ``removed_at``, never a delete; the calm refusals."""
+    client, app = await web_client_factory("owner")
+    engine = app.state.engine
+    owner = seeded_users["owner"]
+    await _keep_reading(engine, owner)
+    case = await _open_case(engine, owner, "Capital calls")
+    token = await _section_token(client)
+    await _set_brief(client, app, token, case.id)
+    kept = await _keep(client, token, kind="quote", index="1")
+    vals = _undo_vals(kept.text)
+    undo_button = re.search(r'<button[^>]*data-pf-rd="keep-undo"[^>]*>', kept.text, re.S)
+    assert undo_button is not None and f'hx-post="{_KEEP_UNDO}"' in undo_button.group(0)
+
+    undone = await _undo(client, token, **vals)
+    assert (undone.status_code, undone.text) == (200, "")
+    assert json.loads(undone.headers["HX-Trigger"]) == {"pf:case-kept": {"case_id": str(case.id)}}
+    row = await _kept_get(engine, owner, UUID(vals["kept_id"]))
+    assert row is not None and row.removed_at is not None
+    assert await _kept_rows(engine, owner, case.id) == []
+
+    again = await _undo(client, token, **vals)
+    assert again.status_code == 409
+    assert 'data-pf-rd="keep-refusal"' in again.text and "Already removed." in again.text
+    assert "HX-Trigger" not in again.headers
+    assert (await _undo(client, token, kept_id="not-a-uuid")).status_code == 409
+
+    second = _undo_vals((await _keep(client, token, kind="quote", index="2")).text)
+    await _close_case(engine, owner, case.id)
+    closed = await _undo(client, token, **second)
+    assert closed.status_code == 409
+    assert "That case is closed." in closed.text
+    still = await _kept_get(engine, owner, UUID(second["kept_id"]))
+    assert still is not None and still.removed_at is None
+
+
+async def test_k10_undo_of_a_kept_finding_deletes_the_figure(
+    web_client_factory: Any, seeded_users: dict[str, UUID]
+) -> None:
+    """K-10 (ADR-0141 §7, D-CS-B-115): the figure deleted; the calm refusals; another case's."""
+    client, app = await web_client_factory("owner")
+    engine = app.state.engine
+    owner = seeded_users["owner"]
+    await _keep_reading(engine, owner)
+    case = await _open_case(engine, owner, "Capital calls")
+    other = await _open_case(engine, owner, "Other case")
+    token = await _section_token(client)
+    await _set_brief(client, app, token, case.id)
+    vals = _undo_vals((await _keep(client, token, kind="finding", index="1")).text)
+
+    undone = await _undo(client, token, **vals)
+    assert (undone.status_code, undone.text) == (200, "")
+    assert json.loads(undone.headers["HX-Trigger"]) == {"pf:case-kept": {"case_id": str(case.id)}}
+    assert await _figures(engine, owner, case.id) == []
+
+    again = await _undo(client, token, **vals)
+    assert again.status_code == 409 and "Already removed." in again.text
+
+    foreign = _undo_vals(
+        (
+            await _keep(
+                client, token, kind="finding", index="3", case_id=str(other.id), thread_id=""
+            )
+        ).text
+    )
+    crossed = await _undo(client, token, figure_id=foreign["figure_id"], case_id=str(case.id))
+    assert crossed.status_code == 409 and "Already removed." in crossed.text
+    assert [str(f.id) for f in await _figures(engine, owner, other.id)] == [foreign["figure_id"]]
+
+    await _close_case(engine, owner, other.id)
+    closed = await _undo(client, token, **foreign)
+    assert closed.status_code == 409
+    assert f"{_badge(other)} is closed." in closed.text
+    assert len(await _figures(engine, owner, other.id)) == 1
+
+
+async def test_k11_what_was_kept_outlives_the_reading(
+    web_client_factory: Any, seeded_users: dict[str, UUID]
+) -> None:
+    """K-11 (ADR-0141 §8): freeze, remove the reading — the case and its frozen file keep both."""
+    client, app = await web_client_factory("owner")
+    engine = app.state.engine
+    owner = seeded_users["owner"]
+    reading = await _keep_reading(engine, owner)
+    case = await _open_case(engine, owner, "Capital calls")
+    token = await _section_token(client)
+    await _set_brief(client, app, token, case.id)
+    assert (await _keep(client, token, kind="quote", index="1")).status_code == 200
+    assert (await _keep(client, token, kind="finding", index="1")).status_code == 200
+    (figure,) = await _figures(engine, owner, case.id)
+    decision = await _decide(engine, owner, case.id)
+    await _remove(engine, owner, reading.id, "Wrong file.", _now())
+
+    cite = f"as read, p. 4 · {_KEEP_FILE} · Quarterly report · 30 Sep 2026 · R-0001"
+    page = (await client.get(f"/api/cases/{case.id}", follow_redirects=False)).text
+    kept = cs_block(cs_block(page, "block", data_pf_cs_name="threads"), "kept")
+    assert _KEEP_QUOTE in cs_text(kept, "reading-quote")
+    assert _plain_text(kept, "reading-cite") == cite
+    figures = cs_block(page, "block", data_pf_cs_name="figures")
+    row = cs_block(figures, "figure", id=f"cs-figure-{figure.id}")
+    assert cs_text(row, "figure-reading") == "R-0001"
+    assert "41236000 EUR" in row
+
+    view = (await client.get(f"/api/cases/{case.id}/record/{decision}/file")).text
+    frozen = cs_block(view, "frozen-kept", data_pf_cs_kind="reading_excerpt")
+    assert _KEEP_QUOTE in cs_text(frozen, "reading-quote")
+    assert _plain_text(frozen, "reading-cite") == cite
+    frozen_figure = cs_block(view, "frozen-figure")
+    assert "41236000 EUR" in cs_text(frozen_figure)
+    assert _plain_text(frozen_figure, "frozen-figure-reading") == "R-0001, p. 7"
+
+    assert (await client.get("/assistants/readings/1")).status_code == 200
+    tombstone = (await client.get("/api/reading-desk/readings/1")).text
+    assert 'data-pf-rd-state="removed"' in tombstone
+    assert "This reading was removed." in tombstone
+
+
+async def test_k12_the_cases_search_finds_only_the_kept_quote(
+    web_client_factory: Any, seeded_users: dict[str, UUID]
+) -> None:
+    """K-12 (ADR-0141 §5): the kept passage is found; the rest of the reading is not."""
+    client, app = await web_client_factory("owner")
+    engine = app.state.engine
+    owner = seeded_users["owner"]
+    await _keep_reading(engine, owner)
+    case = await _open_case(engine, owner, "Liquidity review")
+    token = await _section_token(client)
+    await _set_brief(client, app, token, case.id)
+    assert (await _keep(client, token, kind="quote", index="1")).status_code == 200
+
+    _tool_context(SENTINEL_TENANT_ID, owner)
+    try:
+        for words, found in (
+            ("call a further", True),
+            ("second half of 2027", False),
+            ("exits signed", False),
+            ("Nordlicht_II", False),
+        ):
+            async with tenant_context(engine, SENTINEL_TENANT_ID, user_id=owner) as session:
+                matched = await CaseRepository(session).search_working_file(words)
+            assert [c.id for c in matched] == ([case.id] if found else []), words
+            listed = await client.get("/api/cases/list", params={"q": words})
+            badges = [wd_attr(row, "data-pf-cs-case") for row in cs_blocks(listed.text, "row")]
+            assert badges == ([_badge(case)] if found else []), words
+            head = search_cases(words).splitlines()[0]
+            assert head == (f'1 match for "{words}"' if found else f'0 matches for "{words}"')
+    finally:
+        clear_tool_context()
+
+
+async def test_k13_untrusted_text_stays_inert_through_keep(
+    web_client_factory: Any, seeded_users: dict[str, UUID]
+) -> None:
+    """K-13 (ADR-0141 §3): a planted script is text in every answer, page, file and search."""
+    client, app = await web_client_factory("owner")
+    engine = app.state.engine
+    owner = seeded_users["owner"]
+    await _keep_reading(
+        engine,
+        owner,
+        filename=f"{_SCRIPT}.pdf",
+        findings=[_finding(label=f"NAV {_SCRIPT}", value=f"41236000{_SCRIPT}")],
+        note={"quotes": [{"text": f"We expect a call. {_SCRIPT}", "page": 4}]},
+    )
+    case = await _open_case(engine, owner, "Planted")
+    token = await _section_token(client)
+
+    picker = await _keep(client, token, kind="quote", index="0")
+    assert 'data-pf-rd="keep-picker"' in picker.text
+    await _set_brief(client, app, token, case.id)
+    quote = await _keep(client, token, kind="quote", index="0")
+    finding = await _keep(client, token, kind="finding", index="0")
+    for response in (picker, quote, finding):
+        assert response.status_code == 200, response.text
+        assert _SCRIPT not in response.text
+    decision = await _decide(engine, owner, case.id)
+
+    page = (await client.get(f"/api/cases/{case.id}", follow_redirects=False)).text
+    assert _SCRIPT not in page
+    kept = cs_block(cs_block(page, "block", data_pf_cs_name="threads"), "kept")
+    assert _SCRIPT_ESCAPED in cs_block(kept, "reading-quote")
+    assert f"{_SCRIPT_ESCAPED}.pdf" in cs_block(kept, "reading-cite")
+    (figure,) = await _figures(engine, owner, case.id)
+    row = cs_block(
+        cs_block(page, "block", data_pf_cs_name="figures"), "figure", id=f"cs-figure-{figure.id}"
+    )
+    assert f"NAV {_SCRIPT_ESCAPED}" in row
+
+    view = (await client.get(f"/api/cases/{case.id}/record/{decision}/file")).text
+    assert _SCRIPT not in view
+    assert cs_count(view, "frozen-kept", data_pf_cs_kind="reading_excerpt") == 1
+    listed = await client.get("/api/cases/list", params={"q": "alert(1)"})
+    assert [wd_attr(r, "data-pf-cs-case") for r in cs_blocks(listed.text, "row")] == [_badge(case)]
+    assert _SCRIPT not in listed.text
+
+    _tool_context(SENTINEL_TENANT_ID, owner)
+    try:
+        lines = get_case(case.case_number).splitlines()
+    finally:
+        clear_tool_context()
+    index = next(i for i, line in enumerate(lines) if "kept: reading excerpt" in line)
+    assert f"“We expect a call. {_SCRIPT}”" in lines[index]
+    assert lines[index + 1].strip() == f"as read, p. 4 · {_SCRIPT}.pdf · R-0001"
+
+
+async def test_k14_keep_uses_nothing_but_the_kind_and_the_index(
+    web_client_factory: Any,
+    seeded_users: dict[str, UUID],
+    fresh_superuser_engine: AsyncEngine,
+) -> None:
+    """K-14 (D-RD-3-27): an item the reading does not hold → 400; the form's extras are unused."""
+    client, app = await web_client_factory("owner")
+    engine = app.state.engine
+    owner = seeded_users["owner"]
+    reading = await _keep_reading(engine, owner)
+    await _other_tenant_reading(fresh_superuser_engine, engine, count=3)
+    case = await _open_case(engine, owner, "Capital calls")
+    token = await _section_token(client)
+    await _set_brief(client, app, token, case.id)
+
+    for form in (
+        {"kind": "other", "index": "1"},
+        {"kind": "quote", "index": "-1"},
+        {"kind": "quote", "index": "x"},
+        {"kind": "quote", "index": ""},
+        {"kind": "quote", "index": "3"},
+        {"kind": "quote", "index": "0"},  # the blank quote
+        {"kind": "finding", "index": "4"},
+        {"kind": "finding", "index": "2"},  # the list
+        {"kind": "finding", "index": "0"},  # not found
+    ):
+        response = await _keep(client, token, **form)
+        assert response.status_code == 400, form
+        assert response.json() == {"detail": "Unknown item."}, form
+    assert (await _keep(client, token, number=2, kind="quote", index="1")).status_code == 404
+    unsigned = await _keep(client, None, kind="quote", index="1")
+    assert unsigned.status_code == 403
+    assert unsigned.json() == {"detail": "CSRF token missing or invalid."}
+    assert await _kept_rows(engine, owner, case.id) == []
+    assert await _figures(engine, owner, case.id) == []
+
+    forged = {"passage": "Forged passage.", "value_text": "999 EUR", "label": "Forged"}
+    assert (await _keep(client, token, kind="quote", index="1", **forged)).status_code == 200
+    assert (await _keep(client, token, kind="finding", index="1", **forged)).status_code == 200
+    (row,) = await _kept_rows(engine, owner, case.id)
+    assert row.payload == _expected_payload(reading, _KEEP_QUOTE, 4)
+    (figure,) = await _figures(engine, owner, case.id)
+    assert (figure.label, figure.value_text) == ("NAV", "41236000 EUR")
+
+
+def test_k15_a_kept_findings_as_of_is_the_figures_date_form() -> None:
+    """K-15 (ADR-0141 §6): ``dd Mon YYYY``, the form the Figures block writes; ``None`` stays."""
+    day = date(2026, 9, 30)
+    assert figure_as_of(day) == "30 Sep 2026"
+    assert figure_as_of(day) == cases_day(day)
+    assert figure_as_of(None) is None
+
+
+async def test_k16_the_same_quote_kept_twice_writes_twice(
+    web_client_factory: Any, seeded_users: dict[str, UUID]
+) -> None:
+    """K-16 (D-RD-3-29): no dedup; Undo of the second leaves the first."""
+    client, app = await web_client_factory("owner")
+    engine = app.state.engine
+    owner = seeded_users["owner"]
+    await _keep_reading(engine, owner)
+    case = await _open_case(engine, owner, "Capital calls")
+    token = await _section_token(client)
+    await _set_brief(client, app, token, case.id)
+
+    first = _undo_vals((await _keep(client, token, kind="quote", index="1")).text)
+    second = _undo_vals((await _keep(client, token, kind="quote", index="1")).text)
+    assert first != second
+    assert len(await _kept_rows(engine, owner, case.id)) == 2
+
+    assert (await _undo(client, token, **second)).status_code == 200
+    (left,) = await _kept_rows(engine, owner, case.id)
+    assert str(left.id) == first["kept_id"]

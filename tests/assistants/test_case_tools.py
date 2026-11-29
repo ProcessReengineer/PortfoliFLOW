@@ -57,7 +57,6 @@ from services.tools._tool_context import (
     clear_tool_data,
     set_tool_context,
 )
-import services.cases.file_text as file_text_module
 from services.tools.case_tools import get_case, list_cases, search_cases
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
@@ -432,12 +431,12 @@ async def test_ct08_another_tenants_cases_are_invisible(
 
 
 async def test_ct10_search_cases_finds_a_kept_reading_passage(
-    book: _Book, app_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+    book: _Book, app_engine: AsyncEngine
 ) -> None:
     """CT-10 (ADR-0141 §4/§5): the passage is found, the file name is not; ``get_case`` reads it.
 
-    The line is longer than the file text's line bound, so ``get_case`` is
-    read with the bound widened (P-RD-3b1 F-1, as FT-10).
+    ``get_case`` holds the kept line and, beneath it, the provenance line —
+    at the file text's real line bound (D-RD-3-22, as FT-10).
     """
     async with tenant_context(app_engine, book.tenant_id, user_id=book.pm) as session:
         case = await CaseRepository(session).get_by_number(book.open_theirs)
@@ -468,10 +467,14 @@ async def test_ct10_search_cases_finds_a_kept_reading_passage(
     assert _badges(found) == [_badge(book.open_theirs)]
     assert search_cases("Nordlicht_II_Q3") == '0 matches for "Nordlicht_II_Q3"\nnone'
 
-    monkeypatch.setattr(file_text_module, "LINE_CHARS", 400)
-    lines = [line.strip() for line in get_case(book.open_theirs).splitlines()]
-    assert (
+    lines = get_case(book.open_theirs).splitlines()
+    index = next(i for i, line in enumerate(lines) if "Call outlook" in line)
+    kept_line, as_read_line = lines[index], lines[index + 1]
+    assert kept_line.strip() == (
         "kept: reading excerpt · Call outlook · “We expect to call a further 8–10% of"
-        " commitments before the end of Q1 2027.” · as read, p. 4 ·"
-        " Nordlicht_II_Q3_2026_Quarterly_Report.pdf · R-0047"
-    ) in lines
+        " commitments before the end of Q1 2027.”"
+    )
+    indent = kept_line[: len(kept_line) - len(kept_line.lstrip(" "))]
+    assert as_read_line == (
+        f"{indent}  as read, p. 4 · Nordlicht_II_Q3_2026_Quarterly_Report.pdf · R-0047"
+    )

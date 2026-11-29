@@ -103,6 +103,9 @@ MAX_CHARS: int = 8_000
 # The per-section bounds (D-CS-B-107): the first or the most recent N.
 _MAX_THREADS = 12
 _MAX_KEPT_PER_THREAD = 4
+# A reading excerpt's file name in its provenance line: clipped, so the line
+# bound never cuts the reading's number that follows it (ADR-0141 §4).
+_FILE_NAME_CHARS = 100
 _MAX_FIGURES = 20
 _MAX_CONVERSATIONS = 8
 _MAX_POINTS = 20
@@ -525,30 +528,38 @@ def _render_question(
     return _section(_QUESTION_HEADINGS[_framing(case)], lines)
 
 
-def _as_read_parts(payload: Mapping[str, Any]) -> list[str]:
-    """A reading excerpt's provenance: *as read* with the page, the file name, ``R-nnnn``.
+def _as_read_line(payload: Any) -> str:
+    """A reading excerpt's provenance line: *as read* with the page, the file name, ``R-nnnn``.
 
-    The three parts ADR-0141 §4 admits to the file text; the document type,
-    its label and the document date stay out.
+    The three parts ADR-0141 §4 admits to the file text beside the passage;
+    the document type, its label and the document date stay out. It is a
+    line of its own beneath the kept line (:func:`_kept_lines`), and the file
+    name is clipped to :data:`_FILE_NAME_CHARS` — so the line bound cuts
+    neither *as read* nor the reading's number, however long the passage is.
     """
-    page = payload.get("page")
+    fields = payload if isinstance(payload, Mapping) else {}
+    page = fields.get("page")
     has_page = isinstance(page, int) and not isinstance(page, bool)
-    number = payload.get("reading_number")
+    number = fields.get("reading_number")
     has_number = isinstance(number, int) and not isinstance(number, bool) and number > 0
-    return [
+    filename = _one_line(fields.get("filename"))
+    if len(filename) > _FILE_NAME_CHARS:
+        filename = filename[: _FILE_NAME_CHARS - 1].rstrip() + _ELLIPSIS
+    parts = [
         f"as read, p. {page}" if has_page else "as read",
-        _one_line(payload.get("filename")),
+        filename,
         f"R-{number:04d}" if has_number else "",
     ]
+    return " · ".join(part for part in parts if part)
 
 
 def _kept_line(row: CaseKeptDTO) -> str:
     """One kept row as its caption line — never its payload beyond the caption.
 
-    An excerpt adds its quoted passage — a reading excerpt also *as read*,
-    the page, the file name and ``R-nnnn`` (ADR-0141 §4); a generated
-    document reads as its title and the first line of its body. A chart's
-    spec, a document's bytes and every other payload field stay out
+    An excerpt adds its quoted passage — a reading excerpt's provenance
+    follows on a line of its own (:func:`_as_read_line`, ADR-0141 §4); a
+    generated document reads as its title and the first line of its body. A
+    chart's spec, a document's bytes and every other payload field stay out
     (D-CS-B-112).
     """
     payload = row.payload if isinstance(row.payload, Mapping) else {}
@@ -558,12 +569,9 @@ def _kept_line(row: CaseKeptDTO) -> str:
         title = _one_line(payload.get("title")) or caption
         body = _prose_lines(payload.get("body"))
         parts = [label, title, body[0] if body else ""]
-    elif row.artifact == "document_excerpt":
+    elif row.artifact in ("document_excerpt", "reading_excerpt"):
         passage = _one_line(payload.get("passage"))
         parts = [label, caption, f"“{passage}”" if passage else ""]
-    elif row.artifact == "reading_excerpt":
-        passage = _one_line(payload.get("passage"))
-        parts = [label, caption, f"“{passage}”" if passage else "", *_as_read_parts(payload)]
     else:
         parts = [label, caption]
     return "kept: " + " · ".join(part for part in parts if part)
@@ -571,9 +579,12 @@ def _kept_line(row: CaseKeptDTO) -> str:
 
 def _kept_lines(rows: Sequence[CaseKeptDTO], indent: str) -> list[str]:
     shown, omitted = _bounded(rows, _MAX_KEPT_PER_THREAD)
-    return [f"{indent}{_kept_line(row)}" for row in shown] + [
-        f"{indent}{line}" for line in _more(omitted)
-    ]
+    lines: list[str] = []
+    for row in shown:
+        lines.append(f"{indent}{_kept_line(row)}")
+        if row.artifact == "reading_excerpt":
+            lines.append(f"{indent}{_INDENT}{_as_read_line(row.payload)}")
+    return lines + [f"{indent}{line}" for line in _more(omitted)]
 
 
 def _render_threads(

@@ -41,6 +41,9 @@ Coverage:
     error, a profile error at run time, no write without an engine, the
     proposal line, and the worker that outlives a closed or cancelled
     stream.
+12. Keep (P-RD-3b2, S-01): a result block shares the reading's findings
+    table and note but sets no ``keep`` — no Keep gesture, no slot, four
+    columns — while the reading's own page carries them.
 
 The :class:`ScraperService` is mocked at the boundary so no real
 PDFs or LLM endpoints are involved.
@@ -1910,6 +1913,34 @@ async def test_result_text_is_escaped(
     assert 'data-pf-rd-state="failed"' in body
     assert "<script>" not in body
     assert "&lt;script&gt;" in body
+
+
+async def test_s01_a_result_block_offers_no_keep(
+    web_client_factory: Any,
+    seeded_user: tuple[UUID, str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S-01 (ADR-0141 §2, D-RD-2-41): Keep lives on the reading's page, not in a result block."""
+    _id, email, password = seeded_user
+    client, _app = await web_client_factory()
+    csrf = await _login_and_get_csrf(client, email, password)
+    _install_extractions(monkeypatch, _rich_extraction("a.pdf"))
+
+    frames = await _run_to_end(client, csrf, [("a.pdf", b"%PDF-1.4\nA")])
+
+    assert frames[-1][0] == "result"
+    body = frames[-1][1]
+    for hook in ("keep-now", "keep-to", "keep-slot"):
+        assert f'data-pf-rd="{hook}"' not in body, hook
+    head = re.search(r'<table class="pf-table"><thead><tr>(.*?)</tr></thead>', body, re.S)
+    assert head is not None
+    assert head.group(1).count("<th>") == 4
+    assert "We expect two calls." in body
+
+    reading = (await client.get("/api/reading-desk/readings/1")).text
+    own = re.search(r'<table class="pf-table"><thead><tr>(.*?)</tr></thead>', reading, re.S)
+    assert own is not None and own.group(1).count("<th>") == 5
+    assert 'data-pf-rd="keep-slot"' in reading
 
 
 async def test_a_read_file_that_is_not_saved_says_so(

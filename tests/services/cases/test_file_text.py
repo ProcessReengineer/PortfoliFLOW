@@ -25,9 +25,13 @@ Coverage
 * FT-09: a stand that raises — in the composition, or on the database —
   reads *Where we stand: not available — …*, and the rest of the file follows
   (5a F-4, D-CS-B-120).
-* FT-10: a ``reading_excerpt`` reads its passage, *as read* with the page,
-  the file name and ``R-nnnn`` — never its type or document date (ADR-0141
-  §4); a line of a realistic passage is clipped at :data:`LINE_CHARS`.
+* FT-10: a ``reading_excerpt`` reads its passage on the kept line and, one
+  indent deeper beneath it, *as read* with the page, the file name and
+  ``R-nnnn`` — never its type or document date (ADR-0141 §4, D-RD-3-22).
+* FT-11: the line bound never cuts a reading excerpt's provenance: a long
+  passage clips the kept line only, a long file name is clipped to 100
+  characters inside the provenance line; a ``document_excerpt`` gets no
+  second line.
 """
 
 from __future__ import annotations
@@ -610,62 +614,138 @@ _READING_EXCERPT = {
     "reading_number": 47,
 }
 
-#: FT-10's line in full — as the composition builds it, before the clip.
+#: FT-10's two lines for the first row: the kept line, and beneath it, one
+#: indent deeper, the provenance line (D-RD-3-22).
 READING_EXCERPT_LINE = (
     "kept: reading excerpt · Call outlook · “We expect to call a further 8–10% of"
-    " commitments before the end of Q1 2027.” · as read, p. 4 ·"
-    " Nordlicht_II_Q3_2026_Quarterly_Report.pdf · R-0047"
+    " commitments before the end of Q1 2027.”"
 )
+READING_EXCERPT_AS_READ_LINE = "as read, p. 4 · Nordlicht_II_Q3_2026_Quarterly_Report.pdf · R-0047"
 
 
-async def test_ft10_a_reading_excerpt_reads_as_read_with_page_file_and_number(
-    app_engine: AsyncEngine, seed_tenant, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """FT-10 (ADR-0141 §4): *as read*, the page, the file name, ``R-nnnn`` — nothing else.
+def _line_after(text: str, needle: str) -> tuple[str, str]:
+    """The first line holding ``needle`` and the line that follows it, unstripped."""
+    lines = text.splitlines()
+    index = next(i for i, line in enumerate(lines) if needle in line)
+    return lines[index], lines[index + 1]
 
-    The full line is longer than :data:`LINE_CHARS`, so it is asserted with
-    the bound widened; at the real bound the clip cuts it before the file
-    name and the number (a finding of P-RD-3b1, F-1).
-    """
-    tenant_id, pm, _ = await _people(app_engine, seed_tenant, "FT 10")
+
+def _indent_of(line: str) -> str:
+    return line[: len(line) - len(line.lstrip(" "))]
+
+
+async def _keep_reading_excerpts(
+    app_engine: AsyncEngine, tenant_id: UUID, pm: UUID, *payloads: tuple[str, dict[str, Any]]
+) -> CaseDTO:
+    """A case with one file-level ``reading_excerpt`` per ``(caption, payload)``."""
     async with tenant_context(app_engine, tenant_id, user_id=pm) as session:
         case = await _open(session, pm, "Capital calls")
         kept = CaseKeptRepository(session)
-        await kept.keep(
-            case.id,
-            artifact="reading_excerpt",
-            payload=dict(_READING_EXCERPT),
-            kept_by=pm,
-            via="keep",
-            caption="Call outlook",
-            now=_now(),
-        )
-        await kept.keep(
-            case.id,
-            artifact="reading_excerpt",
-            payload={**_READING_EXCERPT, "page": None, "reading_number": "47"},
-            kept_by=pm,
-            via="keep",
-            caption="Second look",
-            now=_now(),
-        )
+        for caption, payload in payloads:
+            await kept.keep(
+                case.id,
+                artifact="reading_excerpt",
+                payload=payload,
+                kept_by=pm,
+                via="keep",
+                caption=caption,
+                now=_now(),
+            )
+    return case
 
-    clipped_text = await _render(app_engine, tenant_id, pm, case.id)
-    monkeypatch.setattr(file_text_module, "LINE_CHARS", 400)
+
+async def test_ft10_a_reading_excerpt_reads_as_read_with_page_file_and_number(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    """FT-10 (ADR-0141 §4, D-RD-3-22): the kept line, then *as read*, the page, the file, ``R-nnnn``.
+
+    At the real bound: the provenance is a line of its own, one indent
+    deeper than the kept line, so the line bound no longer cuts it (F-1 of
+    P-RD-3b1). The type, its label and the document date stay out.
+    """
+    tenant_id, pm, _ = await _people(app_engine, seed_tenant, "FT 10")
+    case = await _keep_reading_excerpts(
+        app_engine,
+        tenant_id,
+        pm,
+        ("Call outlook", dict(_READING_EXCERPT)),
+        ("Second look", {**_READING_EXCERPT, "page": None, "reading_number": "47"}),
+    )
+
     text = await _render(app_engine, tenant_id, pm, case.id)
 
-    lines = [line.strip() for line in text.splitlines()]
-    assert READING_EXCERPT_LINE in lines
-    second = next(line for line in lines if "Second look" in line)
-    assert second == (
+    kept_line, as_read_line = _line_after(text, "Call outlook")
+    assert kept_line.strip() == READING_EXCERPT_LINE
+    assert as_read_line == f"{_indent_of(kept_line)}  {READING_EXCERPT_AS_READ_LINE}"
+    second, second_as_read = _line_after(text, "Second look")
+    assert second.strip() == (
         "kept: reading excerpt · Second look · “We expect to call a further 8–10% of"
-        " commitments before the end of Q1 2027.” · as read ·"
-        " Nordlicht_II_Q3_2026_Quarterly_Report.pdf"
+        " commitments before the end of Q1 2027.”"
+    )
+    assert second_as_read == (
+        f"{_indent_of(second)}  as read · Nordlicht_II_Q3_2026_Quarterly_Report.pdf"
     )
     for absent in ("Quarterly report", "quarterly_report", "2026-09-30"):
         assert absent not in text, absent
 
-    # At the real bound the line is cut — the provenance after the passage is lost.
-    clipped = next(line for line in clipped_text.splitlines() if "Call outlook" in line)
-    assert len(clipped) == LINE_CHARS and clipped.endswith("…")
-    assert "R-0047" not in clipped_text
+
+async def test_ft11_the_line_bound_never_cuts_a_reading_excerpts_provenance(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    """FT-11 (D-RD-3-22): a long passage clips the kept line only; a long file name is clipped.
+
+    A passage of 400 characters cuts the kept line at :data:`LINE_CHARS`, and
+    the provenance beneath it reads in full. A file name of 300 characters
+    is clipped to 100 inside the provenance line, which still ends in the
+    reading's number and stays within the bound. A ``document_excerpt``
+    gets no second line.
+    """
+    tenant_id, pm, _ = await _people(app_engine, seed_tenant, "FT 11")
+    long_name = "N" * 296 + ".pdf"
+    case = await _keep_reading_excerpts(
+        app_engine,
+        tenant_id,
+        pm,
+        ("Long passage", {**_READING_EXCERPT, "passage": "w" * 400}),
+        ("Long name", {**_READING_EXCERPT, "filename": long_name}),
+    )
+    async with tenant_context(app_engine, tenant_id, user_id=pm) as session:
+        attachment = await CaseAttachmentRepository(session).create(
+            case.id,
+            filename="memo.pdf",
+            mime_type="application/pdf",
+            size_bytes=13,
+            sha256="SHA-MEMO",
+            content=b"BYTES-MEMO",
+            uploaded_by=pm,
+            now=_now(),
+        )
+        await CaseKeptRepository(session).keep(
+            case.id,
+            artifact="document_excerpt",
+            payload={"passage": "A passage of the memo."},
+            kept_by=pm,
+            via="keep",
+            caption="Memo excerpt",
+            attachment_id=attachment.id,
+            now=_now(),
+        )
+
+    text = await _render(app_engine, tenant_id, pm, case.id)
+
+    kept_line, as_read_line = _line_after(text, "Long passage")
+    assert len(kept_line) == LINE_CHARS and kept_line.endswith("…")
+    assert as_read_line == f"{_indent_of(kept_line)}  {READING_EXCERPT_AS_READ_LINE}"
+
+    _, name_line = _line_after(text, "Long name")
+    clipped_name = "N" * 99 + "…"
+    assert name_line.strip() == f"as read, p. 4 · {clipped_name} · R-0047"
+    assert name_line.endswith(" · R-0047")
+    assert len(name_line) <= LINE_CHARS
+    assert long_name not in text
+
+    excerpt_line, after_excerpt = _line_after(text, "Memo excerpt")
+    assert (
+        excerpt_line.strip() == "kept: document excerpt · Memo excerpt · “A passage of the memo.”"
+    )
+    assert not after_excerpt.strip().startswith("as read")

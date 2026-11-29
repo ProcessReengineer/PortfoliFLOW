@@ -1,0 +1,115 @@
+{# What Keep answers on a reading's page (ADR-0141 §2, §6, §7; ADR-0138 §8
+   channel 2) — swapped into the slot beneath the quote or the finding the
+   gesture belongs to (``[data-pf-rd="keep-slot"]``, innerHTML). The two
+   gestures stay where they are; this partial is what comes and goes. Three
+   modes:
+
+     picker  — "Keep to…", or "Keep →" without a target: the case, for a
+               quote the place in it ("The file" or a live thread), and the
+               other open and waiting cases in a select that re-renders the
+               picker for the chosen case (hx-include="closest form"). A
+               finding has no place to choose: it becomes a row of the
+               case's Figures. A refusal re-renders the picker with
+               ``error`` (409); with no case that takes writes, the no-case
+               state links to Cases. Cancel empties the slot.
+     done    — the kept line: "Kept to CASE-nnnn · thread "…" · HH:MM",
+               "· the file" or "· Figures", the badge opening the case
+               there, and Undo, which empties the slot.
+     refusal — one calm line: the reading was removed since, or Undo found
+               the row gone or its case closed.
+
+   Built from pf-panel, pf-choice, pf-select, pf-btn and pf-note; nothing
+   here is a family of its own. The CSRF token rides on the Section root
+   (reading_desk_frame.html), so no form here carries one. Every value is
+   untrusted text or an id: autoescape only.
+
+   Context: mode; picker — kind ("quote" | "finding"), index, keep_url,
+   picker_url, cancel_url, cases_area_url, options ({case: {id, badge,
+   title}, threads: [{id, title, status_label}], others: [{id, label}]} or
+   None), selected_thread ("" = the file), error; done — badge, href, where,
+   when, undo_url, undo (the fields Undo posts); refusal — message, tone
+   ("block" | "info"). #}
+{% if mode == "done" %}
+<div class="pf-note pf-note--info" role="status" data-pf-rd="keep-done">{{ pf_icon("done") }}
+    <p class="pf-note__lead">Kept <span class="pf-note__inline">to <a href="{{ href }}">{{ badge }}</a> · {{ where }} · {{ when }}</span></p>
+    <button type="button" class="pf-btn pf-btn--quiet pf-btn--sm" data-pf-rd="keep-undo"
+            hx-post="{{ undo_url }}"
+            hx-vals='{{ undo|tojson }}'
+            hx-target="closest [data-pf-rd='keep-slot']"
+            hx-swap="innerHTML">Undo</button>
+</div>
+{% elif mode == "refusal" %}
+<div class="pf-note pf-note--{{ tone }}" role="{{ 'alert' if tone == 'block' else 'status' }}" data-pf-rd="keep-refusal">{{ pf_icon("block" if tone == "block" else "info") }}
+    <p class="pf-note__lead">{{ message }}</p><span></span>
+</div>
+{% else %}
+<div class="pf-panel" data-pf-rd="keep-picker">
+    {% if not options %}
+    <div class="pf-panel__head"><div class="pf-panel__titles">
+        <h4 class="pf-panel__title">There is no open case to keep this in.</h4>
+        <p class="pf-panel__sub">Open a case first.</p>
+    </div></div>
+    <div class="pf-panel__foot">
+        <a class="pf-btn" href="{{ cases_area_url }}">Go to Cases</a>
+        <button type="button" class="pf-btn pf-btn--quiet" data-pf-rd="keep-cancel"
+                hx-get="{{ cancel_url }}"
+                hx-target="closest [data-pf-rd='keep-slot']"
+                hx-swap="innerHTML">Cancel</button>
+    </div>
+    {% else %}
+    <form data-pf-rd="keep-form" hx-post="{{ keep_url }}" hx-target="closest [data-pf-rd='keep-slot']" hx-swap="innerHTML">
+        <input type="hidden" name="kind" value="{{ kind }}">
+        <input type="hidden" name="index" value="{{ index }}">
+        <div class="pf-panel__head"><div class="pf-panel__titles">
+            <h4 class="pf-panel__title">Keep this in {{ options.case.badge }} · {{ options.case.title }}</h4>
+            {% if kind == "finding" %}<p class="pf-panel__sub">A finding is kept as a row of the case's Figures.</p>{% endif %}
+        </div></div>
+        {% if error %}
+        <div class="pf-note pf-note--block" role="alert" data-pf-rd="keep-error">{{ pf_icon("block") }}
+            <p class="pf-note__lead">{{ error }}</p><span></span>
+        </div>
+        {% endif %}
+        {% if kind == "quote" %}
+        <div role="radiogroup" aria-label="Where in {{ options.case.badge }}" data-pf-rd="keep-places">
+            <label class="pf-choice">
+                <input type="radio" name="thread_id" value=""{% if not selected_thread %} checked{% endif %}>
+                <span>The file</span>
+            </label>
+            {% for thread in options.threads %}
+            <label class="pf-choice">
+                <input type="radio" name="thread_id" value="{{ thread.id }}"{% if selected_thread == thread.id %} checked{% endif %}>
+                <span>{{ thread.title }}</span>
+                <span class="pf-choice__figure">{{ thread.status_label }}</span>
+            </label>
+            {% endfor %}
+        </div>
+        {% endif %}
+        {% if options.others %}
+        <label class="pf-field">
+            <span class="pf-label">Another case</span>
+            <select class="pf-select" name="case_id" data-pf-rd="keep-case"
+                    hx-get="{{ picker_url }}"
+                    hx-trigger="change"
+                    hx-include="closest form"
+                    hx-target="closest [data-pf-rd='keep-slot']"
+                    hx-swap="innerHTML">
+                <option value="{{ options.case.id }}" selected>{{ options.case.badge }} — {{ options.case.title }}</option>
+                {% for other in options.others %}
+                <option value="{{ other.id }}">{{ other.label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        {% else %}
+        <input type="hidden" name="case_id" value="{{ options.case.id }}">
+        {% endif %}
+        <div class="pf-panel__foot">
+            <button type="submit" class="pf-btn" data-pf-rd="keep-submit">Keep</button>
+            <button type="button" class="pf-btn pf-btn--quiet" data-pf-rd="keep-cancel"
+                    hx-get="{{ cancel_url }}"
+                    hx-target="closest [data-pf-rd='keep-slot']"
+                    hx-swap="innerHTML">Cancel</button>
+        </div>
+    </form>
+    {% endif %}
+</div>
+{% endif %}

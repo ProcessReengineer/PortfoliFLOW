@@ -1,6 +1,9 @@
 {# A reading's note (ADR-0139 §2, M-RD-1 lines 3491–3497). Context: one dict
    ``note`` from web/routes/reading_desk.py::project_note. Each part renders
-   only when it holds something. #}
+   only when it holds something. Where ``keep`` is set — a live reading's
+   page, for owner and member (ADR-0141 §2) — a quote's cite carries the two
+   Keep gestures, and the slot their answer lands in follows the quote
+   (reading_desk_keep.html). A result block of a run sets no ``keep``. #}
 <section class="pf-blk" data-pf-rd="note">
     <div class="pf-blk__head"><h3 class="pf-blk__title">Reading note</h3><span class="pf-blk__sub">{{ note.sub }}</span></div>
     {% if note.highlights %}
@@ -9,7 +12,7 @@
     {% endif %}
     {% if note.quotes %}
         <h4 class="pf-block__title">Quotes</h4>
-        <div>{% for quote in note.quotes %}<blockquote class="pf-quote">{{ quote.text }}<cite>{{ quote.cite }}</cite></blockquote>{% endfor %}</div>
+        <div>{% for quote in note.quotes %}<blockquote class="pf-quote" data-pf-rd="quote">{{ quote.text }}<cite>{{ quote.cite }}{% if keep %} <span data-pf-rd="keep"><button type="button" class="pf-btn pf-btn--quiet pf-btn--sm" data-pf-rd="keep-now" aria-label="Keep this quote" hx-post="{{ keep.url }}" hx-vals='{{ {"kind": "quote", "index": quote.index}|tojson }}' hx-target="#rd-keep-quote-{{ quote.index }}" hx-swap="innerHTML">Keep →</button><button type="button" class="pf-btn pf-btn--quiet pf-btn--sm" data-pf-rd="keep-to" aria-label="Keep this quote to…" hx-post="{{ keep.url }}" hx-vals='{{ {"kind": "quote", "index": quote.index, "pick": "1"}|tojson }}' hx-target="#rd-keep-quote-{{ quote.index }}" hx-swap="innerHTML">Keep to…</button></span>{% endif %}</cite></blockquote>{% if keep %}<div id="rd-keep-quote-{{ quote.index }}" data-pf-rd="keep-slot"></div>{% endif %}{% endfor %}</div>
     {% endif %}
     {% if note.events %}
         <h4 class="pf-block__title">Events and risks</h4>

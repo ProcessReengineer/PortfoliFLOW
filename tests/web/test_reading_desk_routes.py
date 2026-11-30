@@ -33,7 +33,7 @@ What every signed-in user of the tenant may see of the Reading Desk:
    gestures and slots on a live reading's page, the kept quote and the kept
    finding, the picker and the brief, the refusals, Undo, what outlives the
    reading, the Cases search, the escaping, the item the server builds
-   (K-01 … K-16).
+   (K-01 … K-18).
 
 Assertions bind to ``data-pf-rd`` hooks, ids and copy, and to a class only
 where the class is the point. All dates are fixed, except the day a write
@@ -89,7 +89,7 @@ from services.tools._tool_context import (
 from services.tools.case_tools import get_case, search_cases
 from tests.web.conftest import cs_block, cs_blocks, cs_count, cs_text, wd_attr
 from web.brief_stash import BRIEF_KIND_CASE, ActiveBrief
-from web.case_keep import figure_as_of
+from web.case_keep import KEEP_CASE_GONE_MESSAGE, figure_as_of
 from web.main import create_app
 from web.routes.cases import _day as cases_day
 from web.routes.reading_desk import document_type_labels, project_findings
@@ -3526,3 +3526,66 @@ async def test_k16_the_same_quote_kept_twice_writes_twice(
     assert (await _undo(client, token, **second)).status_code == 200
     (left,) = await _kept_rows(engine, owner, case.id)
     assert str(left.id) == first["kept_id"]
+
+
+async def test_k17_a_refusal_shows_in_the_no_case_state(
+    web_client_factory: Any, seeded_users: dict[str, UUID]
+) -> None:
+    """K-17 (D-RD-3-27): a refused case with no other case open → the no-case state, refusal shown."""
+    client, app = await web_client_factory("owner")
+    engine = app.state.engine
+    owner = seeded_users["owner"]
+    await _keep_reading(engine, owner)
+    closed = await _open_case(engine, owner, "Shut case")
+    await _close_case(engine, owner, closed.id)
+    token = await _section_token(client)
+
+    for kind in ("quote", "finding"):
+        refused = await _keep(
+            client, token, kind=kind, index="1", case_id=str(closed.id), thread_id=""
+        )
+        assert refused.status_code == 409, kind
+        assert 'data-pf-rd="keep-picker"' in refused.text
+        assert "There is no open case to keep this in." in refused.text
+        assert 'data-pf-rd="keep-form"' not in refused.text
+        assert refused.text.count('data-pf-rd="keep-error"') == 1
+        error = _element(refused.text, r'<div[^>]*data-pf-rd="keep-error"[^>]*>')
+        assert 'role="alert"' in error
+        assert KEEP_CASE_GONE_MESSAGE in html.unescape(refused.text)
+        assert "HX-Trigger" not in refused.headers
+    assert await _kept_rows(engine, owner, closed.id) == []
+    assert await _figures(engine, owner, closed.id) == []
+
+
+async def test_k18_an_unnamed_finding_offers_and_takes_no_keep(
+    web_client_factory: Any, seeded_users: dict[str, UUID]
+) -> None:
+    """K-18 (ADR-0141 §6): a found finding without label or key has no Keep; a keep on it → 400."""
+    client, app = await web_client_factory("owner")
+    engine = app.state.engine
+    owner = seeded_users["owner"]
+    # The writer takes a key that is only blanks (it refuses an empty one).
+    await _keep_reading(
+        engine,
+        owner,
+        findings=[_finding(), _finding(key="  ", label="", value="7", unit="", type="Number")],
+    )
+    case = await _open_case(engine, owner, "Capital calls")
+    token = await _section_token(client)
+    await _set_brief(client, app, token, case.id)
+
+    page = (await client.get("/api/reading-desk/readings/1")).text
+    (named, unnamed) = _FINDING_ROW.findall(page)
+    cells, slot, inside = named
+    assert 'data-pf-rd="keep-now"' in cells and 'data-pf-rd="keep-to"' in cells
+    assert (slot, inside) == ("rd-keep-finding-0", "")
+    cells, slot, _inside = unnamed
+    assert ">7<" in cells
+    assert 'data-pf-rd="keep' not in cells
+    assert slot == ""
+    assert "rd-keep-finding-1" not in page
+
+    refused = await _keep(client, token, kind="finding", index="1")
+    assert refused.status_code == 400
+    assert refused.json() == {"detail": "Unknown item."}
+    assert await _figures(engine, owner, case.id) == []

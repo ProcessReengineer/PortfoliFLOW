@@ -49,7 +49,8 @@ def keepable(finding: dict) -> bool:
 
     A finding is kept when it was found — its confidence is not
     ``Not_Found`` and its value is not blank, the rule of the Reading Desk's
-    findings table — and it is not a ``List``.
+    findings table — it is not a ``List``, and it has a name: its label or,
+    failing that, its key. A Figures row cannot be written without one.
 
     Args:
         finding: One stored finding.
@@ -60,6 +61,8 @@ def keepable(finding: dict) -> bool:
     if _text(finding.get("confidence")) == _NOT_FOUND:
         return False
     if not _text(finding.get("value")).strip():
+        return False
+    if not (_text(finding.get("label")).strip() or _text(finding.get("key")).strip()):
         return False
     return _text(finding.get("type")) != _LIST_TYPE
 

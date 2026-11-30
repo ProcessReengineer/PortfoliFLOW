@@ -143,6 +143,7 @@ def test_kb02_kept_finding_is_the_stored_value_with_its_unit() -> None:
         _finding(key="dpi", label="DPI", value="0.4", confidence="Not_Found"),
         _finding(key="exits", label="Exits", value="   ", type="Text"),
         _finding(key="close", label="Final close", value="2020-03-31", unit="", type="Date"),
+        _finding(key="", label="  ", value="7", unit="", type="Number"),
     ]
     reading = _reading(findings=findings)
 
@@ -166,7 +167,7 @@ def test_kb02_kept_finding_is_the_stored_value_with_its_unit() -> None:
     close = kept_finding(reading, 7)
     assert close is not None and close.value_text == "2020-03-31"
 
-    for index in (4, 5, 6, 8, -1):  # a list, not found, blank, past the end, negative
+    for index in (4, 5, 6, 8, 9, -1):  # list, not found, blank, unnamed, past the end, negative
         assert kept_finding(reading, index) is None, index
     for index, finding in enumerate(findings):
         assert keepable(finding) == (kept_finding(reading, index) is not None), finding["key"]

@@ -49,6 +49,11 @@
         <h4 class="pf-panel__title">There is no open case to keep this in.</h4>
         <p class="pf-panel__sub">Open a case first.</p>
     </div></div>
+    {% if error %}
+    <div class="pf-note pf-note--block" role="alert" data-pf-rd="keep-error">{{ pf_icon("block") }}
+        <p class="pf-note__lead">{{ error }}</p><span></span>
+    </div>
+    {% endif %}
     <div class="pf-panel__foot">
         <a class="pf-btn" href="{{ cases_area_url }}">Go to Cases</a>
         <button type="button" class="pf-btn pf-btn--quiet" data-pf-rd="keep-cancel"

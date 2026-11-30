@@ -606,7 +606,8 @@ def test_ca10_a_bare_core_registers_twenty_three_and_the_description_carries_the
     assert "never closes a case, records a decision, hands over, sets waiting" in description
     assert "never guess a case" in description
     assert "never add on your own initiative" in description
-    assert "Locked for the rest of a turn once web_research ran" in description
+    assert "Locked for the rest of a turn once web_research or a Reading Desk tool" in description
+    assert "(list_readings, get_reading, search_readings) ran" in description
     parameters = definition["parameters"]
     assert parameters["required"] == ["case_number", "kind", "text"]
     assert parameters["properties"]["kind"]["enum"] == [

@@ -655,8 +655,10 @@ class CaseKeptRepository(_WorkingFileRepository):
 
         Raises:
             CaseWorkingFileInvalid: On a class or ``via`` outside the
-                vocabulary, a non-dict payload, a broken attachment rule, or
-                a thread that is not a live thread of the case.
+                vocabulary, a Keep-only class written by another ``via``
+                (``reading_excerpt`` takes ``keep`` alone, ADR-0141 §2), a
+                non-dict payload, a broken attachment rule, or a thread
+                that is not a live thread of the case.
             CaseStateInvalid: If no such case exists in the active tenant.
             CaseClosedError: If the case is closed.
         """

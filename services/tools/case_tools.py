@@ -790,7 +790,8 @@ _registry.register_tool(
         "this turn, one row per request; never add on your own initiative. After writing, "
         "your answer states what was added and to which case, as the result says, so the "
         "user can correct it in the application. Locked for the rest of a "
-        "turn once web_research ran. Dates are YYYY-MM-DD."
+        "turn once web_research or a Reading Desk tool (list_readings, get_reading, "
+        "search_readings) ran. Dates are YYYY-MM-DD."
     ),
     parameters={
         "type": "object",

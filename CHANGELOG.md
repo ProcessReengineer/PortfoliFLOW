@@ -7,6 +7,8 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
 
 ## [Unreleased]
 
+## [2026.11.1] — 2026-11-30
+
 ### Added
 
 - The **Reading Desk** (ADR-0139, roadmap #095): what PortfoliFLOW has read,

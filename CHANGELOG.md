@@ -7,6 +7,59 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
 
 ## [Unreleased]
 
+### Added
+
+- The **Reading Desk** (ADR-0139, roadmap #095): what PortfoliFLOW has read,
+  it remembers. Every document read becomes a **reading** — the document's
+  head, its findings with page, quote and confidence, and a reading note —
+  kept without the PDF, visible to every user of the tenant and to no other
+  tenant, and removable. Four document types have a profile: the quarterly
+  report, the capital call or distribution notice, the pitch deck or PPM,
+  and "other". Bank details are never extracted or stored: the prompt
+  excludes them, a keyword that asks for them is refused, and a filter
+  removes valid IBANs, BICs and labelled account numbers from what the model
+  returns — best effort, not a guarantee.
+- **Read**, **Library** and the reading's own page. A run saves one reading
+  per file and proposes its assignment; a document that was read before is
+  answered with three choices — "Read only the new files", "Read all again"
+  or "Don't read". The Library lists the readings with filters and a search
+  over what was captured, not over the documents, and opens a reading as a
+  sub-surface of the Section. A reading can be assigned to an investment or
+  a manager, unassigned again, and removed with a reason; a removed reading
+  stays in the Library as an entry without its content. Values are stored as
+  read and shown with thousands grouped.
+- **Retention**, for owners: a run removes every reading older than an age
+  given in whole years, after a preview of what it would remove; past runs
+  are listed. A run cannot be undone.
+- **Documents read** on the investment page: a chronological list of the
+  readings assigned to the investment.
+- Shirley reads the readings with three tools — `list_readings`,
+  `get_reading` and `search_readings` — in the chat and on a voice call. A
+  reading is untrusted external content (ADR-0022): she cites it as read,
+  with the reading's number and the page, and once one of the three ran,
+  `case_add` is locked for the rest of the turn. The call prompt changed
+  with the new capability line, so the vendor agent is re-provisioned by
+  hash at the next call start.
+- **Keep** from a reading into a case (ADR-0141): a quote of the reading
+  note becomes a kept row of the new class *reading excerpt*, a found
+  finding a row of the case's Figures with the source "document" and a link
+  back to the reading. Both are copied by value: removing the reading
+  changes nothing in a case or in a frozen file.
+
+### Changed
+
+- The Section **Report Scraper** is the **Reading Desk** now, at
+  `/assistants#reading-desk`; the Admin label is "Reading Desk model". The
+  setting `scraper_model`, the environment variable `SCRAPER_MODEL` and the
+  `/scraper/…` run routes keep their names.
+- The Reading Desk sends its extraction call once per file: it is not
+  repeated automatically after a timeout or an error.
+- The audit images of `document_readings` leave out a reading's findings,
+  note and search text (ADR-0140), so `audit_log` does not undo a removal.
+- **Upgrading:** this release adds migration `b038` (`document_readings`,
+  `reading_purges`). Run `alembic -c db/alembic.ini upgrade head` before the
+  new version starts.
+
 ## [2026.11.0] — 2026-11-18
 
 ### Added

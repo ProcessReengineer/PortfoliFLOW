@@ -1,5 +1,5 @@
 area,template,block,source_kind,element_kind,visible_text,target,hx_target,source_file,source_line,flags
-_shell,,main,python,python_title,PortfoliFLOW (web),,,web/main.py,344,
+_shell,,main,python,python_title,PortfoliFLOW (web),,,web/main.py,345,
 _shell,,shell,python,python_label,Front Office,,,web/shell.py,70,
 _shell,,shell,python,python_label,Back Office,,,web/shell.py,71,
 _shell,,shell,python,python_label,Assistants,,,web/shell.py,72,
@@ -32,8 +32,7 @@ _shell,,shell,python,python_title,Users,,,web/shell.py,203,
 _shell,,shell,python,python_title,Investments,,,web/shell.py,210,
 _shell,,shell,python,python_title,Portfolio Review,,,web/shell.py,212,
 _shell,,shell,python,python_title,Shirley,,,web/shell.py,214,internal-name
-_shell,,shell,python,python_title,Report Scraper,,,web/shell.py,215,
-_shell,,shell,python,python_title,Providers & Credentials,,,web/shell.py,218,
+_shell,,shell,python,python_title,Reading Desk,,,web/shell.py,215,
 _shell,_partials/call_panel.html,,template,button,"{{ pf_icon(""voice"") }}",,,web/templates/_partials/call_panel.html,17,dynamic
 _shell,_partials/call_panel.html,,template,tooltip,Mute,,,web/templates/_partials/call_panel.html,17,from:title
 _shell,_partials/call_panel.html,,template,tooltip,Mute,,,web/templates/_partials/call_panel.html,17,from:aria-label
@@ -237,25 +236,9 @@ admin,_partials/voice_call_catalog.html,,template,htmx,{{ 'Load models' if key =
 admin,areas/_section.html,"{{ pf_section_title(active_area, section_slug) }}",template,heading,"{{ pf_section_title(active_area, section_slug) }}",,,web/templates/areas/_section.html,51,dynamic
 admin,areas/_section.html,"{{ pf_section_title(active_area, section_slug) }}",template,pill,{{ section_pill }},,,web/templates/areas/_section.html,52,dynamic
 admin,areas/_section.html,"{{ pf_section_title(active_area, section_slug) }}",template,button,"{{ pf_icon(""search"") }}SearchCtrl K",,,web/templates/areas/_section.html,56,dynamic
-assistants,_partials/areas/_assistants_body.html,,template,area_header,"Assistants AI-powered automation — Shirley (the chat assistant), report scraping for GP quarterly reports, and AI configuration.",,,web/templates/_partials/areas/_assistants_body.html,3,abbrev|internal-name
+assistants,_partials/areas/_assistants_body.html,,template,area_header,Assistants AI-powered automation — Shirley (the chat assistant) and the Reading Desk for documents from fund managers.,,,web/templates/_partials/areas/_assistants_body.html,3,abbrev|internal-name
 assistants,_partials/areas/_assistants_body.html,Assistants,template,heading,Assistants,,,web/templates/_partials/areas/_assistants_body.html,4,
-assistants,_partials/areas/_assistants_body.html,Assistants,template,link,Admin → Providers & Credentials,/admin#providers-credentials,,web/templates/_partials/areas/_assistants_body.html,29,inline-html
-assistants,_partials/scraper_progress.html,,template,button,Cancel,,,web/templates/_partials/scraper_progress.html,30,duplicate-label
-assistants,_partials/scraper_results.html,{{ extraction.filename }},template,heading,{{ extraction.filename }},,,web/templates/_partials/scraper_results.html,18,dynamic
-assistants,_partials/scraper_results.html,{{ extraction.filename }},template,pill,{{ finding.confidence.value }},,,web/templates/_partials/scraper_results.html,55,dynamic
-assistants,_partials/scraper_run_mount.html,,template,button,Cancel,,,web/templates/_partials/scraper_run_mount.html,32,duplicate-label
-assistants,_partials/scraper_section.html,,template,htmx,PDFs One or more PDF files. Processed sequentially. Keywords {{ t }} × + Add keyword Model {{ scraper_model }} Configured under Admin → Providers & Credentials → OpenRouter → Report Scraper model. Only Anthropic models currently support PDF extraction. Extract,/scraper/runs,#scraper-run,web/templates/_partials/scraper_section.html,22,dynamic|verb:POST
-assistants,_partials/scraper_section.html,,template,form_label,PDFs One or more PDF files. Processed sequentially.,,,web/templates/_partials/scraper_section.html,32,abbrev
-assistants,_partials/scraper_section.html,,template,tooltip,Keywords to extract,,,web/templates/_partials/scraper_section.html,45,from:aria-label
-assistants,_partials/scraper_section.html,,template,placeholder,Keyword name,,,web/templates/_partials/scraper_section.html,51,
-assistants,_partials/scraper_section.html,,template,tooltip,Keyword name,,,web/templates/_partials/scraper_section.html,51,from:aria-label|icon-only
-assistants,_partials/scraper_section.html,,template,select,{{ t }},,,web/templates/_partials/scraper_section.html,56,dynamic|options:1
-assistants,_partials/scraper_section.html,,template,tooltip,Keyword type,,,web/templates/_partials/scraper_section.html,56,from:aria-label
-assistants,_partials/scraper_section.html,,template,button,×,,,web/templates/_partials/scraper_section.html,65,
-assistants,_partials/scraper_section.html,,template,tooltip,Remove keyword,,,web/templates/_partials/scraper_section.html,65,from:aria-label
-assistants,_partials/scraper_section.html,,template,button,+ Add keyword,,,web/templates/_partials/scraper_section.html,72,
-assistants,_partials/scraper_section.html,,template,button,Extract,,,web/templates/_partials/scraper_section.html,93,
-assistants,_partials/scraper_section_lazy.html,,template,htmx,Loading scraper…,/scraper/section,this,web/templates/_partials/scraper_section_lazy.html,8,verb:GET
+assistants,_partials/scraper_section_lazy.html,,template,htmx,Loading Reading Desk…,/scraper/section ?reading={{ rd_reading_number }},this,web/templates/_partials/scraper_section_lazy.html,8,verb:GET
 assistants,areas/_section.html,"{{ pf_section_title(active_area, section_slug) }}",template,heading,"{{ pf_section_title(active_area, section_slug) }}",,,web/templates/areas/_section.html,51,dynamic
 assistants,areas/_section.html,"{{ pf_section_title(active_area, section_slug) }}",template,pill,{{ section_pill }},,,web/templates/areas/_section.html,52,dynamic
 assistants,areas/_section.html,"{{ pf_section_title(active_area, section_slug) }}",template,button,"{{ pf_icon(""search"") }}SearchCtrl K",,,web/templates/areas/_section.html,56,dynamic
@@ -368,14 +351,15 @@ back_office,_partials/saa_section_lazy.html,,template,htmx,Loading strategic ass
 back_office,areas/_section.html,"{{ pf_section_title(active_area, section_slug) }}",template,heading,"{{ pf_section_title(active_area, section_slug) }}",,,web/templates/areas/_section.html,51,dynamic
 back_office,areas/_section.html,"{{ pf_section_title(active_area, section_slug) }}",template,pill,{{ section_pill }},,,web/templates/areas/_section.html,52,dynamic
 back_office,areas/_section.html,"{{ pf_section_title(active_area, section_slug) }}",template,button,"{{ pf_icon(""search"") }}SearchCtrl K",,,web/templates/areas/_section.html,56,dynamic
-cases,,cases,python,python_title,At close,,,web/routes/cases.py,2122,
-cases,,cases,python,python_title,Where we stand,,,web/routes/cases.py,2142,
+cases,,cases,python,python_title,At close,,,web/routes/cases.py,2150,
+cases,,cases,python,python_title,Where we stand,,,web/routes/cases.py,2170,
 cases,_partials/areas/_cases_body.html,,template,area_header,"Cases Questions and tasks about the book you keep open longer than one conversation — the working file in front, the record behind.",,,web/templates/_partials/areas/_cases_body.html,12,
 cases,_partials/areas/_cases_body.html,Cases,template,heading,Cases,,,web/templates/_partials/areas/_cases_body.html,14,
-cases,_partials/cases_artifact.html,,template,link,{{ art.filename }},{{ art.download_href }},,web/templates/_partials/cases_artifact.html,48,dynamic
-cases,_partials/cases_artifact.html,,template,pill,{{ chip.label }},,,web/templates/_partials/cases_artifact.html,60,dynamic
-cases,_partials/cases_artifact.html,,template,link,{{ art.filename }},{{ art.download_href }},,web/templates/_partials/cases_artifact.html,135,dynamic
-cases,_partials/cases_artifact.html,,template,link,{{ source.label }},{{ source.href }},,web/templates/_partials/cases_artifact.html,145,dynamic
+cases,_partials/cases_artifact.html,,template,link,{{ art.filename }},{{ art.download_href }},,web/templates/_partials/cases_artifact.html,53,dynamic
+cases,_partials/cases_artifact.html,,template,pill,{{ chip.label }},,,web/templates/_partials/cases_artifact.html,65,dynamic
+cases,_partials/cases_artifact.html,,template,link,{{ art.filename }},{{ art.download_href }},,web/templates/_partials/cases_artifact.html,140,dynamic
+cases,_partials/cases_artifact.html,,template,link,{{ art.reading_label }},{{ art.reading_href }},,web/templates/_partials/cases_artifact.html,142,dynamic
+cases,_partials/cases_artifact.html,,template,link,{{ source.label }},{{ source.href }},,web/templates/_partials/cases_artifact.html,152,dynamic
 cases,_partials/cases_composer_attach.html,,template,htmx,"Attach document {{ error }} Document A document already attached — or one already attached — {{ attachment.filename }} · {{ attachment.size }} Passage (optional — makes this an excerpt) {{ posted.passage if posted else """" }} Page Caption Keep in The file {{ thread.title }} {{ caps_hint }} {{ hint }} Cancel Attach document",/api/cases/{{ case_id }}/attachments,#cs-question,web/templates/_partials/cases_composer_attach.html,24,dynamic|verb:POST
 cases,_partials/cases_composer_attach.html,Attach document,template,heading,Attach document,,,web/templates/_partials/cases_composer_attach.html,30,
 cases,_partials/cases_composer_attach.html,Attach document,template,form_label,Document,,,web/templates/_partials/cases_composer_attach.html,35,
@@ -489,42 +473,44 @@ cases,_partials/cases_file_decision.html,Decision,template,button,Record decisio
 cases,_partials/cases_file_decision.html,Decision,template,htmx,Record decision,/api/cases/{{ case_id }}/record-decision,#cs-decision,web/templates/_partials/cases_file_decision.html,114,verb:POST
 cases,_partials/cases_file_decision.html,Decision,template,htmx,Start a new draft Add option,{{ draft_url }}?rerender=1,#cs-decision,web/templates/_partials/cases_file_decision.html,133,synonym-candidate|verb:POST
 cases,_partials/cases_file_decision.html,Decision,template,button,Start a new draft Add option,,,web/templates/_partials/cases_file_decision.html,139,
-cases,_partials/cases_file_figures.html,,template,htmx,,/api/cases/{{ case_id }}/sections/figures?oob=1,,web/templates/_partials/cases_file_figures.html,38,hidden|verb:GET
-cases,_partials/cases_file_figures.html,,template,htmx,"Figures the numbers side by side — each says where it came from and from when Figure Value Source As of Tools not available {{ row.value }} {{ row.chip_label }} · {{ row.ref_label }} {{ row.as_of or ""—"" }} updates itself {{ row.chip_label }} {{ option.label }} Remove {{ row.label }} {{ row.value }} not available pending {{ row.chip_label }} · {{ row.ref_label }} {{ row.note }} {{ row.as_of or ""—"" }} Rows from the book keep moving; typed rows keep their date. No figure yet — type one, or take one from the book. Figure Value (optional) Source {{ option.label }} Note (optional) As of (optional) Add figure Investment Choose an investment {{ investment.name }} · linked Metric {{ metric.label }} Label (optional) Add from the book {{ pf_icon(""info"") }}{{ block.note.text }}",/api/cases/{{ case_id }}/sections/figures?oob=1,,web/templates/_partials/cases_file_figures.html,41,dynamic|verb:GET
-cases,_partials/cases_file_figures.html,Figures,template,heading,Figures,,,web/templates/_partials/cases_file_figures.html,44,
-cases,_partials/cases_file_figures.html,Figures,template,tooltip,Figure,,,web/templates/_partials/cases_file_figures.html,66,from:aria-label|icon-only
-cases,_partials/cases_file_figures.html,Figures,template,placeholder,"where it comes from — ""Q2 report, p. 4""",note,,web/templates/_partials/cases_file_figures.html,71,synonym-candidate
-cases,_partials/cases_file_figures.html,Figures,template,tooltip,Note,,,web/templates/_partials/cases_file_figures.html,71,from:aria-label|icon-only
-cases,_partials/cases_file_figures.html,Figures,template,placeholder,pending,value_text,,web/templates/_partials/cases_file_figures.html,76,
-cases,_partials/cases_file_figures.html,Figures,template,tooltip,Value,,,web/templates/_partials/cases_file_figures.html,76,from:aria-label|icon-only
-cases,_partials/cases_file_figures.html,Figures,template,htmx,{{ option.label }},/api/cases/{{ case_id }}/figures/{{ row.id }}?rerender=1,#cs-figures,web/templates/_partials/cases_file_figures.html,80,dynamic|verb:POST
-cases,_partials/cases_file_figures.html,Figures,template,select,{{ option.label }},source,#cs-figures,web/templates/_partials/cases_file_figures.html,80,dynamic|options:1
-cases,_partials/cases_file_figures.html,Figures,template,tooltip,Source,/api/cases/{{ case_id }}/figures/{{ row.id }}?rerender=1,#cs-figures,web/templates/_partials/cases_file_figures.html,80,from:aria-label
-cases,_partials/cases_file_figures.html,Figures,template,placeholder,"where it comes from — ""Q2 report, p. 4""",note,,web/templates/_partials/cases_file_figures.html,90,synonym-candidate
-cases,_partials/cases_file_figures.html,Figures,template,tooltip,Note,,,web/templates/_partials/cases_file_figures.html,90,from:aria-label|icon-only
-cases,_partials/cases_file_figures.html,Figures,template,placeholder,30 Jun 2026,as_of,,web/templates/_partials/cases_file_figures.html,93,
-cases,_partials/cases_file_figures.html,Figures,template,tooltip,As of,,,web/templates/_partials/cases_file_figures.html,93,from:aria-label|icon-only
-cases,_partials/cases_file_figures.html,Figures,template,htmx,Remove,/api/cases/{{ case_id }}/figures/{{ row.id }},,web/templates/_partials/cases_file_figures.html,96,duplicate-label|verb:POST
-cases,_partials/cases_file_figures.html,Figures,template,button,Remove,/api/cases/{{ case_id }}/figures/{{ row.id }}/remove,#cs-figures,web/templates/_partials/cases_file_figures.html,103,duplicate-label
-cases,_partials/cases_file_figures.html,Figures,template,htmx,Remove,/api/cases/{{ case_id }}/figures/{{ row.id }}/remove,#cs-figures,web/templates/_partials/cases_file_figures.html,103,duplicate-label|verb:POST
-cases,_partials/cases_file_figures.html,Figures,template,htmx,Figure Value (optional) Source {{ option.label }} Note (optional) As of (optional) Add figure,/api/cases/{{ case_id }}/figures,#cs-figures,web/templates/_partials/cases_file_figures.html,127,dynamic|verb:POST
-cases,_partials/cases_file_figures.html,Figures,template,form_label,Figure,,,web/templates/_partials/cases_file_figures.html,132,
-cases,_partials/cases_file_figures.html,Figures,template,form_label,Value (optional),,,web/templates/_partials/cases_file_figures.html,136,
-cases,_partials/cases_file_figures.html,Figures,template,placeholder,pending,value_text,,web/templates/_partials/cases_file_figures.html,138,
-cases,_partials/cases_file_figures.html,Figures,template,form_label,Source {{ option.label }},,,web/templates/_partials/cases_file_figures.html,140,dynamic
-cases,_partials/cases_file_figures.html,Figures,template,select,{{ option.label }},source,,web/templates/_partials/cases_file_figures.html,142,dynamic|options:1
-cases,_partials/cases_file_figures.html,Figures,template,form_label,Note (optional),,,web/templates/_partials/cases_file_figures.html,146,duplicate-label
-cases,_partials/cases_file_figures.html,Figures,template,placeholder,"where it comes from — ""Q2 report, p. 4""",note,,web/templates/_partials/cases_file_figures.html,148,synonym-candidate
-cases,_partials/cases_file_figures.html,Figures,template,form_label,As of (optional),,,web/templates/_partials/cases_file_figures.html,151,
-cases,_partials/cases_file_figures.html,Figures,template,placeholder,30 Jun 2026,as_of,,web/templates/_partials/cases_file_figures.html,153,
-cases,_partials/cases_file_figures.html,Figures,template,button,Add figure,,,web/templates/_partials/cases_file_figures.html,155,
-cases,_partials/cases_file_figures.html,Figures,template,htmx,Investment Choose an investment {{ investment.name }} · linked Metric {{ metric.label }} Label (optional) Add from the book,/api/cases/{{ case_id }}/figures,#cs-figures,web/templates/_partials/cases_file_figures.html,157,dynamic|verb:POST
-cases,_partials/cases_file_figures.html,Figures,template,form_label,Investment Choose an investment {{ investment.name }} · linked,,,web/templates/_partials/cases_file_figures.html,163,dynamic
-cases,_partials/cases_file_figures.html,Figures,template,select,Choose an investment {{ investment.name }} · linked,investment_id,,web/templates/_partials/cases_file_figures.html,165,dynamic|options:2
-cases,_partials/cases_file_figures.html,Figures,template,form_label,Metric {{ metric.label }},,,web/templates/_partials/cases_file_figures.html,170,dynamic
-cases,_partials/cases_file_figures.html,Figures,template,select,{{ metric.label }},metric,,web/templates/_partials/cases_file_figures.html,172,dynamic|options:1
-cases,_partials/cases_file_figures.html,Figures,template,form_label,Label (optional),,,web/templates/_partials/cases_file_figures.html,176,
-cases,_partials/cases_file_figures.html,Figures,template,button,Add from the book,,,web/templates/_partials/cases_file_figures.html,180,
+cases,_partials/cases_file_figures.html,,template,htmx,,/api/cases/{{ case_id }}/sections/figures?oob=1,,web/templates/_partials/cases_file_figures.html,41,hidden|verb:GET
+cases,_partials/cases_file_figures.html,,template,htmx,"Figures the numbers side by side — each says where it came from and from when Figure Value Source As of Tools not available {{ row.value }} {{ row.chip_label }} · {{ row.ref_label }} {{ row.as_of or ""—"" }} updates itself {{ row.chip_label }} · {{ row.reading_ref.label }} , p. {{ row.reading_ref.page }} {{ option.label }} Remove {{ row.label }} {{ row.value }} not available pending {{ row.chip_label }} · {{ row.ref_label }} · {{ row.reading_ref.label }} , p. {{ row.reading_ref.page }} {{ row.note }} {{ row.as_of or ""—"" }} Rows from the book keep moving; typed rows keep their date. No figure yet — type one, or take one from the book. Figure Value (optional) Source {{ option.label }} Note (optional) As of (optional) Add figure Investment Choose an investment {{ investment.name }} · linked Metric {{ metric.label }} Label (optional) Add from the book {{ pf_icon(""info"") }}{{ block.note.text }}",/api/cases/{{ case_id }}/sections/figures?oob=1,,web/templates/_partials/cases_file_figures.html,44,dynamic|verb:GET
+cases,_partials/cases_file_figures.html,Figures,template,heading,Figures,,,web/templates/_partials/cases_file_figures.html,47,
+cases,_partials/cases_file_figures.html,Figures,template,tooltip,Figure,,,web/templates/_partials/cases_file_figures.html,69,from:aria-label|icon-only
+cases,_partials/cases_file_figures.html,Figures,template,placeholder,"where it comes from — ""Q2 report, p. 4""",note,,web/templates/_partials/cases_file_figures.html,74,synonym-candidate
+cases,_partials/cases_file_figures.html,Figures,template,tooltip,Note,,,web/templates/_partials/cases_file_figures.html,74,from:aria-label|icon-only
+cases,_partials/cases_file_figures.html,Figures,template,placeholder,pending,value_text,,web/templates/_partials/cases_file_figures.html,79,
+cases,_partials/cases_file_figures.html,Figures,template,tooltip,Value,,,web/templates/_partials/cases_file_figures.html,79,from:aria-label|icon-only
+cases,_partials/cases_file_figures.html,Figures,template,link,{{ row.reading_ref.label }},{{ row.reading_ref.href }},,web/templates/_partials/cases_file_figures.html,81,dynamic
+cases,_partials/cases_file_figures.html,Figures,template,htmx,{{ option.label }},/api/cases/{{ case_id }}/figures/{{ row.id }}?rerender=1,#cs-figures,web/templates/_partials/cases_file_figures.html,83,dynamic|verb:POST
+cases,_partials/cases_file_figures.html,Figures,template,select,{{ option.label }},source,#cs-figures,web/templates/_partials/cases_file_figures.html,83,dynamic|options:1
+cases,_partials/cases_file_figures.html,Figures,template,tooltip,Source,/api/cases/{{ case_id }}/figures/{{ row.id }}?rerender=1,#cs-figures,web/templates/_partials/cases_file_figures.html,83,from:aria-label
+cases,_partials/cases_file_figures.html,Figures,template,placeholder,"where it comes from — ""Q2 report, p. 4""",note,,web/templates/_partials/cases_file_figures.html,93,synonym-candidate
+cases,_partials/cases_file_figures.html,Figures,template,tooltip,Note,,,web/templates/_partials/cases_file_figures.html,93,from:aria-label|icon-only
+cases,_partials/cases_file_figures.html,Figures,template,placeholder,30 Jun 2026,as_of,,web/templates/_partials/cases_file_figures.html,96,
+cases,_partials/cases_file_figures.html,Figures,template,tooltip,As of,,,web/templates/_partials/cases_file_figures.html,96,from:aria-label|icon-only
+cases,_partials/cases_file_figures.html,Figures,template,htmx,Remove,/api/cases/{{ case_id }}/figures/{{ row.id }},,web/templates/_partials/cases_file_figures.html,99,duplicate-label|verb:POST
+cases,_partials/cases_file_figures.html,Figures,template,button,Remove,/api/cases/{{ case_id }}/figures/{{ row.id }}/remove,#cs-figures,web/templates/_partials/cases_file_figures.html,106,duplicate-label
+cases,_partials/cases_file_figures.html,Figures,template,htmx,Remove,/api/cases/{{ case_id }}/figures/{{ row.id }}/remove,#cs-figures,web/templates/_partials/cases_file_figures.html,106,duplicate-label|verb:POST
+cases,_partials/cases_file_figures.html,Figures,template,link,{{ row.reading_ref.label }},{{ row.reading_ref.href }},,web/templates/_partials/cases_file_figures.html,115,dynamic
+cases,_partials/cases_file_figures.html,Figures,template,htmx,Figure Value (optional) Source {{ option.label }} Note (optional) As of (optional) Add figure,/api/cases/{{ case_id }}/figures,#cs-figures,web/templates/_partials/cases_file_figures.html,130,dynamic|verb:POST
+cases,_partials/cases_file_figures.html,Figures,template,form_label,Figure,,,web/templates/_partials/cases_file_figures.html,135,
+cases,_partials/cases_file_figures.html,Figures,template,form_label,Value (optional),,,web/templates/_partials/cases_file_figures.html,139,
+cases,_partials/cases_file_figures.html,Figures,template,placeholder,pending,value_text,,web/templates/_partials/cases_file_figures.html,141,
+cases,_partials/cases_file_figures.html,Figures,template,form_label,Source {{ option.label }},,,web/templates/_partials/cases_file_figures.html,143,dynamic
+cases,_partials/cases_file_figures.html,Figures,template,select,{{ option.label }},source,,web/templates/_partials/cases_file_figures.html,145,dynamic|options:1
+cases,_partials/cases_file_figures.html,Figures,template,form_label,Note (optional),,,web/templates/_partials/cases_file_figures.html,149,duplicate-label
+cases,_partials/cases_file_figures.html,Figures,template,placeholder,"where it comes from — ""Q2 report, p. 4""",note,,web/templates/_partials/cases_file_figures.html,151,synonym-candidate
+cases,_partials/cases_file_figures.html,Figures,template,form_label,As of (optional),,,web/templates/_partials/cases_file_figures.html,154,
+cases,_partials/cases_file_figures.html,Figures,template,placeholder,30 Jun 2026,as_of,,web/templates/_partials/cases_file_figures.html,156,
+cases,_partials/cases_file_figures.html,Figures,template,button,Add figure,,,web/templates/_partials/cases_file_figures.html,158,
+cases,_partials/cases_file_figures.html,Figures,template,htmx,Investment Choose an investment {{ investment.name }} · linked Metric {{ metric.label }} Label (optional) Add from the book,/api/cases/{{ case_id }}/figures,#cs-figures,web/templates/_partials/cases_file_figures.html,160,dynamic|verb:POST
+cases,_partials/cases_file_figures.html,Figures,template,form_label,Investment Choose an investment {{ investment.name }} · linked,,,web/templates/_partials/cases_file_figures.html,166,dynamic
+cases,_partials/cases_file_figures.html,Figures,template,select,Choose an investment {{ investment.name }} · linked,investment_id,,web/templates/_partials/cases_file_figures.html,168,dynamic|options:2
+cases,_partials/cases_file_figures.html,Figures,template,form_label,Metric {{ metric.label }},,,web/templates/_partials/cases_file_figures.html,173,dynamic
+cases,_partials/cases_file_figures.html,Figures,template,select,{{ metric.label }},metric,,web/templates/_partials/cases_file_figures.html,175,dynamic|options:1
+cases,_partials/cases_file_figures.html,Figures,template,form_label,Label (optional),,,web/templates/_partials/cases_file_figures.html,179,
+cases,_partials/cases_file_figures.html,Figures,template,button,Add from the book,,,web/templates/_partials/cases_file_figures.html,183,
 cases,_partials/cases_file_frozen.html,,template,button,Close,{{ frozen.close_href }},#cs-file-as-{{ frozen.entry_id }},web/templates/_partials/cases_file_frozen.html,24,duplicate-label
 cases,_partials/cases_file_frozen.html,,template,htmx,Close,{{ frozen.close_href }},#cs-file-as-{{ frozen.entry_id }},web/templates/_partials/cases_file_frozen.html,24,duplicate-label|verb:GET
 cases,_partials/cases_file_frozen.html,{{ frozen.question_title }},template,heading,{{ frozen.question_title }},,,web/templates/_partials/cases_file_frozen.html,39,dynamic
@@ -535,6 +521,7 @@ cases,_partials/cases_file_frozen.html,Threads,template,heading,Threads,,,web/te
 cases,_partials/cases_file_frozen.html,Threads,template,tooltip,Kept,,,web/templates/_partials/cases_file_frozen.html,117,from:aria-label
 cases,_partials/cases_file_frozen.html,Threads,template,tooltip,Kept in the file,,,web/templates/_partials/cases_file_frozen.html,126,from:aria-label
 cases,_partials/cases_file_frozen.html,Figures,template,heading,Figures,,,web/templates/_partials/cases_file_frozen.html,135,
+cases,_partials/cases_file_frozen.html,Figures,template,link,{{ figure.reading_ref.label }},{{ figure.reading_ref.href }},,web/templates/_partials/cases_file_frozen.html,151,dynamic
 cases,_partials/cases_file_frozen.html,Conversations,template,heading,Conversations,,,web/templates/_partials/cases_file_frozen.html,163,
 cases,_partials/cases_file_frozen.html,{{ frozen.points_title }},template,heading,{{ frozen.points_title }},,,web/templates/_partials/cases_file_frozen.html,176,dynamic
 cases,_partials/cases_file_frozen.html,Decision,template,heading,Decision,,,web/templates/_partials/cases_file_frozen.html,187,
@@ -626,20 +613,20 @@ cases,_partials/cases_kept_generated_edit.html,,template,form_label,Text {{ kept
 cases,_partials/cases_kept_generated_edit.html,,template,button,Cancel,/api/cases/{{ case_id }}/sections/threads,#cs-threads,web/templates/_partials/cases_kept_generated_edit.html,31,duplicate-label
 cases,_partials/cases_kept_generated_edit.html,,template,htmx,Cancel,/api/cases/{{ case_id }}/sections/threads,#cs-threads,web/templates/_partials/cases_kept_generated_edit.html,31,duplicate-label|verb:GET
 cases,_partials/cases_kept_generated_edit.html,,template,button,Save,,,web/templates/_partials/cases_kept_generated_edit.html,35,
-cases,_partials/cases_kept_row.html,,template,button,Open,{{ row.actions.open_href }},,web/templates/_partials/cases_kept_row.html,31,
-cases,_partials/cases_kept_row.html,,template,link,Open,{{ row.actions.open_href }},,web/templates/_partials/cases_kept_row.html,31,
-cases,_partials/cases_kept_row.html,,template,button,Edit,{{ row.actions.edit_href }},next .pf-gen__body,web/templates/_partials/cases_kept_row.html,32,duplicate-label
-cases,_partials/cases_kept_row.html,,template,htmx,Edit,{{ row.actions.edit_href }},next .pf-gen__body,web/templates/_partials/cases_kept_row.html,32,duplicate-label|verb:GET
-cases,_partials/cases_kept_row.html,,template,button,Sources ({{ row.actions.sources }}),,,web/templates/_partials/cases_kept_row.html,36,dynamic
-cases,_partials/cases_kept_row.html,,template,button,Remove,{{ row.actions.remove_href }},#cs-threads,web/templates/_partials/cases_kept_row.html,39,duplicate-label
-cases,_partials/cases_kept_row.html,,template,htmx,Remove,{{ row.actions.remove_href }},#cs-threads,web/templates/_partials/cases_kept_row.html,39,duplicate-label|verb:POST
+cases,_partials/cases_kept_row.html,,template,button,Open,{{ row.actions.open_href }},,web/templates/_partials/cases_kept_row.html,32,
+cases,_partials/cases_kept_row.html,,template,link,Open,{{ row.actions.open_href }},,web/templates/_partials/cases_kept_row.html,32,
+cases,_partials/cases_kept_row.html,,template,button,Edit,{{ row.actions.edit_href }},next .pf-gen__body,web/templates/_partials/cases_kept_row.html,33,duplicate-label
+cases,_partials/cases_kept_row.html,,template,htmx,Edit,{{ row.actions.edit_href }},next .pf-gen__body,web/templates/_partials/cases_kept_row.html,33,duplicate-label|verb:GET
+cases,_partials/cases_kept_row.html,,template,button,Sources ({{ row.actions.sources }}),,,web/templates/_partials/cases_kept_row.html,37,dynamic
+cases,_partials/cases_kept_row.html,,template,button,Remove,{{ row.actions.remove_href }},#cs-threads,web/templates/_partials/cases_kept_row.html,40,duplicate-label
+cases,_partials/cases_kept_row.html,,template,htmx,Remove,{{ row.actions.remove_href }},#cs-threads,web/templates/_partials/cases_kept_row.html,40,duplicate-label|verb:POST
 cases,_partials/cases_list.html,Cases,template,heading,Cases,,,web/templates/_partials/cases_list.html,19,
 cases,_partials/cases_list.html,Cases,template,htmx,"{{ label }} Mine only Search cases Search reads titles, threads, figures, conversations and decisions — never attachment contents.",/api/cases/list,#cs-host,web/templates/_partials/cases_list.html,23,dynamic|verb:GET
 cases,_partials/cases_list.html,Cases,template,tooltip,Which cases,,,web/templates/_partials/cases_list.html,28,from:aria-label
 cases,_partials/cases_list.html,Cases,template,form_label,{{ label }},cs-f-{{ value }},,web/templates/_partials/cases_list.html,31,dynamic
 cases,_partials/cases_list.html,Cases,template,form_label,Mine only,,,web/templates/_partials/cases_list.html,34,
 cases,_partials/cases_list.html,Cases,template,pill,Mine only,,,web/templates/_partials/cases_list.html,34,
-cases,_partials/cases_list.html,Cases,template,placeholder,"Title, counterparty, thread or decision contains …",q,,web/templates/_partials/cases_list.html,39,
+cases,_partials/cases_list.html,Cases,template,placeholder,"Title, counterparty, thread or decision contains …",q,,web/templates/_partials/cases_list.html,39,synonym-candidate
 cases,_partials/cases_list.html,Cases,template,empty_state,{{ empty_text }},,,web/templates/_partials/cases_list.html,71,dynamic
 cases,_partials/cases_list_row.html,,template,htmx,{{ row.title }},{{ row.api_href }},#cs-host,web/templates/_partials/cases_list_row.html,9,dynamic|verb:GET
 cases,_partials/cases_list_row.html,,template,link,{{ row.title }},{{ row.href }},#cs-host,web/templates/_partials/cases_list_row.html,9,dynamic
@@ -861,6 +848,10 @@ investments,investments/_position_form.html,Add Transaction,template,form_label,
 investments,investments/_position_form.html,Add Transaction,template,form_label,Source,,,web/templates/investments/_position_form.html,64,
 investments,investments/_position_form.html,Add Transaction,template,button,Cancel,,,web/templates/investments/_position_form.html,72,duplicate-label
 investments,investments/_position_form.html,Add Transaction,template,button,Add Transaction,,,web/templates/investments/_position_form.html,73,
+investments,investments/_readings_section.html,Documents read,template,heading,Documents read,,,web/templates/investments/_readings_section.html,16,
+investments,investments/_readings_section.html,Documents read,template,button,Open the Reading Desk,/assistants#reading-desk,,web/templates/investments/_readings_section.html,17,
+investments,investments/_readings_section.html,Documents read,template,link,Open the Reading Desk,/assistants#reading-desk,,web/templates/investments/_readings_section.html,17,
+investments,investments/_readings_section.html,Documents read,template,link,{{ row.label }},{{ row.href }},,web/templates/investments/_readings_section.html,28,dynamic
 investments,investments/charts.html,content,template,heading,{{ investment.name }} · Charts,,,web/templates/investments/charts.html,14,dynamic
 investments,investments/charts.html,content,template,button,← Back to detail,/investments/{{ investment.id }},,web/templates/investments/charts.html,18,
 investments,investments/charts.html,content,template,link,← Back to detail,/investments/{{ investment.id }},,web/templates/investments/charts.html,18,
@@ -882,20 +873,20 @@ investments,investments/detail.html,content,template,button,+ Add NAV,,,web/temp
 investments,investments/detail.html,content,template,heading,Cashflows,,,web/templates/investments/detail.html,102,
 investments,investments/detail.html,content,template,button,+ Add Cashflow,,,web/templates/investments/detail.html,103,
 investments,investments/detail.html,content,template,tooltip,Cashflows,,,web/templates/investments/detail.html,105,from:aria-label|icon-only
-investments,investments/detail.html,content,template,heading,Security Identifiers,,,web/templates/investments/detail.html,110,
-investments,investments/detail.html,content,template,button,+ Add Identifier,,,web/templates/investments/detail.html,111,
-investments,investments/detail.html,content,template,tooltip,Security identifiers,,,web/templates/investments/detail.html,113,from:aria-label|icon-only
-investments,investments/detail.html,content,template,heading,Positions unitised reported,,,web/templates/investments/detail.html,122,internal-name
-investments,investments/detail.html,content,template,pill,unitised,,,web/templates/investments/detail.html,125,
-investments,investments/detail.html,content,template,pill,reported,,,web/templates/investments/detail.html,127,internal-name
-investments,investments/detail.html,content,template,button,+ Add Transaction,,,web/templates/investments/detail.html,131,
-investments,investments/detail.html,content,template,button,Switch to unitised,,,web/templates/investments/detail.html,133,
-investments,investments/detail.html,content,template,pill,basis: {{ n.basis }},,,web/templates/investments/detail.html,185,dynamic
-investments,investments/detail.html,content,template,tooltip,Position transactions,,,web/templates/investments/detail.html,194,from:aria-label|icon-only
-investments,investments/detail.html,content,template,heading,Region Allocation,,,web/templates/investments/detail.html,200,
-investments,investments/detail.html,content,template,empty_state,No region allocation recorded.,,,web/templates/investments/detail.html,222,
-investments,investments/detail.html,content,template,heading,Sector Allocation,,,web/templates/investments/detail.html,228,
-investments,investments/detail.html,content,template,empty_state,No sector allocation recorded.,,,web/templates/investments/detail.html,250,
+investments,investments/detail.html,content,template,heading,Security Identifiers,,,web/templates/investments/detail.html,117,
+investments,investments/detail.html,content,template,button,+ Add Identifier,,,web/templates/investments/detail.html,118,
+investments,investments/detail.html,content,template,tooltip,Security identifiers,,,web/templates/investments/detail.html,120,from:aria-label|icon-only
+investments,investments/detail.html,content,template,heading,Positions unitised reported,,,web/templates/investments/detail.html,129,internal-name
+investments,investments/detail.html,content,template,pill,unitised,,,web/templates/investments/detail.html,132,
+investments,investments/detail.html,content,template,pill,reported,,,web/templates/investments/detail.html,134,internal-name
+investments,investments/detail.html,content,template,button,+ Add Transaction,,,web/templates/investments/detail.html,138,
+investments,investments/detail.html,content,template,button,Switch to unitised,,,web/templates/investments/detail.html,140,
+investments,investments/detail.html,content,template,pill,basis: {{ n.basis }},,,web/templates/investments/detail.html,192,dynamic
+investments,investments/detail.html,content,template,tooltip,Position transactions,,,web/templates/investments/detail.html,201,from:aria-label|icon-only
+investments,investments/detail.html,content,template,heading,Region Allocation,,,web/templates/investments/detail.html,207,
+investments,investments/detail.html,content,template,empty_state,No region allocation recorded.,,,web/templates/investments/detail.html,229,
+investments,investments/detail.html,content,template,heading,Sector Allocation,,,web/templates/investments/detail.html,235,
+investments,investments/detail.html,content,template,empty_state,No sector allocation recorded.,,,web/templates/investments/detail.html,257,
 investments,investments/edit.html,content,template,heading,Edit: {{ investment.name }},,,web/templates/investments/edit.html,14,dynamic
 investments,investments/list.html,content,template,heading,Investments,,,web/templates/investments/list.html,14,
 investments,investments/list.html,content,template,form_label,Type All types {{ t }},,,web/templates/investments/list.html,24,dynamic
@@ -1362,6 +1353,153 @@ transactions,areas/_section.html,"{{ pf_section_title(active_area, section_slug)
 transactions,areas/_section.html,"{{ pf_section_title(active_area, section_slug) }}",template,pill,{{ section_pill }},,,web/templates/areas/_section.html,52,dynamic
 transactions,areas/_section.html,"{{ pf_section_title(active_area, section_slug) }}",template,button,"{{ pf_icon(""search"") }}SearchCtrl K",,,web/templates/areas/_section.html,56,dynamic
 unassigned,_partials/chat_history.html,,template,pill,"{{ pf_icon(""call"") }}Call",,,web/templates/_partials/chat_history.html,45,dynamic
+unassigned,_partials/reading_desk_assign.html,{{ assign.title }},template,heading,{{ assign.title }},,,web/templates/_partials/reading_desk_assign.html,22,dynamic
+unassigned,_partials/reading_desk_assign.html,{{ assign.title }},template,htmx,Investment Choose an investment… {{ investment.name }} Assign,/api/reading-desk/readings/{{ reading.number }}/assign,#rd-reading,web/templates/_partials/reading_desk_assign.html,32,dynamic|verb:POST
+unassigned,_partials/reading_desk_assign.html,{{ assign.title }},template,form_label,Investment,rd-assign-investment,,web/templates/_partials/reading_desk_assign.html,34,duplicate-label
+unassigned,_partials/reading_desk_assign.html,{{ assign.title }},template,select,Choose an investment… {{ investment.name }},investment_id,,web/templates/_partials/reading_desk_assign.html,36,dynamic|options:2
+unassigned,_partials/reading_desk_assign.html,{{ assign.title }},template,button,Assign,,,web/templates/_partials/reading_desk_assign.html,42,
+unassigned,_partials/reading_desk_assign.html,{{ assign.title }},template,htmx,Manager name Assign Suggestions are the managers of your investments and the names already used on readings.,/api/reading-desk/readings/{{ reading.number }}/assign,#rd-reading,web/templates/_partials/reading_desk_assign.html,46,synonym-candidate|verb:POST
+unassigned,_partials/reading_desk_assign.html,{{ assign.title }},template,form_label,Manager name,rd-assign-manager,,web/templates/_partials/reading_desk_assign.html,48,
+unassigned,_partials/reading_desk_assign.html,{{ assign.title }},template,placeholder,Type or pick a name,manager_name,,web/templates/_partials/reading_desk_assign.html,50,
+unassigned,_partials/reading_desk_assign.html,{{ assign.title }},template,button,Assign,,,web/templates/_partials/reading_desk_assign.html,51,
+unassigned,_partials/reading_desk_assign.html,{{ assign.title }},template,button,Unassign,/api/reading-desk/readings/{{ reading.number }}/assign,#rd-reading,web/templates/_partials/reading_desk_assign.html,64,synonym-candidate
+unassigned,_partials/reading_desk_assign.html,{{ assign.title }},template,htmx,Unassign,/api/reading-desk/readings/{{ reading.number }}/assign,#rd-reading,web/templates/_partials/reading_desk_assign.html,64,synonym-candidate|verb:POST
+unassigned,_partials/reading_desk_assign.html,{{ assign.title }},template,button,Close,,,web/templates/_partials/reading_desk_assign.html,66,duplicate-label
+unassigned,_partials/reading_desk_findings.html,Findings,template,heading,Findings,,,web/templates/_partials/reading_desk_findings.html,6,
+unassigned,_partials/reading_desk_findings_table.html,,template,button,Keep →,{{ keep.url }},#rd-keep-finding-{{ row.index }},web/templates/_partials/reading_desk_findings_table.html,22,synonym-candidate
+unassigned,_partials/reading_desk_findings_table.html,,template,button,Keep to…,{{ keep.url }},#rd-keep-finding-{{ row.index }},web/templates/_partials/reading_desk_findings_table.html,22,synonym-candidate
+unassigned,_partials/reading_desk_findings_table.html,,template,htmx,Keep →,{{ keep.url }},#rd-keep-finding-{{ row.index }},web/templates/_partials/reading_desk_findings_table.html,22,synonym-candidate|verb:POST
+unassigned,_partials/reading_desk_findings_table.html,,template,htmx,Keep to…,{{ keep.url }},#rd-keep-finding-{{ row.index }},web/templates/_partials/reading_desk_findings_table.html,22,synonym-candidate|verb:POST
+unassigned,_partials/reading_desk_findings_table.html,,template,tooltip,Keep {{ row.label }},{{ keep.url }},#rd-keep-finding-{{ row.index }},web/templates/_partials/reading_desk_findings_table.html,22,dynamic|from:aria-label
+unassigned,_partials/reading_desk_findings_table.html,,template,tooltip,Keep {{ row.label }} to…,{{ keep.url }},#rd-keep-finding-{{ row.index }},web/templates/_partials/reading_desk_findings_table.html,22,dynamic|from:aria-label
+unassigned,_partials/reading_desk_frame.html,,template,tooltip,Reading Desk,,,web/templates/_partials/reading_desk_frame.html,29,from:aria-label|hidden
+unassigned,_partials/reading_desk_frame.html,,template,button,Read,,,web/templates/_partials/reading_desk_frame.html,31,
+unassigned,_partials/reading_desk_frame.html,,template,button,Library,,,web/templates/_partials/reading_desk_frame.html,33,
+unassigned,_partials/reading_desk_frame.html,,template,button,Retention,,,web/templates/_partials/reading_desk_frame.html,35,
+unassigned,_partials/reading_desk_frame.html,,template,htmx,Loading the Library…,/api/reading-desk/library,,web/templates/_partials/reading_desk_frame.html,44,verb:GET
+unassigned,_partials/reading_desk_frame.html,,template,htmx,Loading Retention…,/api/reading-desk/retention,,web/templates/_partials/reading_desk_frame.html,50,synonym-candidate|verb:GET
+unassigned,_partials/reading_desk_frame.html,,template,htmx,Loading the reading…,/api/reading-desk/readings/{{ reading_number }},,web/templates/_partials/reading_desk_frame.html,56,verb:GET
+unassigned,_partials/reading_desk_head.html,Reading Desk,template,heading,Reading Desk,,,web/templates/_partials/reading_desk_head.html,4,
+unassigned,_partials/reading_desk_keep.html,,template,link,{{ badge }},{{ href }},,web/templates/_partials/reading_desk_keep.html,34,dynamic
+unassigned,_partials/reading_desk_keep.html,,template,button,Undo,{{ undo_url }},closest [data-pf-rd='keep-slot'],web/templates/_partials/reading_desk_keep.html,35,
+unassigned,_partials/reading_desk_keep.html,,template,htmx,Undo,{{ undo_url }},closest [data-pf-rd='keep-slot'],web/templates/_partials/reading_desk_keep.html,35,verb:POST
+unassigned,_partials/reading_desk_keep.html,There is no open case to keep this in.,template,heading,There is no open case to keep this in.,,,web/templates/_partials/reading_desk_keep.html,49,
+unassigned,_partials/reading_desk_keep.html,There is no open case to keep this in.,template,button,Go to Cases,{{ cases_area_url }},,web/templates/_partials/reading_desk_keep.html,58,
+unassigned,_partials/reading_desk_keep.html,There is no open case to keep this in.,template,link,Go to Cases,{{ cases_area_url }},,web/templates/_partials/reading_desk_keep.html,58,
+unassigned,_partials/reading_desk_keep.html,There is no open case to keep this in.,template,button,Cancel,{{ cancel_url }},closest [data-pf-rd='keep-slot'],web/templates/_partials/reading_desk_keep.html,59,duplicate-label
+unassigned,_partials/reading_desk_keep.html,There is no open case to keep this in.,template,htmx,Cancel,{{ cancel_url }},closest [data-pf-rd='keep-slot'],web/templates/_partials/reading_desk_keep.html,59,duplicate-label|verb:GET
+unassigned,_partials/reading_desk_keep.html,There is no open case to keep this in.,template,htmx,"Keep this in {{ options.case.badge }} · {{ options.case.title }} A finding is kept as a row of the case's Figures. {{ pf_icon(""block"") }} {{ error }} The file {{ thread.title }} {{ thread.status_label }} Another case {{ options.case.badge }} — {{ options.case.title }} {{ other.label }} Keep Cancel",{{ keep_url }},closest [data-pf-rd='keep-slot'],web/templates/_partials/reading_desk_keep.html,65,dynamic|verb:POST
+unassigned,_partials/reading_desk_keep.html,Keep this in {{ options.case.badge }} · {{ options.case.title }},template,heading,Keep this in {{ options.case.badge }} · {{ options.case.title }},,,web/templates/_partials/reading_desk_keep.html,69,dynamic
+unassigned,_partials/reading_desk_keep.html,Keep this in {{ options.case.badge }} · {{ options.case.title }},template,tooltip,Where in {{ options.case.badge }},,,web/templates/_partials/reading_desk_keep.html,78,dynamic|from:aria-label
+unassigned,_partials/reading_desk_keep.html,Keep this in {{ options.case.badge }} · {{ options.case.title }},template,form_label,The file,,,web/templates/_partials/reading_desk_keep.html,79,
+unassigned,_partials/reading_desk_keep.html,Keep this in {{ options.case.badge }} · {{ options.case.title }},template,form_label,{{ thread.title }} {{ thread.status_label }},,,web/templates/_partials/reading_desk_keep.html,84,dynamic
+unassigned,_partials/reading_desk_keep.html,Keep this in {{ options.case.badge }} · {{ options.case.title }},template,form_label,Another case {{ options.case.badge }} — {{ options.case.title }} {{ other.label }},,,web/templates/_partials/reading_desk_keep.html,93,dynamic
+unassigned,_partials/reading_desk_keep.html,Keep this in {{ options.case.badge }} · {{ options.case.title }},template,htmx,{{ options.case.badge }} — {{ options.case.title }} {{ other.label }},{{ picker_url }},closest [data-pf-rd='keep-slot'],web/templates/_partials/reading_desk_keep.html,95,dynamic|verb:GET
+unassigned,_partials/reading_desk_keep.html,Keep this in {{ options.case.badge }} · {{ options.case.title }},template,select,{{ options.case.badge }} — {{ options.case.title }} {{ other.label }},case_id,closest [data-pf-rd='keep-slot'],web/templates/_partials/reading_desk_keep.html,95,dynamic|options:2
+unassigned,_partials/reading_desk_keep.html,Keep this in {{ options.case.badge }} · {{ options.case.title }},template,button,Keep,,,web/templates/_partials/reading_desk_keep.html,111,
+unassigned,_partials/reading_desk_keep.html,Keep this in {{ options.case.badge }} · {{ options.case.title }},template,button,Cancel,{{ cancel_url }},closest [data-pf-rd='keep-slot'],web/templates/_partials/reading_desk_keep.html,112,duplicate-label
+unassigned,_partials/reading_desk_keep.html,Keep this in {{ options.case.badge }} · {{ options.case.title }},template,htmx,Cancel,{{ cancel_url }},closest [data-pf-rd='keep-slot'],web/templates/_partials/reading_desk_keep.html,112,duplicate-label|verb:GET
+unassigned,_partials/reading_desk_library.html,,template,htmx,"Document type All types {{ label }} Assigned to Anything Unassigned {{ name }} {{ name }} Document date from to Show removed Search readings Search reads what was captured from the documents — names, findings and notes. It does not search the documents themselves, which are not kept.",/api/reading-desk/library,#rd-library,web/templates/_partials/reading_desk_library.html,10,dynamic|verb:GET
+unassigned,_partials/reading_desk_library.html,,template,form_label,Document type All types {{ label }},,,web/templates/_partials/reading_desk_library.html,15,dynamic
+unassigned,_partials/reading_desk_library.html,,template,select,All types {{ label }},type,,web/templates/_partials/reading_desk_library.html,16,dynamic|options:2
+unassigned,_partials/reading_desk_library.html,,template,form_label,Assigned to Anything Unassigned {{ name }} {{ name }},,,web/templates/_partials/reading_desk_library.html,22,dynamic
+unassigned,_partials/reading_desk_library.html,,template,select,Anything Unassigned {{ name }} {{ name }},assigned,,web/templates/_partials/reading_desk_library.html,23,dynamic|options:4
+unassigned,_partials/reading_desk_library.html,,template,form_label,Document date from,,,web/templates/_partials/reading_desk_library.html,41,
+unassigned,_partials/reading_desk_library.html,,template,form_label,to,,,web/templates/_partials/reading_desk_library.html,42,
+unassigned,_partials/reading_desk_library.html,,template,form_label,Show removed,,,web/templates/_partials/reading_desk_library.html,43,
+unassigned,_partials/reading_desk_library.html,,template,pill,Show removed,,,web/templates/_partials/reading_desk_library.html,43,
+unassigned,_partials/reading_desk_library.html,,template,placeholder,"Fund, manager, finding or note contains …",q,,web/templates/_partials/reading_desk_library.html,45,synonym-candidate
+unassigned,_partials/reading_desk_library.html,,template,empty_state,No reading matches.,,,web/templates/_partials/reading_desk_library.html,57,
+unassigned,_partials/reading_desk_library.html,,template,empty_state,"Nothing has been read yet. Read a document on the Read tab; what is read from it is kept here, the document itself is not. What the team reads from documents is kept here; the documents themselves are not.",,,web/templates/_partials/reading_desk_library.html,61,
+unassigned,_partials/reading_desk_library_rows.html,,template,htmx,{{ row.filename }},{{ row.api_href }},#rd-reading,web/templates/_partials/reading_desk_library_rows.html,11,dynamic|verb:GET
+unassigned,_partials/reading_desk_library_rows.html,,template,link,{{ row.filename }},{{ row.href }},#rd-reading,web/templates/_partials/reading_desk_library_rows.html,11,dynamic
+unassigned,_partials/reading_desk_library_rows.html,,template,htmx,{{ row.filename }},{{ row.api_href }},#rd-reading,web/templates/_partials/reading_desk_library_rows.html,18,dynamic|verb:GET
+unassigned,_partials/reading_desk_library_rows.html,,template,link,{{ row.filename }},{{ row.href }},#rd-reading,web/templates/_partials/reading_desk_library_rows.html,18,dynamic
+unassigned,_partials/reading_desk_library_rows.html,,template,button,Show older,{{ older_href }},closest tr,web/templates/_partials/reading_desk_library_rows.html,28,
+unassigned,_partials/reading_desk_library_rows.html,,template,htmx,Show older,{{ older_href }},closest tr,web/templates/_partials/reading_desk_library_rows.html,28,verb:GET
+unassigned,_partials/reading_desk_note.html,Reading note,template,heading,Reading note,,,web/templates/_partials/reading_desk_note.html,8,
+unassigned,_partials/reading_desk_note.html,Highlights,template,heading,Highlights,,,web/templates/_partials/reading_desk_note.html,10,
+unassigned,_partials/reading_desk_note.html,Quotes,template,heading,Quotes,,,web/templates/_partials/reading_desk_note.html,14,
+unassigned,_partials/reading_desk_note.html,Quotes,template,button,Keep →,{{ keep.url }},#rd-keep-quote-{{ quote.index }},web/templates/_partials/reading_desk_note.html,15,synonym-candidate
+unassigned,_partials/reading_desk_note.html,Quotes,template,button,Keep to…,{{ keep.url }},#rd-keep-quote-{{ quote.index }},web/templates/_partials/reading_desk_note.html,15,synonym-candidate
+unassigned,_partials/reading_desk_note.html,Quotes,template,htmx,Keep →,{{ keep.url }},#rd-keep-quote-{{ quote.index }},web/templates/_partials/reading_desk_note.html,15,synonym-candidate|verb:POST
+unassigned,_partials/reading_desk_note.html,Quotes,template,htmx,Keep to…,{{ keep.url }},#rd-keep-quote-{{ quote.index }},web/templates/_partials/reading_desk_note.html,15,synonym-candidate|verb:POST
+unassigned,_partials/reading_desk_note.html,Quotes,template,tooltip,Keep this quote,{{ keep.url }},#rd-keep-quote-{{ quote.index }},web/templates/_partials/reading_desk_note.html,15,from:aria-label|synonym-candidate
+unassigned,_partials/reading_desk_note.html,Quotes,template,tooltip,Keep this quote to…,{{ keep.url }},#rd-keep-quote-{{ quote.index }},web/templates/_partials/reading_desk_note.html,15,from:aria-label|synonym-candidate
+unassigned,_partials/reading_desk_note.html,Events and risks,template,heading,Events and risks,,,web/templates/_partials/reading_desk_note.html,18,
+unassigned,_partials/reading_desk_note.html,Outlook,template,heading,Outlook,,,web/templates/_partials/reading_desk_note.html,22,
+unassigned,_partials/reading_desk_proposal.html,,template,button,Assign,/api/reading-desk/readings/{{ proposal_number }}/assign,closest [data-pf-rd=proposal],web/templates/_partials/reading_desk_proposal.html,24,
+unassigned,_partials/reading_desk_proposal.html,,template,htmx,Assign,/api/reading-desk/readings/{{ proposal_number }}/assign,closest [data-pf-rd=proposal],web/templates/_partials/reading_desk_proposal.html,24,verb:POST
+unassigned,_partials/reading_desk_proposal.html,,template,button,Choose another…,/api/reading-desk/readings/{{ proposal_number }},#rd-reading,web/templates/_partials/reading_desk_proposal.html,25,duplicate-label
+unassigned,_partials/reading_desk_proposal.html,,template,htmx,Choose another…,/api/reading-desk/readings/{{ proposal_number }},#rd-reading,web/templates/_partials/reading_desk_proposal.html,25,duplicate-label|verb:GET
+unassigned,_partials/reading_desk_proposal.html,,template,link,Choose another…,/assistants/readings/{{ proposal_number }},#rd-reading,web/templates/_partials/reading_desk_proposal.html,25,duplicate-label
+unassigned,_partials/reading_desk_proposal.html,,template,button,Assign,/api/reading-desk/readings/{{ proposal_number }}/assign,#rd-reading,web/templates/_partials/reading_desk_proposal.html,27,
+unassigned,_partials/reading_desk_proposal.html,,template,htmx,Assign,/api/reading-desk/readings/{{ proposal_number }}/assign,#rd-reading,web/templates/_partials/reading_desk_proposal.html,27,verb:POST
+unassigned,_partials/reading_desk_reading.html,"{{ pf_icon(""back"") }}Reading Desk › {{ head.crumb }}",template,crumb,"{{ pf_icon(""back"") }}Reading Desk › {{ head.crumb }}",,,web/templates/_partials/reading_desk_reading.html,21,dynamic
+unassigned,_partials/reading_desk_reading.html,"{{ pf_icon(""back"") }}Reading Desk › {{ head.crumb }}",template,heading,"{{ pf_icon(""back"") }}Reading Desk › {{ head.crumb }}",,,web/templates/_partials/reading_desk_reading.html,21,dynamic
+unassigned,_partials/reading_desk_reading.html,"{{ pf_icon(""back"") }}Reading Desk › {{ head.crumb }}",template,button,"{{ pf_icon(""back"") }}Reading Desk",/api/reading-desk/head,,web/templates/_partials/reading_desk_reading.html,22,dynamic
+unassigned,_partials/reading_desk_reading.html,"{{ pf_icon(""back"") }}Reading Desk › {{ head.crumb }}",template,crumb,"{{ pf_icon(""back"") }}Reading Desk",,,web/templates/_partials/reading_desk_reading.html,22,dynamic
+unassigned,_partials/reading_desk_reading.html,"{{ pf_icon(""back"") }}Reading Desk › {{ head.crumb }}",template,htmx,"{{ pf_icon(""back"") }}Reading Desk",/api/reading-desk/head,,web/templates/_partials/reading_desk_reading.html,22,dynamic|verb:GET
+unassigned,_partials/reading_desk_reading.html,"{{ pf_icon(""back"") }}Reading Desk › {{ head.crumb }}",template,crumb,›,,,web/templates/_partials/reading_desk_reading.html,23,
+unassigned,_partials/reading_desk_reading.html,"{{ pf_icon(""back"") }}Reading Desk › {{ head.crumb }}",template,crumb,{{ head.crumb }},,,web/templates/_partials/reading_desk_reading.html,24,dynamic
+unassigned,_partials/reading_desk_reading.html,{{ reading.title }},template,heading,{{ reading.title }},,,web/templates/_partials/reading_desk_reading.html,32,dynamic
+unassigned,_partials/reading_desk_reading.html,{{ reading.title }},template,button,Read again…,,,web/templates/_partials/reading_desk_reading.html,36,
+unassigned,_partials/reading_desk_reading.html,{{ reading.title }},template,button,"{{ pf_icon(""more"", ""More actions for "" ~ reading.label) }}",,,web/templates/_partials/reading_desk_reading.html,38,dynamic
+unassigned,_partials/reading_desk_reading.html,{{ reading.title }},template,button,Remove reading…,,,web/templates/_partials/reading_desk_reading.html,40,
+unassigned,_partials/reading_desk_reading.html,{{ reading.title }},template,button,"{{ ""Change…"" if reading.assignment else ""Assign…"" }}",,,web/templates/_partials/reading_desk_reading.html,52,dynamic
+unassigned,_partials/reading_desk_reading.html,{{ reading.title }},template,button,Go to Read,/api/reading-desk/head,,web/templates/_partials/reading_desk_reading.html,59,
+unassigned,_partials/reading_desk_reading.html,{{ reading.title }},template,htmx,Go to Read,/api/reading-desk/head,,web/templates/_partials/reading_desk_reading.html,59,verb:GET
+unassigned,_partials/reading_desk_reading_removed.html,"{{ pf_icon(""back"") }}Reading Desk › {{ head.crumb }}",template,crumb,"{{ pf_icon(""back"") }}Reading Desk › {{ head.crumb }}",,,web/templates/_partials/reading_desk_reading_removed.html,7,dynamic
+unassigned,_partials/reading_desk_reading_removed.html,"{{ pf_icon(""back"") }}Reading Desk › {{ head.crumb }}",template,heading,"{{ pf_icon(""back"") }}Reading Desk › {{ head.crumb }}",,,web/templates/_partials/reading_desk_reading_removed.html,7,dynamic
+unassigned,_partials/reading_desk_reading_removed.html,"{{ pf_icon(""back"") }}Reading Desk › {{ head.crumb }}",template,button,"{{ pf_icon(""back"") }}Reading Desk",/api/reading-desk/head,,web/templates/_partials/reading_desk_reading_removed.html,8,dynamic
+unassigned,_partials/reading_desk_reading_removed.html,"{{ pf_icon(""back"") }}Reading Desk › {{ head.crumb }}",template,crumb,"{{ pf_icon(""back"") }}Reading Desk",,,web/templates/_partials/reading_desk_reading_removed.html,8,dynamic
+unassigned,_partials/reading_desk_reading_removed.html,"{{ pf_icon(""back"") }}Reading Desk › {{ head.crumb }}",template,htmx,"{{ pf_icon(""back"") }}Reading Desk",/api/reading-desk/head,,web/templates/_partials/reading_desk_reading_removed.html,8,dynamic|verb:GET
+unassigned,_partials/reading_desk_reading_removed.html,"{{ pf_icon(""back"") }}Reading Desk › {{ head.crumb }}",template,crumb,›,,,web/templates/_partials/reading_desk_reading_removed.html,9,
+unassigned,_partials/reading_desk_reading_removed.html,"{{ pf_icon(""back"") }}Reading Desk › {{ head.crumb }}",template,crumb,{{ head.crumb }},,,web/templates/_partials/reading_desk_reading_removed.html,10,dynamic
+unassigned,_partials/reading_desk_reading_removed.html,Removal,template,heading,Removal,,,web/templates/_partials/reading_desk_reading_removed.html,20,
+unassigned,_partials/reading_desk_reading_removed.html,What was read,template,heading,What was read,,,web/templates/_partials/reading_desk_reading_removed.html,27,
+unassigned,_partials/reading_desk_refusal.html,,template,button,Open Providers & Credentials,/admin#providers-credentials,,web/templates/_partials/reading_desk_refusal.html,12,
+unassigned,_partials/reading_desk_refusal.html,,template,link,Open Providers & Credentials,/admin#providers-credentials,,web/templates/_partials/reading_desk_refusal.html,12,
+unassigned,_partials/reading_desk_remove.html,Remove reading {{ reading.label }}?,template,heading,Remove reading {{ reading.label }}?,,,web/templates/_partials/reading_desk_remove.html,16,dynamic
+unassigned,_partials/reading_desk_remove.html,Remove reading {{ reading.label }}?,template,htmx,Reason {{ remove.reason }} Required. It is shown with the removed entry and recorded in the audit log. Remove reading Keep,/api/reading-desk/readings/{{ reading.number }}/remove,#rd-reading,web/templates/_partials/reading_desk_remove.html,24,dynamic|verb:POST
+unassigned,_partials/reading_desk_remove.html,Remove reading {{ reading.label }}?,template,form_label,Reason {{ remove.reason }} Required. It is shown with the removed entry and recorded in the audit log.,,,web/templates/_partials/reading_desk_remove.html,25,dynamic
+unassigned,_partials/reading_desk_remove.html,Remove reading {{ reading.label }}?,template,placeholder,Why is this reading removed?,reason,,web/templates/_partials/reading_desk_remove.html,26,
+unassigned,_partials/reading_desk_remove.html,Remove reading {{ reading.label }}?,template,button,Remove reading,,,web/templates/_partials/reading_desk_remove.html,29,
+unassigned,_partials/reading_desk_remove.html,Remove reading {{ reading.label }}?,template,button,Keep,,,web/templates/_partials/reading_desk_remove.html,30,
+unassigned,_partials/reading_desk_retention.html,,template,htmx,Remove readings whose document is older than years Preview,/api/reading-desk/retention,#rd-retention,web/templates/_partials/reading_desk_retention.html,28,synonym-candidate|verb:GET
+unassigned,_partials/reading_desk_retention.html,,template,form_label,Remove readings whose document is older than years,,,web/templates/_partials/reading_desk_retention.html,29,
+unassigned,_partials/reading_desk_retention.html,,template,button,Preview,,,web/templates/_partials/reading_desk_retention.html,31,
+unassigned,_partials/reading_desk_retention.html,,template,htmx,{{ retention.action }} Keep,/api/reading-desk/retention/run,#rd-retention,web/templates/_partials/reading_desk_retention.html,47,dynamic|verb:POST
+unassigned,_partials/reading_desk_retention.html,,template,button,{{ retention.action }},,,web/templates/_partials/reading_desk_retention.html,52,dynamic
+unassigned,_partials/reading_desk_retention.html,,template,button,Keep,,,web/templates/_partials/reading_desk_retention.html,53,
+unassigned,_partials/reading_desk_retention.html,Past runs,template,heading,Past runs,,,web/templates/_partials/reading_desk_retention.html,68,
+unassigned,_partials/scraper_dedup.html,,template,htmx,{{ row.label }},/api/reading-desk/readings/{{ row.number }},#rd-reading,web/templates/_partials/scraper_dedup.html,26,dynamic|verb:GET
+unassigned,_partials/scraper_dedup.html,,template,link,{{ row.label }},/assistants/readings/{{ row.number }},#rd-reading,web/templates/_partials/scraper_dedup.html,26,dynamic
+unassigned,_partials/scraper_dedup.html,,template,button,Read only the new files,/scraper/runs/{{ run_id }}/confirm,#scraper-run,web/templates/_partials/scraper_dedup.html,34,synonym-candidate
+unassigned,_partials/scraper_dedup.html,,template,htmx,Read only the new files,/scraper/runs/{{ run_id }}/confirm,#scraper-run,web/templates/_partials/scraper_dedup.html,34,synonym-candidate|verb:POST
+unassigned,_partials/scraper_dedup.html,,template,button,Read all again,/scraper/runs/{{ run_id }}/confirm,#scraper-run,web/templates/_partials/scraper_dedup.html,36,synonym-candidate
+unassigned,_partials/scraper_dedup.html,,template,htmx,Read all again,/scraper/runs/{{ run_id }}/confirm,#scraper-run,web/templates/_partials/scraper_dedup.html,36,synonym-candidate|verb:POST
+unassigned,_partials/scraper_dedup.html,,template,button,Don't read,/scraper/runs/{{ run_id }}/discard,#scraper-run,web/templates/_partials/scraper_dedup.html,37,
+unassigned,_partials/scraper_dedup.html,,template,htmx,Don't read,/scraper/runs/{{ run_id }}/discard,#scraper-run,web/templates/_partials/scraper_dedup.html,37,verb:POST
+unassigned,_partials/scraper_progress.html,Reading {{ filename }},template,heading,Reading {{ filename }},,,web/templates/_partials/scraper_progress.html,28,dynamic
+unassigned,_partials/scraper_progress.html,Reading {{ filename }},template,button,Cancel,,,web/templates/_partials/scraper_progress.html,36,duplicate-label
+unassigned,_partials/scraper_progress.html,Finishing…,template,heading,Finishing…,,,web/templates/_partials/scraper_progress.html,42,
+unassigned,_partials/scraper_results.html,{{ result.filename }},template,heading,{{ result.filename }},,,web/templates/_partials/scraper_results.html,30,dynamic
+unassigned,_partials/scraper_results.html,{{ result.filename }},template,button,Open {{ result.label }},/api/reading-desk/readings/{{ result.number }},#rd-reading,web/templates/_partials/scraper_results.html,33,dynamic
+unassigned,_partials/scraper_results.html,{{ result.filename }},template,htmx,Open {{ result.label }},/api/reading-desk/readings/{{ result.number }},#rd-reading,web/templates/_partials/scraper_results.html,33,dynamic|verb:GET
+unassigned,_partials/scraper_results.html,{{ result.filename }},template,link,Open {{ result.label }},/assistants/readings/{{ result.number }},#rd-reading,web/templates/_partials/scraper_results.html,33,dynamic
+unassigned,_partials/scraper_section.html,,template,htmx,"Documents One or more PDF files. They are read one after the other and are not kept — only what is read from them. Bank details are not read. Document type Auto (the model decides) {{ profile_label }} A choice here reads every file of this run as that type. Extra keywords (optional) The fields of the document type are always read. Add a keyword for anything else you want looked up in these documents. {{ pf_icon(""new"") }}Add keyword Keyword Read as {{ keyword_type }} {{ pf_icon(""close"") }} Each file becomes one reading in the Library. A run is in progress — one run at a time. Uploading… Read documents Read with {{ scraper_model }} — set under Admin › Providers & Credentials › Reading Desk model.",/scraper/runs,#scraper-run,web/templates/_partials/scraper_section.html,28,dynamic|verb:POST
+unassigned,_partials/scraper_section.html,,template,form_label,Documents One or more PDF files. They are read one after the other and are not kept — only what is read from them. Bank details are not read.,,,web/templates/_partials/scraper_section.html,38,abbrev
+unassigned,_partials/scraper_section.html,,template,form_label,Document type Auto (the model decides) {{ profile_label }} A choice here reads every file of this run as that type.,,,web/templates/_partials/scraper_section.html,43,dynamic
+unassigned,_partials/scraper_section.html,,template,select,Auto (the model decides) {{ profile_label }},profile_id,,web/templates/_partials/scraper_section.html,45,dynamic|options:2
+unassigned,_partials/scraper_section.html,,template,button,"{{ pf_icon(""new"") }}Add keyword",,,web/templates/_partials/scraper_section.html,58,dynamic
+unassigned,_partials/scraper_section.html,,template,form_label,Keyword,,,web/templates/_partials/scraper_section.html,61,
+unassigned,_partials/scraper_section.html,,template,form_label,Read as {{ keyword_type }},,,web/templates/_partials/scraper_section.html,62,dynamic
+unassigned,_partials/scraper_section.html,,template,select,{{ keyword_type }},,,web/templates/_partials/scraper_section.html,62,dynamic|options:1
+unassigned,_partials/scraper_section.html,,template,button,"{{ pf_icon(""close"") }}",,,web/templates/_partials/scraper_section.html,63,dynamic
+unassigned,_partials/scraper_section.html,,template,tooltip,Remove keyword,,,web/templates/_partials/scraper_section.html,63,from:title
+unassigned,_partials/scraper_section.html,,template,tooltip,Remove keyword,,,web/templates/_partials/scraper_section.html,63,from:aria-label
+unassigned,_partials/scraper_section.html,,template,button,Read documents,,,web/templates/_partials/scraper_section.html,73,
 watch_desk,,watch_desk,python,python_label,Informational top,,,web/routes/watch_desk.py,2385,
 watch_desk,,watch_desk,python,python_label,Noteworthy top,,,web/routes/watch_desk.py,2393,
 watch_desk,,watch_desk,python,python_label,Decline threshold,,,web/routes/watch_desk.py,3433,
@@ -1542,8 +1680,6 @@ watch_desk,areas/_section.html,"{{ pf_section_title(active_area, section_slug) }
 _shell,_partials/shirley_dock.html,,js,js_call,Ask Shirley about your portfolio…,/chat/call/end,,web/static/js/call_panel.js,1010,event:pagehide|linked|verb:GET|via:post
 admin,_partials/data_import_preview.html,,js,js_call,,/api/data-uploads/{param}/import-as-investments,,web/static/js/data_import_section.js,35,linked|verb:POST
 admin,_partials/data_import_preview.html,,js,js_call,,/investments,,web/static/js/data_import_section.js,66,linked|navigation|verb:GET
-assistants,_partials/scraper_run_mount.html,,js,js_call,,/scraper/runs/{param}/stream,,web/static/js/scraper.js,153,event:click|linked|sse|url-from-attribute|verb:GET
-assistants,_partials/scraper_progress.html,,js,js_call,Cancel,/scraper/runs/{param}/cancel,,web/static/js/scraper.js,201,event:click|linked|multi-trigger|url-from-attribute|verb:POST
 back_office,_partials/saa_section.html,,js,js_call,,/back-office,,web/static/js/saa_section.js,94,linked|navigation|verb:GET
 back_office,_partials/saa_section.html,,js,js_call,,/api/saa/section,,web/static/js/saa_section.js,100,linked|verb:GET
 back_office,_partials/saa_section.html,,js,js_call,{{ config.name }} (active),/api/saa/configuration/{param},,web/static/js/saa_section.js,130,event:change|linked|verb:GET
@@ -1558,20 +1694,20 @@ back_office,_partials/saa_asset_classes_modal.html,,js,js_call,,/api/saa/asset-c
 back_office,_partials/benchmarks_attribution_stage_a.html,,js,js_call,,/api/back-office/benchmarks-attribution/stage-a/investment-detail,,web/templates/_partials/benchmarks_attribution_stage_a.html,186,unlinked|verb:GET
 cases,_partials/chat_keep_actions.html,,js,js_call,,/api/chat/keep/actions,,web/static/js/chat.js,163,linked|multi-trigger|verb:GET
 cases,_partials/chat_write_line.html,,js,js_call,{{ badge }},/api/chat/case-write/line,,web/static/js/chat.js,193,linked|multi-trigger|verb:GET
-investments,investments/detail.html,,js,js_call,,/investments/{param}/navs/{param},,web/templates/investments/detail.html,382,unlinked|verb:DELETE
-investments,investments/detail.html,,js,js_call,,/investments/{param}/cashflows/{param},,web/templates/investments/detail.html,455,unlinked|verb:DELETE
-investments,investments/detail.html,,js,js_call,,/investments/{param}/identifiers/{param}/primary,,web/templates/investments/detail.html,509,unlinked|verb:POST
-investments,investments/detail.html,,js,js_call,,/investments/{param}/identifiers/{param},,web/templates/investments/detail.html,536,unlinked|verb:DELETE
-investments,investments/_nav_form.html,,js,js_call,,/investments/{param}/navs,,web/templates/investments/detail.html,607,event:submit|linked|verb:POST
-investments,investments/_cashflow_form.html,,js,js_call,,/investments/{param}/cashflows,,web/templates/investments/detail.html,641,event:submit|linked|verb:POST
-investments,investments/_identifier_form.html,,js,js_call,,/investments/{param}/identifiers,,web/templates/investments/detail.html,668,event:submit|linked|verb:POST
-investments,investments/detail.html,,js,js_call,,/investments/{param}/positions/{param},,web/templates/investments/detail.html,782,unlinked|verb:DELETE
-investments,investments/detail.html,,js,js_call,+ Add Transaction,/investments/{param}/positions,,web/templates/investments/detail.html,881,event:submit|linked|verb:POST
-investments,investments/detail.html,,js,js_call,+ Add Transaction,/investments/{param}/positions/{param},,web/templates/investments/detail.html,881,event:submit|linked|verb:PUT
-investments,investments/_mode_flip_confirm.html,,js,js_call,,/investments/{param}/valuation-mode/unitised,,web/templates/investments/detail.html,917,event:submit|linked|verb:POST
-investments,investments/detail.html,,js,js_call,,/investments/{param}/active,,web/templates/investments/detail.html,946,unlinked|verb:PATCH
-investments,investments/detail.html,,js,js_call,Delete,/investments/{param},,web/templates/investments/detail.html,972,event:click|linked|verb:DELETE
-investments,investments/detail.html,,js,js_call,Delete,/investments,,web/templates/investments/detail.html,976,event:click|linked|navigation|verb:GET
+investments,investments/detail.html,,js,js_call,,/investments/{param}/navs/{param},,web/templates/investments/detail.html,389,unlinked|verb:DELETE
+investments,investments/detail.html,,js,js_call,,/investments/{param}/cashflows/{param},,web/templates/investments/detail.html,462,unlinked|verb:DELETE
+investments,investments/detail.html,,js,js_call,,/investments/{param}/identifiers/{param}/primary,,web/templates/investments/detail.html,516,unlinked|verb:POST
+investments,investments/detail.html,,js,js_call,,/investments/{param}/identifiers/{param},,web/templates/investments/detail.html,543,unlinked|verb:DELETE
+investments,investments/_nav_form.html,,js,js_call,,/investments/{param}/navs,,web/templates/investments/detail.html,614,event:submit|linked|verb:POST
+investments,investments/_cashflow_form.html,,js,js_call,,/investments/{param}/cashflows,,web/templates/investments/detail.html,648,event:submit|linked|verb:POST
+investments,investments/_identifier_form.html,,js,js_call,,/investments/{param}/identifiers,,web/templates/investments/detail.html,675,event:submit|linked|verb:POST
+investments,investments/detail.html,,js,js_call,,/investments/{param}/positions/{param},,web/templates/investments/detail.html,789,unlinked|verb:DELETE
+investments,investments/detail.html,,js,js_call,+ Add Transaction,/investments/{param}/positions,,web/templates/investments/detail.html,888,event:submit|linked|verb:POST
+investments,investments/detail.html,,js,js_call,+ Add Transaction,/investments/{param}/positions/{param},,web/templates/investments/detail.html,888,event:submit|linked|verb:PUT
+investments,investments/_mode_flip_confirm.html,,js,js_call,,/investments/{param}/valuation-mode/unitised,,web/templates/investments/detail.html,924,event:submit|linked|verb:POST
+investments,investments/detail.html,,js,js_call,,/investments/{param}/active,,web/templates/investments/detail.html,953,unlinked|verb:PATCH
+investments,investments/detail.html,,js,js_call,Delete,/investments/{param},,web/templates/investments/detail.html,979,event:click|linked|verb:DELETE
+investments,investments/detail.html,,js,js_call,Delete,/investments,,web/templates/investments/detail.html,983,event:click|linked|navigation|verb:GET
 investments,investments/_form.html,,js,js_call,,/investments/{param},,web/templates/investments/edit.html,67,event:submit|linked|verb:PUT
 investments,investments/_form.html,,js,js_call,,/investments/{param},,web/templates/investments/edit.html,79,event:submit|linked|navigation|verb:GET
 investments,investments/list.html,,js,js_call,,/investments/{param},,web/templates/investments/list.html,79,unlinked|verb:DELETE
@@ -1588,6 +1724,8 @@ unassigned,_partials/turn_started.html,,js,js_call,,/chat/stream/{param},,web/st
 unassigned,,,js,js_call,,/chat/tts,,web/static/js/chat.js,434,unlinked|verb:POST
 unassigned,,,js,js_call,,/chat/voice,,web/static/js/chat.js,588,unlinked|verb:POST
 unassigned,,,js,js_call,,<dynamic>,,web/static/js/saa_section.js,62,dynamic-url|unlinked|verb:GET
+unassigned,_partials/scraper_run_mount.html,,js,js_call,,/scraper/runs/{param}/stream,,web/static/js/scraper.js,163,event:click|linked|sse|url-from-attribute|verb:GET
+unassigned,_partials/scraper_progress.html,,js,js_call,Cancel,/scraper/runs/{param}/cancel,,web/static/js/scraper.js,260,event:click|linked|url-from-attribute|verb:POST
 unassigned,,,js,js_call,,/api/cmd-search,,web/static/js/section_nav.js,115,unlinked|verb:GET
 unassigned,,,js,js_call,,<dynamic>,,web/static/js/section_nav.js,153,dynamic-url|unlinked|verb:GET
 unassigned,,,js,js_call,,<dynamic>,,web/static/js/section_nav.js,159,dynamic-url|navigation|unlinked|verb:GET

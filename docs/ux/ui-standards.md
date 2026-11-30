@@ -53,7 +53,7 @@ Record §2, one rule per line, with the product's implementation beside it.
 | 2 | The active Area lists its sections as a second level; the right-edge indicator is dropped. | `sidebar.html:55–61`, `data-pf-section-link`; the indicator is gone. |
 | 3 | One section per view; the fragment selects it; hidden sections never load. | `shell.js`; `areas/_section.html` renders every non-landing section `hidden`; 31 bodies load on `intersect once`, and a `display:none` element never intersects. |
 | 4 | **R11** An Area may carry a context strip above the view; Scenario Analysis loads on `load`, the one exception. | `#pd-paramstrip` in `_planning_desk_body.html`, filled out of band. |
-| 5 | A section that stacks several questions shows them as in-view tabs. | `.pf-tabs` / `.pf-tab` exist in the vocabulary; no view uses them — strand A-2 (Back Office) and A-4 (Admin). |
+| 5 | A section that stacks several questions shows them as in-view tabs. | `.pf-tabs` / `.pf-tab`. The Reading Desk is the first user (Read · Library · Retention, `reading_desk_frame.html`); Back Office and Admin follow in strands A-2 and A-4. |
 | 6 | A sub-surface replaces the view and renders `‹ Parent › Sub`. | **Built in Transactions** — `_composer_head.html` writes the crumb into the section head out of band, and the way back restores the plain heading and an empty stamp; 2 templates. `‹` returns to the **parent surface**, not to the row the sub-surface was opened from — a record question (§2.1 has no rule for origin). Strands A-3 and A-4 still owe theirs. |
 | 7 | Command search is a visible field in every view head; Ctrl K unchanged; shortcuts written "Ctrl K" and shown in the control's tooltip. | `areas/_section.html:49–50`, `aria-keyshortcuts="Control+K"` and a `<kbd>Ctrl K</kbd>`. The collapse to an icon below 994 px is not yet (§5, container queries). |
 | 8 | Long section titles wrap; no ellipsis. | `.pf-sidebar__section` sets `min-height` and `line-height`, never `white-space: nowrap`. |
@@ -98,7 +98,7 @@ Record §2, one rule per line, with the product's implementation beside it.
 | 5 | Plain HTML with HTMX slots is the default engine; Tabulator may stay where client-side sort is needed, skinned the same. | `components/tables.css` skins Tabulator; both engines, one look. |
 | 6 | Signed figures take the sign colour as text; no cell backgrounds; ADR-0062 §2 thresholds stay. | `.pf-table td.pf-pos` / `td.pf-neg`. `pf-neg` had **no user at all** until A-1's last prompt drew it in five templates — four in Transactions plus the investment detail — so it is now inline prose as well as a cell, and ADR-0062 §2's wording question (Q-UX-D-14) is cross-Area and open. `pf-pos` still has none. |
 | 7 | **R6** Grouped table: a disclosing group header row; no interactive content in `<summary>`. `pf-meter` for utilisation cells. | **Built** — `pf-meter` (`__fill`, `__mark`, `--approaching`, `--breach`) on the watch list's quota and signal rows, 2 templates: the fill runs 0 → ceiling and is never rescaled, the mark sits at the WARN fraction in force, a crossing clamps the fill while the figures stay honest, a no-data row draws no meter. The group header is a `pf-table__row` with a chevron button, the group's rows open in its slot (R5); nothing interactive sits in a `<summary>` because the Watch Desk draws no `<details>` for a group. |
-| 8 | Several small forms in one slot share one panel as action groups. | `.pf-acts` / `.pf-act`. |
+| 8 | Several small forms in one slot share one panel as action groups. | `.pf-acts` / `.pf-act`; first user: the Reading Desk's assignment (`reading_desk_assign.html`). |
 | 9 | No selection model in this iteration. | Nothing acts on several rows at once. |
 
 ### 2.5 Forms
@@ -261,7 +261,7 @@ certainly counting mentions in comments too.
 | `pf-btn` | `--primary`, `--quiet`, `--danger`, `--icon`, `--sm`, `[disabled]` | §2.3.1 | 41 |
 | `pf-table` | `__row`, `__slot`, `__sub`, `__unit`, `__chev`, `__actions`, `__id`, `__creating`, `pf-num`, `th[aria-sort]`, `td.pf-pos` / `.pf-neg`, `__group` / `__group-note`, `__link`, `__older` (**CS**) | §2.4.1–§2.4.7, §2.10.5 | 7 |
 | `pf-panel` | `__head`, `__titles`, `__title`, `__sub`, `__foot`, `__chart` | §2.2.6, §2.3.4 | 9 |
-| `pf-menu` | `__list`, `__item`, `__item--danger` | §2.3.5 | 7 |
+| `pf-menu` | `__list`, `__item`, `__item--danger` | §2.3.5 | 8 |
 | `pf-actionbar` | `__hint` | §2.3.4 | 9 |
 | `pf-form` | `__main`; `pf-field` `--half` / `--wide` / `--full`; `pf-label`, `pf-hint`, `pf-optional` | §2.5.1 | 5 |
 | **A-1** `pf-grid` | — (six tracks; `pf-field`'s spans are counted against it) | §2.5.1 | 14 |
@@ -293,10 +293,10 @@ certainly counting mentions in comments too.
 | `pf-setup` / `pf-step` | `__head`, `__title`, `__count`; `__mark`, `__name`, `__sub`, `__tag`, `__action`, `.is-done` | §2.9.2 | 0 |
 | `pf-settings` / `pf-setting` | `__group`, `__title`; `__name`, `__sub`, `__control` | §2.7.4, §2.10.5 | 1 |
 | `pf-switch` | `input:checked`, `:focus-visible` | §2.7.4 | 1 |
-| `pf-tabs` / `pf-tab` | `[aria-selected]` | §2.1.5 | 0 |
+| `pf-tabs` / `pf-tab` | `[aria-selected]` | §2.1.5 | 1 |
 | `pf-toolbar` | `__spacer` | §2.4 | 0 |
 | `pf-crumb` | `__back`, `__sep`, `__here` | §2.1.6 | 2 |
-| `pf-acts` / `pf-act` | `__row`, `__warn`, `__text` | §2.4.8 | 0 |
+| `pf-acts` / `pf-act` | `__row`, `__warn`, `__text` | §2.4.8 | 1 |
 | `pf-kbd` | — | §2.1.7 | 0 |
 | `pf-self` | — | §2.7 | 0 |
 | `pf-narrow` | — | §2.2.3 | 0 |
@@ -315,7 +315,7 @@ certainly counting mentions in comments too.
 | **CS** `pf-thread` | `__q`, `__meta`, `__body`, `__concl`, `__form`, `__tools` | ADR-0138 §3 (a Thread as a disclosure) | 1 |
 | **CS** `pf-kept` | `__head` | ADR-0138 §9 (a kept artefact: chip, title, actions) | 1 |
 | **CS** `pf-gen` | `__head`, `__body`, `__sources` | ADR-0138 §9 (`generated_document`) | 1 |
-| **CS** `pf-quote` | — | ADR-0138 §9 (`document_excerpt`, a consultation's words) | 1 |
+| **CS** `pf-quote` | — | ADR-0138 §9 (`document_excerpt`, a consultation's words); ADR-0141 (`reading_excerpt`, and a quote of a reading's note) | 2 |
 | **CS** `pf-conv` | `__when`, `__who`, `__text`, `__form`, `__tools` | ADR-0138 §3 (Conversations) | 1 |
 | **CS** `pf-checklist` | `__item`, `__mark`, `__text`, `__who`, `__due`, `__ticket`, `__form`, `.is-done`, `.is-soon` | ADR-0138 §3, §5 (Open points; a ticket from a point) | 1 |
 | **CS** `pf-addline` | `__main`, `--pair` | ADR-0138 §8 channel 1 (the add row at a block's foot) | 5 |
@@ -387,7 +387,7 @@ rather than an input; and the gap between a note and a filter bar. One
 constraint is the family's own rather than a scoped rule and is recorded here
 because it bites: **`pf-choice__figure` sets `white-space: nowrap`** — right
 for the projected balance the record put there, wrong for the sentence a scope
-option puts there. The Watch Desk registers **35 rules in five groups** (`watch_desk.css`): the twelve `pf-state` states (Q-UX-S-A6-1); the Briefing's stack gaps and the standing note's measure (Q-6, Q-9); the watch list's page-rendered slot and its closed look, a triggered signal meter and a nested table's room (Q-10, Q-14, Q-15); the Watch points' pending row, the R7 acts in a `pf-note`, a `pf-popover` holding a form, a `pf-check` in its foot, `pf-more` as a container and the retire row's closed look (Q-20 … Q-24, Q-10); the Journal's prose in a slot, a note and a `pf-seg` in `pf-filters`, and the reading measure with a scroll for long prose (Q-26, Q-27, Q-31). Each rule's comment names its question. The Cases Section registers its residue the same way (`cases.css`, scoped `.pf-cases`, one rule per line, pinned by `test_pf_components.py`): the case and thread states of `pf-state` (open · waiting · closed; open · confirmed · parked · refuted; pending — Q-UX-S-CS-1, the same question as Q-UX-S-A6-1) and the originating finding's band and resolution tones on `pf-state`; the list's cell alignment (Q-UX-S-CS-2); the file's frame and outline measurements (Q-UX-S-CS-3); prose typed in place and the Decision's options (Q-UX-S-CS-4); the frozen file's read-only posture (Q-UX-S-CS-5); the origin embed and the mono helper (Q-UX-S-CS-6); the Record's timeline, which stays for the legacy `b031` rows (D-CS-M-7); and the composer frame the five milestone composers and the New-case form share (Q-UX-S-CS-7, for the acceptance walk). Each group's comment names what retires it.
+option puts there. The Watch Desk registers **35 rules in five groups** (`watch_desk.css`): the twelve `pf-state` states (Q-UX-S-A6-1); the Briefing's stack gaps and the standing note's measure (Q-6, Q-9); the watch list's page-rendered slot and its closed look, a triggered signal meter and a nested table's room (Q-10, Q-14, Q-15); the Watch points' pending row, the R7 acts in a `pf-note`, a `pf-popover` holding a form, a `pf-check` in its foot, `pf-more` as a container and the retire row's closed look (Q-20 … Q-24, Q-10); the Journal's prose in a slot, a note and a `pf-seg` in `pf-filters`, and the reading measure with a scroll for long prose (Q-26, Q-27, Q-31). Each rule's comment names its question. The Cases Section registers its residue the same way (`cases.css`, scoped `.pf-cases`, one rule per line, pinned by `test_pf_components.py`): the case and thread states of `pf-state` (open · waiting · closed; open · confirmed · parked · refuted; pending — Q-UX-S-CS-1, the same question as Q-UX-S-A6-1) and the originating finding's band and resolution tones on `pf-state`; the list's cell alignment (Q-UX-S-CS-2); the file's frame and outline measurements (Q-UX-S-CS-3); prose typed in place and the Decision's options (Q-UX-S-CS-4); the frozen file's read-only posture (Q-UX-S-CS-5); the origin embed and the mono helper (Q-UX-S-CS-6); the Record's timeline, which stays for the legacy `b031` rows (D-CS-M-7); and the composer frame the five milestone composers and the New-case form share (Q-UX-S-CS-7, for the acceptance walk). Each group's comment names what retires it. The Reading Desk registers its residue in the same way (`reading_desk.css`, scoped `.pf-reading-desk`, **30 rules in nine groups**, one rule per line, pinned by `test_pf_components.py`), and draws no family of its own: `pf-state` for a finding's confidence and for a removed or unassigned reading (Q-UX-S-RD-1, the question of Q-UX-S-A6-1 and -CS-1); `pf-tabs`' first user, with the `[hidden]` guard a family that sets `display` needs (Q-UX-S-RD-2); a `pf-input` holding a file control (Q-UX-S-RD-3); a `pf-table` of findings with prose, a quote and a list inside a cell (Q-UX-S-RD-4); `pf-meter` as the progress of a run (Q-UX-S-RD-5); the stack gaps and the reading measure of a reading's blocks (Q-UX-S-RD-6); a `pf-note` carrying two acts (Q-UX-S-RD-7); the wide field of a filter bar and the chip that holds a checkbox (Q-UX-S-RD-8); and the slot Keep answers into between two quotes (Q-UX-S-RD-9).
 
 ---
 

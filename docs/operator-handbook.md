@@ -8,7 +8,7 @@
 | Scope | Operator / platform-administration tasks (tenant provisioning, super-admin management, diagnostics) |
 | Audience | Platform operators with superuser database access |
 | Language | English, per ADR-0008 |
-| Authoritative sources | ADR-0040 (bootstrap CLI), ADR-0063 (multi-tenant activation, subdomain routing, role model), ADR-0064 (super-admin surface, CLI operations), ADR-0086 (Irene heartbeat tick), ADR-0093 (market-data tick), ADR-0112 (scoped settings, credential vault), ADR-0136 (voice providers), ADR-0137 (voice call) |
+| Authoritative sources | ADR-0040 (bootstrap CLI), ADR-0063 (multi-tenant activation, subdomain routing, role model), ADR-0064 (super-admin surface, CLI operations), ADR-0086 (Irene heartbeat tick), ADR-0093 (market-data tick), ADR-0112 (scoped settings, credential vault), ADR-0136 (voice providers), ADR-0137 (voice call), ADR-0139 and ADR-0140 (Reading Desk, retention) |
 
 > This handbook documents the operator surface as implemented. Where it
 > and an ADR disagree, the ADR wins — report the drift rather than
@@ -729,6 +729,40 @@ up…", the answer is spoken and appears as a bubble with its chart), interrupt 
 mid-sentence, end the call — the "Call ended" line closes it and the composer returns.
 On a second start Shirley's first word follows the button within about a second (walk
 2026-10-24); a first start adds the microphone prompt and the SDK load.
+
+---
+
+## 8b. The Reading Desk: what is kept, and retention (ADR-0139, ADR-0140)
+
+The Reading Desk (`/assistants#reading-desk`) keeps a structured **reading** of
+every document it reads — never the PDF. It needs nothing configured beyond the
+AI credentials and, optionally, `SCRAPER_MODEL` (see `.env.example`); the model
+that resolves must be PDF-capable. The release that introduces it adds
+migration `b038`: run `alembic -c db/alembic.ini upgrade head` when upgrading.
+
+**Retention.** The tenant's owner runs it in the Section's *Retention* tab,
+after a preview. A retention run removes every reading whose document date —
+the day it was read where a document has none — is before today (UTC) minus
+the age you set. Its findings and notes are deleted; the entries stay in the
+Library as removed and name the run. A run cannot be undone; read the document
+again instead.
+
+**Limits of the forms.** A manager name has at most 200 characters, a removal
+reason at most 2,000; the retention age is a whole number of years from 1 to
+100.
+
+**What a removal covers.** A removed reading's findings, note and search text
+are gone from `document_readings`, and the audit images of that table never
+held them (ADR-0140). What a PM kept into a case beforehand stays in the case:
+it was copied by value (ADR-0141).
+
+**Bank details.** They are never extracted or stored: the prompt excludes
+them, a keyword that asks for them is refused, and a filter removes valid
+IBANs, BICs and labelled account numbers from what the model returns. This is
+best effort, not a guarantee.
+
+**Search.** The Library's search and Shirley's `search_readings` read what was
+captured, not the documents.
 
 ---
 

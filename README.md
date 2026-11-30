@@ -153,7 +153,7 @@ The role-creation init script runs only on the container's first start, so a tru
 
 ## Enabling the AI functions
 
-Shirley (the chat assistant), Irene (the Watch Desk monitoring engine) and the Report Scraper all speak the OpenAI-compatible chat-completions API. To use them you need **one** of the following:
+Shirley (the chat assistant), Irene (the Watch Desk monitoring engine) and the Reading Desk all speak the OpenAI-compatible chat-completions API. To use them you need **one** of the following:
 
 - **An API key from [OpenRouter](https://openrouter.ai)** — the default. Gives you access to models from Anthropic, OpenAI, Google, Mistral and others behind one key.
 - **An API key from any other OpenAI-compatible provider** — point `OPENROUTER_BASE_URL` at that provider's endpoint.
@@ -167,11 +167,11 @@ OPENROUTER_API_KEY=sk-or-...
 SHIRLEY_MODEL=anthropic/claude-sonnet-4.5     # any model id your endpoint serves
 ```
 
-`SHIRLEY_MODEL` is the default for every AI function; `IRENE_MODEL`, `SCRAPER_MODEL` and `RESEARCH_MODEL` override it for Irene, the Report Scraper and Shirley's web research tool, and each falls back to `SHIRLEY_MODEL` when left empty (see `.env.example`).
+`SHIRLEY_MODEL` is the default for every AI function; `IRENE_MODEL`, `SCRAPER_MODEL` and `RESEARCH_MODEL` override it for Irene, the Reading Desk and Shirley's web research tool, and each falls back to `SHIRLEY_MODEL` when left empty (see `.env.example`).
 
 Then restart. Alternatively — and preferably in a multi-user setup — store keys per tenant or per user under **Admin → Providers & Credentials** in the running application; those apply on the next chat turn without a restart and are encrypted at rest (this is what `CREDENTIAL_VAULT_MASTER_KEY` is for). Without any key the server starts normally; only the AI surfaces answer with a pointer back to configuration.
 
-Two notes: the Report Scraper needs a PDF-capable model (Anthropic models are the shipped default); voice input/output for Shirley needs its own speech provider — ElevenLabs, OpenAI, or any OpenAI-wire server such as a local engine — because OpenRouter does not proxy audio.
+Two notes: the Reading Desk needs a PDF-capable model (Anthropic models are the shipped default); voice input/output for Shirley needs its own speech provider — ElevenLabs, OpenAI, or any OpenAI-wire server such as a local engine — because OpenRouter does not proxy audio.
 
 ---
 

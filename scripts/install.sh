@@ -1378,7 +1378,7 @@ phase_verify() {
     if [ "$AI_OK" -eq 1 ]; then
         log_ok "AI service configured."
     else
-        log_warn "AI not configured — Shirley, Irene and the Report Scraper are idle until a key is set."
+        log_warn "AI not configured — Shirley, Irene and the Reading Desk are idle until a key is set."
         log_info "Add one under Admin -> Providers & Credentials, or set OPENROUTER_API_KEY"
         log_info "and SHIRLEY_MODEL in $TARGET_DIR/.env."
     fi
@@ -1403,9 +1403,9 @@ phase_summary() {
     printf '  application role password and the vault master key were generated for this\n'
     printf '  installation; back it up, it is not recoverable.\n'
     if [ "$AI_OK" -eq 1 ]; then
-        printf 'AI: configured (model %s). Shirley, Irene and the Report Scraper are live.\n' "$AI_MODEL"
+        printf 'AI: configured (model %s). Shirley, Irene and the Reading Desk are live.\n' "$AI_MODEL"
     else
-        printf 'AI: not configured. Shirley, Irene and the Report Scraper stay idle until a\n'
+        printf 'AI: not configured. Shirley, Irene and the Reading Desk stay idle until a\n'
         printf '  key is added under Admin -> Providers & Credentials.\n'
     fi
     if [ "$SKIP_DB" -eq 1 ]; then

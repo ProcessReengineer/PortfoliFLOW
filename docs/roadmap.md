@@ -2,7 +2,7 @@
 
 **Status:** feature-complete since 2026-09-29 — refinement of the existing Areas;
 no new Areas and no wholly new functional areas.
-**Last updated:** 2026-11-22
+**Last updated:** 2026-11-30
 **Owner:** Soenke (ProcessReengineer)
 
 This is the steering document for PortfoliFLOW: what is being worked on, what
@@ -15,7 +15,7 @@ against, and what has shipped. It records no history — that lives in git and i
 **How to read it.**
 
 - Items carry a flat running number (`#001`, `#002`, …) that never encodes the
-  bucket and is never reused. **Next free ID: `#098`.**
+  bucket and is never reused. **Next free ID: `#100`.**
 - An ID sits in exactly one bucket. An item that shipped in part stays where its
   remaining scope is, and its block says what shipped; the Shipped record lists
   items with nothing left. Where a finished item left a separate remainder,
@@ -126,28 +126,6 @@ against, and what has shipped. It records no history — that lives in git and i
 - **Depends on:** #076 (shipped). Not blocked by #071 — a call behind another
   user's turn waits visibly; #071 removes the wait.
 
-### #095 — Reading Desk v1
-
-- **Purpose:** the Report Scraper answers once and forgets — a run's result
-  lives in memory and is gone on logout. The Reading Desk keeps what
-  PortfoliFLOW has read: one structured reading per document on a fund held
-  or directly related (a successor fund, a fund being followed) — head,
-  findings with page and confidence, a reading note — kept without the PDF,
-  found again by the PM, a deputy and Shirley, and removable.
-- **Remaining:** the whole build, in four strands. The foundation: the
-  `document_readings` store, extraction profiles per document type, bank
-  details never extracted, dedup, the writer. The surface: the Section
-  renamed Reading Desk with Read, Library and an owner-only Retention, the
-  reading detail, assignment and removal, a "Documents read" list on the
-  investment page. Shirley and Cases: three read tools, and Keep from a
-  reading into a case. Last and droppable: "Read" on a case attachment —
-  if dropped, it joins #083 and #084.
-- **ADR:** ADR-0139, which supersedes the ADR-0071 stub and amends ADR-0053;
-  decisions of record in
-  [`docs/concepts/reading-desk-concept.md`](concepts/reading-desk-concept.md).
-  The kept class for a quote gets an annex to ADR-0138.
-- **Depends on:** #002, #078 (both shipped).
-
 ---
 
 ## Next
@@ -166,27 +144,29 @@ against, and what has shipped. It records no history — that lives in git and i
 | 10 | #001 | Portfolio Review PDF export and detail areas | ADR-0073 §5, ADR-0020 |
 | 11 | #063 | Market-data trading-hours awareness | ADR-0125 |
 | 12 | #042 | Live FX-rate supply | ADR-0099 §5, ADR-0091 |
-| 13 | #025 | Hosted deployment (Hetzner) | — |
-| 14 | #036 | Bloomberg live smoke | ADR-0090 – ADR-0093, ADR-0096 |
-| 15 | #007 | Investment sub-class field | — |
-| 16 | #031 | Sample-data fidelity follow-ups | ADR-0081 |
-| 17 | #073 | Scope the autouse `reset_schema` in `tests/services` | — |
-| 18 | #074 | Register default AI tools from the composition root | — |
-| 19 | #075 | Speed up the example-portfolio roundtrip test | — |
-| 20 | #079 | FX-rate series read tool for Shirley | — |
-| 21 | #080 | Manager view | — |
-| 22 | #081 | `nav_move` watch family for reported investments | ADR-0116 annex |
-| 23 | #082 | Press review per investment or manager | ADR-0022, ADR-0023 |
-| 24 | #083 | Document input for Shirley | ADR-0022, ADR-0023 |
-| 25 | #084 | Reading room | — |
-| 26 | #085 | Reading Desk: monthly-letter profile | ADR-0139 |
-| 27 | #086 | Stated-vs-book performance reconciliation | — |
-| 28 | #087 | Prospective-commitment impact | ADR-0104 |
-| 29 | #088 | Hedge ratio and currency exposure per fund | — |
-| 30 | #089 | Background Shirley jobs landing in a case | — |
-| 31 | #090 | Generated briefing documents | ADR-0073 §5 |
-| 32 | #091 | Dictated conversation notes | ADR-0136 |
-| 33 | #096 | Reading Desk as a data source for the book | ADR-0139, ADR-0092 |
+| 13 | #099 | Start-up check that the schema is at head | — |
+| 14 | #098 | Reading Desk hardening | ADR-0139 |
+| 15 | #025 | Hosted deployment (Hetzner) | — |
+| 16 | #036 | Bloomberg live smoke | ADR-0090 – ADR-0093, ADR-0096 |
+| 17 | #007 | Investment sub-class field | — |
+| 18 | #031 | Sample-data fidelity follow-ups | ADR-0081 |
+| 19 | #073 | Scope the autouse `reset_schema` in `tests/services` | — |
+| 20 | #074 | Register default AI tools from the composition root | — |
+| 21 | #075 | Speed up the example-portfolio roundtrip test | — |
+| 22 | #079 | FX-rate series read tool for Shirley | — |
+| 23 | #080 | Manager view | — |
+| 24 | #081 | `nav_move` watch family for reported investments | ADR-0116 annex |
+| 25 | #082 | Press review per investment or manager | ADR-0022, ADR-0023 |
+| 26 | #083 | Document input for Shirley | ADR-0022, ADR-0023, ADR-0139 |
+| 27 | #084 | Reading room | ADR-0139 §10 |
+| 28 | #085 | Reading Desk: monthly-letter profile | ADR-0139 |
+| 29 | #086 | Stated-vs-book performance reconciliation | — |
+| 30 | #087 | Prospective-commitment impact | ADR-0104 |
+| 31 | #088 | Hedge ratio and currency exposure per fund | — |
+| 32 | #089 | Background Shirley jobs landing in a case | — |
+| 33 | #090 | Generated briefing documents | ADR-0073 §5 |
+| 34 | #091 | Dictated conversation notes | ADR-0136 |
+| 35 | #096 | Reading Desk as a data source for the book | ADR-0139, ADR-0092 |
 
 ### #072 — Tenant and credential resolution in the bot and the AI core
 
@@ -298,6 +278,35 @@ against, and what has shipped. It records no history — that lives in git and i
 - **ADR:** ADR-0099 §5, ADR-0091, ADR-0092. **Depends on:** #036. #079 is the
   read-tool sibling.
 
+### #099 — Start-up check that the schema is at head
+
+- **Purpose:** an instance whose code is ahead of its database starts
+  normally and fails later, on the first query that meets a missing table or
+  column; nothing at start-up says that `alembic upgrade head` was not run.
+- **Remaining:** when the application starts, compare the database's Alembic
+  revision with the head the code ships, and refuse to serve or warn loudly
+  when they differ; decide which of the two, and what applies while a hosted
+  instance is being upgraded.
+- **Depends on:** nothing. Wanted before #025.
+
+### #098 — Reading Desk hardening
+
+- **Purpose:** the limits and follow-ups the Reading Desk build (#095)
+  recorded and did not build; of that list only the extraction call's
+  automatic retry was dealt with in v1.
+- **Remaining:** the structure of the bank-detail filter and the limits its
+  module documents — it is best effort, not a guarantee; linear-time
+  patterns for the fenced-JSON search in `services/scraper/json_parser.py`;
+  the lifespan awaits `app.state.scraper_workers` at shutdown, so that a run
+  in flight is not cut off, which matters on a hosted instance (#025); the
+  retention race — `run_purge` takes the confirmed count and cutoff; a catch
+  around the three workflows in `services/tools/reading_tools.py`, so that a
+  failure is wrapped and locks the turn; hygiene, the stale comments that
+  still describe the Report Scraper Section among it. Candidate: one retry
+  of the extraction call before a response arrives, if real use shows
+  transient failures.
+- **ADR:** ADR-0139 §4, §5, §8. **Depends on:** #095 (shipped).
+
 ### #025 — Hosted deployment (Hetzner)
 
 - **Purpose:** a production instance for the first users other than the owner.
@@ -368,7 +377,8 @@ against, and what has shipped. It records no history — that lives in git and i
 - **Remaining:** a manager-level read over the book — funds, vintages,
   commitments, NAV, exposure, multiples — as a Shirley tool first; a Front
   Office surface later. Decide whether `manager_name` is normalised or matched
-  as is.
+  as is. A consumer of the Reading Desk's readings (#095), which carry the
+  manager as read and as assigned.
 
 ### #081 — `nav_move` watch family for reported investments
 
@@ -394,8 +404,13 @@ against, and what has shipped. It records no history — that lives in git and i
   report, a PPM page) cannot be handed to Shirley.
 - **Remaining:** document attachments in the chat with the Fetcher discipline
   for untrusted documents (summary wrapped as external content, never the raw
-  text in the agent's context), excerpt by page, size and type caps.
-- **ADR:** ADR-0022, ADR-0023. Takes up the document-reading half of #003.
+  text in the agent's context), excerpt by page, size and type caps. The
+  Reading Desk (#095) is meant as its pipeline — door 3 of
+  [`docs/concepts/reading-desk-concept.md`](concepts/reading-desk-concept.md):
+  the document is read into a reading, and Shirley sees the reading, never
+  the raw text.
+- **ADR:** ADR-0022, ADR-0023; ADR-0139 for the reading. Takes up document
+  reading in the chat; the due-diligence support itself stays with #003.
 
 ### #084 — Reading room
 
@@ -404,9 +419,17 @@ against, and what has shipped. It records no history — that lives in git and i
 - **Remaining:** a bounded, case-scoped document set Shirley reads on request
   and answers questions over; results land in the case as excerpts and
   figures. No DMS semantics — no folders, versions or content-search surface;
-  large sets go through an extraction pipeline (the Report Scraper is that
-  pipeline for one document type).
-- **Depends on:** #083, #078 (shipped).
+  large sets go through an extraction pipeline, and the Reading Desk (#095)
+  is that pipeline: one reading per document, by document-type profile.
+  "Read" on a case attachment starts here: door 2 of #095, dropped from v1
+  on 2026-11-29 (RD-D-18, RD-D-30), joins #083 and #084. The reading is
+  written like any other and proposes the case's linked investment when the
+  case links exactly one. A build finds `compose_reading` and
+  `write_readings` writing `origin` and `case_attachment_id` as constants;
+  the column, its `ON DELETE RESTRICT` key and the tombstone rule exist
+  since migration `b038`.
+- **ADR:** ADR-0139 §10. **Depends on:** #083, #078 (shipped),
+  #095 (shipped).
 
 ### #085 — Reading Desk: monthly-letter profile
 
@@ -417,7 +440,7 @@ against, and what has shipped. It records no history — that lives in git and i
   #095.
 - **Remaining:** a monthly-letter profile beside the four; a per-fund "last
   two months" read for #090.
-- **ADR:** ADR-0139 §3. **Depends on:** #095.
+- **ADR:** ADR-0139 §3. **Depends on:** #095 (shipped).
 
 ### #086 — Stated-vs-book performance reconciliation
 
@@ -484,7 +507,7 @@ against, and what has shipped. It records no history — that lives in git and i
   values already in the book, and precedence beside the Excel import, Yahoo
   Finance and Bloomberg. Needs its own decision of record.
 - **ADR:** ADR-0139 (no book writes in v1); ADR-0092 for `ingest_origin`
-  and the Excel precedence. **Depends on:** #095.
+  and the Excel precedence. **Depends on:** #095 (shipped).
 
 ---
 
@@ -586,15 +609,16 @@ line); inspiration from Bloomberg-style terminals. Deferred from the
 pre-release polish of `2026.10.0`; needs a short concept note before a build
 prompt.
 
-
 **#092 — Fee terms and fee drag.** Fee terms on the investment (management fee
 basis and rate, carry, hurdle, catch-up) and a fee-drag comparison across
 funds of one manager or vintage; the question behind every re-up that the
-book cannot answer today.
+book cannot answer today. A consumer of the Reading Desk's readings (#095):
+a pitch deck's reading carries management fee, carry and hurdle as read.
 
 **#093 — Look-through from GP reports.** Portfolio-company level extraction in
 the Report Scraper, so "the companies did well but the fund did not" can be
-checked against data instead of memory.
+checked against data instead of memory. A consumer of the Reading Desk's
+readings (#095).
 
 **#094 — Document creation.** Composing, rendering — Markdown or richer —
 and exporting documents the PM keeps, generated or typed: a generated
@@ -608,7 +632,8 @@ relayed through DC-CS-B), not a build decision.
 **#097 — Reading Desk: text layer and quote verification.** Keep a document's
 text beside its reading so that a quote and its page reference can be checked
 against it. In #095 quotes and page references are the model's reading and
-unverified, and no PDF parser is added (ADR-0139 §1–§3). Taken up only if
+unverified, and no PDF parser is added (ADR-0139 §1 and §3, and its
+Alternatives Considered). Taken up only if
 testing shows the need.
 
 ---
@@ -666,6 +691,7 @@ testing shows the need.
 | #061 | Transactions | 2026-09-08 | ADR-0128 – ADR-0130 |
 | #069 | Watch Desk refinement: briefing artefact, watch-point scope, presets | 2026-10-12 | ADR-0133 |
 | #078 | Cases rework: the working file | 2026-11-18 | ADR-0138 |
+| #095 | Reading Desk v1 | 2026-11-30 | ADR-0139 – ADR-0141 |
 
 ---
 

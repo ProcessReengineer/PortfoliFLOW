@@ -150,9 +150,11 @@ Removing a reading, or a retention run that takes it (ADR-0139 §5), leaves ever
 - Figures of the source `document` can now carry a `source_ref`; a typed `document` figure still carries none.
 - Taking a kept figure into the book is roadmap #096 and unaffected.
 
-## MC to confirm (draft only — this section is resolved and removed at filing)
+## Confirmed at acceptance
 
-| # | Proposal in this draft | Why it is open |
+The eight proposals below were open in the draft. The owner confirmed all of them as proposed on 2026-11-28; they are part of the decision.
+
+| # | Proposal in this draft | Why it was open |
 |---|---|---|
 | 1 | The payload key for the quote is **`passage`** (§1), the key `document_excerpt` uses. | The kickoff says "the quote"; one key for both excerpt classes keeps search, file text and projection on one name. The alternative is `quote`. |
 | 2 | The payload carries **`document_type_label`** beside the profile id (§1, §3). | One key more than the kickoff lists. Without it the render resolves the label from the profiles on every view, a frozen file changes when a profile is renamed, and Cases gains a dependency on the Reading Desk. |
@@ -190,3 +192,4 @@ Removing a reading, or a retention run that takes it (ADR-0139 §5), leaves ever
 |------------|----------------------------|---------------------------------------------|
 | 2026-11-26 | DC-RD-3 (daughter chat)    | Draft for the owner's release, status Proposed |
 | 2026-11-28 | PortfoliFLOW project owner | Accepted; index row added                   |
+| 2026-11-30 | PortfoliFLOW project owner | Editorial: the draft section "MC to confirm" retitled "Confirmed at acceptance"; nothing of the decision changes |

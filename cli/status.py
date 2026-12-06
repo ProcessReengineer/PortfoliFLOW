@@ -57,8 +57,6 @@ from typing import Any
 
 import httpx
 import typer
-from alembic.config import Config
-from alembic.script import ScriptDirectory
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -66,11 +64,16 @@ from cli._db import superuser_engine
 from core.exceptions import ConfigurationError
 from core.logging_setup import configure_logging
 from core.tenant_constants import SENTINEL_TENANT_ID
+from services.schema_revision import (
+    UPGRADE_COMMAND,
+    alembic_script_directory,
+    expected_head_revision,
+    pending_revisions,
+)
 
 _LOG = logging.getLogger("portfoliflow.cli")
 
 _REPO_ROOT: Path = Path(__file__).resolve().parents[1]
-_ALEMBIC_INI: Path = _REPO_ROOT / "db" / "alembic.ini"
 _WEB_DIR: Path = _REPO_ROOT / "web"
 _THEME_CSS: Path = _WEB_DIR / "static" / "css" / "theme.css"
 _TEMPLATES_DIR: Path = _WEB_DIR / "templates"
@@ -137,52 +140,6 @@ class _StatusReport:
 
 
 # ---------------------------------------------------------------------------
-# Migration helpers (sync — Alembic's API is synchronous)
-# ---------------------------------------------------------------------------
-
-
-def _alembic_script_directory() -> ScriptDirectory:
-    """Return the Alembic :class:`ScriptDirectory` for this repo."""
-    cfg = Config(str(_ALEMBIC_INI))
-    cfg.set_main_option("script_location", str(_ALEMBIC_INI.parent / "migrations"))
-    return ScriptDirectory.from_config(cfg)
-
-
-def _expected_head_revision(script: ScriptDirectory) -> str | None:
-    """Return the latest revision in the migration tree, or ``None`` if empty."""
-    heads = script.get_heads()
-    return heads[0] if heads else None
-
-
-def _pending_revisions(script: ScriptDirectory, current: str | None) -> list[str]:
-    """Return revisions present in the tree but not yet applied to the DB.
-
-    Walks from the migration tree's head down to ``current``. If
-    ``current`` is ``None`` (DB has no ``alembic_version`` row), every
-    revision in the tree is pending.
-
-    Args:
-        script: Alembic's :class:`ScriptDirectory` for this repo.
-        current: The revision currently recorded in
-            ``alembic_version``, or ``None`` if the row is absent.
-
-    Returns:
-        Revision identifiers in head-first order. Empty when up to date.
-    """
-    head = _expected_head_revision(script)
-    if head is None:
-        return []
-    if current == head:
-        return []
-    pending: list[str] = []
-    for revision in script.walk_revisions(base="base", head=head):
-        if revision.revision == current:
-            break
-        pending.append(revision.revision)
-    return pending
-
-
-# ---------------------------------------------------------------------------
 # Async DB queries
 # ---------------------------------------------------------------------------
 
@@ -208,7 +165,7 @@ async def _query_database_section(engine: AsyncEngine, report: _StatusReport) ->
     section.items.append(("Schema Head (DB)", current_revision or "<none>"))
 
     try:
-        script = _alembic_script_directory()
+        script = alembic_script_directory()
     except Exception as exc:  # noqa: BLE001
         section.ok = False
         section.items.append(("Migration Tree", f"FAILED ({exc})"))
@@ -217,14 +174,14 @@ async def _query_database_section(engine: AsyncEngine, report: _StatusReport) ->
         )
         return current_revision
 
-    expected_head = _expected_head_revision(script)
+    expected_head = expected_head_revision(script)
     section.items.append(("Schema Head (Tree)", expected_head or "<none>"))
 
-    pending = _pending_revisions(script, current_revision)
+    pending = pending_revisions(script, current_revision)
     if pending:
         section.ok = False
         section.items.append(("Pending Migrations", f"{len(pending)} ({', '.join(pending)})"))
-        section.notes.append("Schema is out of date. Run `cd db && alembic upgrade head`.")
+        section.notes.append(f"Schema is out of date. Run `{UPGRADE_COMMAND}`.")
     else:
         section.items.append(("Pending Migrations", "none"))
 

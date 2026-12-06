@@ -8,9 +8,11 @@ Since ADR-0117 §2 the tick's orchestration lives in
 ``tests/services/scheduler/test_market_data_tick_runner.py``. What this
 command still owns — and what these tests cover — is the wrapper surface:
 registration, the superuser engine's lifecycle (constructed per run,
-disposed in a ``finally``), the exit-code mapping, and the parsing and
-plumbing of the ``--tenant`` / ``--provider`` test-seam flags
-(ADR-0093 §0.4) into the runner's parameters.
+disposed in a ``finally``), the start-up schema check (#099, D-HS-1-8: a
+schema behind the shipped head exits 2 before any tenant is touched), the
+exit-code mapping, and the parsing and plumbing of the ``--tenant`` /
+``--provider`` test-seam flags (ADR-0093 §0.4) into the runner's
+parameters.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ import cli.market_data_tick as mdt
 from cli import app
 from core.exceptions import ConfigurationError, PortfoliFlowError
 from services.scheduler.tick_runner import MarketDataTickSummary
+from services.schema_revision import SchemaBehindError
 
 runner = CliRunner()
 
@@ -40,9 +43,15 @@ def _install(
     *,
     tick_raises: Exception | None = None,
     engine_raises: Exception | None = None,
+    schema_raises: Exception | None = None,
 ) -> dict[str, Any]:
-    """Patch the wrapper's two seams and record what reached the runner."""
-    rec: dict[str, Any] = {"engine": _FakeEngine(), "calls": [], "engine_built": 0}
+    """Patch the wrapper's three seams and record what reached the runner."""
+    rec: dict[str, Any] = {
+        "engine": _FakeEngine(),
+        "calls": [],
+        "schema_checks": [],
+        "engine_built": 0,
+    }
 
     def _fake_engine() -> Any:
         rec["engine_built"] += 1
@@ -51,6 +60,13 @@ def _install(
         return rec["engine"]
 
     monkeypatch.setattr(mdt, "superuser_engine", _fake_engine)
+
+    async def _fake_require_schema(engine: Any, *, component: str) -> None:
+        rec["schema_checks"].append({"engine": engine, "component": component})
+        if schema_raises is not None:
+            raise schema_raises
+
+    monkeypatch.setattr(mdt, "require_schema", _fake_require_schema)
 
     async def _fake_run(
         engine: Any,
@@ -144,3 +160,30 @@ def test_portfoliflow_error_exits_three(monkeypatch: Any) -> None:
     result = runner.invoke(app, ["market-data-tick"])
 
     assert result.exit_code == 3, result.output
+
+
+# ---------------------------------------------------------------------------
+# Start-up schema check (#099, D-HS-1-8)
+# ---------------------------------------------------------------------------
+
+
+def test_a_schema_behind_the_shipped_head_exits_two_and_touches_no_tenant(
+    monkeypatch: Any,
+) -> None:
+    rec = _install(monkeypatch, schema_raises=SchemaBehindError("zz schema is behind"))
+    result = runner.invoke(app, ["market-data-tick"])
+
+    assert result.exit_code == 2, result.output
+    assert rec["calls"] == []
+    assert rec["engine"].disposed is True
+
+
+def test_the_schema_check_runs_on_the_runners_engine_as_market_data_tick(
+    monkeypatch: Any,
+) -> None:
+    rec = _install(monkeypatch)
+    result = runner.invoke(app, ["market-data-tick"])
+
+    assert result.exit_code == 0, result.output
+    assert rec["schema_checks"] == [{"engine": rec["engine"], "component": "market-data-tick"}]
+    assert rec["calls"][0]["engine"] is rec["schema_checks"][0]["engine"]

@@ -241,7 +241,9 @@ built-in scheduler logs and retries on the next interval instead.
 
 - `0` — success, including "nothing due". A single tenant's refresh failure
   is logged and isolated; it does not fail the tick.
-- `2` — configuration error (e.g. `DATABASE_URL_SUPERUSER` unset).
+- `2` — configuration error (e.g. `DATABASE_URL_SUPERUSER` unset), or the
+  database schema is behind the head this release ships — apply the
+  migrations ([operator handbook, §6b](../operator-handbook.md)).
 - `3` — another PortfoliFLOW error.
 
 A non-zero exit therefore means the **tick itself** failed (typically the

@@ -25,11 +25,18 @@ the in-process scheduler. **Read that module's docstring for the flow and
 the model chain.**
 
 What remains here is the wrapper: the Typer command, ``configure_logging()``,
-the superuser engine's lifecycle, and the exit-code mapping. Following the
-existing CLI pattern (``cli/bootstrap.py``, ``cli/inspect_tenant.py``): a
-thin Typer wrapper that calls ``configure_logging()`` then
-``asyncio.run(_run())``, mapping ``ConfigurationError`` → exit 2 and
-``PortfoliFlowError`` → exit 3.
+the superuser engine's lifecycle, the start-up schema check, and the
+exit-code mapping. Following the existing CLI pattern (``cli/bootstrap.py``,
+``cli/inspect_tenant.py``): a thin Typer wrapper that calls
+``configure_logging()`` then ``asyncio.run(_run())``, mapping
+``ConfigurationError`` → exit 2 and ``PortfoliFlowError`` → exit 3.
+
+The schema check (#099, D-HS-1-8) runs on every engine it builds, before
+any tenant is touched: :func:`services.schema_revision.require_schema`
+raises :class:`~services.schema_revision.SchemaBehindError` — a
+``ConfigurationError``, so exit 2 — on a schema behind the shipped head.
+Ahead, unknown and an unloadable migration tree log one WARNING inside the
+helper and the tick runs (D-HS-1-13).
 """
 
 from __future__ import annotations
@@ -47,6 +54,7 @@ from services.scheduler.tick_runner import (
     run_case_wake_tick,
     run_irene_tick,
 )
+from services.schema_revision import require_schema
 from web.settings import get_web_settings
 
 _LOG = logging.getLogger("portfoliflow.cli")
@@ -71,6 +79,7 @@ async def _run() -> None:
             _LOG.info("irene-tick: no superuser URL — skipping the case wake-up.")
             return
         try:
+            await require_schema(engine, component="irene-tick")
             await run_case_wake_tick(engine)
         finally:
             await engine.dispose()
@@ -78,6 +87,7 @@ async def _run() -> None:
 
     engine = superuser_engine()
     try:
+        await require_schema(engine, component="irene-tick")
         await run_case_wake_tick(engine)
         await run_irene_tick(engine, settings=settings)
     finally:
@@ -95,9 +105,11 @@ def irene_tick_command() -> None:
     Tenant-blind: the due tenants are discovered from ``irene_schedule``
     at run time. Exits 0 on success (including "nothing due", "no scope can
     resolve a credential", and "every due tenant lacks one"); exit 2 on a
-    configuration error (e.g. ``DATABASE_URL_SUPERUSER`` unset), exit 3 on
-    another PortfoliFLOW error. Neither a single tenant's beat failure nor
-    its missing credential fails the tick.
+    configuration error (e.g. ``DATABASE_URL_SUPERUSER`` unset) or a
+    database schema behind the head this release ships (the start-up
+    schema check, #099 — no tenant is touched), exit 3 on another
+    PortfoliFLOW error. Neither a single tenant's beat failure nor its
+    missing credential fails the tick.
 
     Model: resolved per tenant (ADR-0112 §4b) along
     ``tenant irene_model → tenant model → env IRENE_MODEL → env

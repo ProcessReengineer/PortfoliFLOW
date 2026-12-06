@@ -168,6 +168,10 @@ alembic current          # show the active revision
 alembic downgrade -1     # roll back one revision
 ```
 
+`portfoliflow-web` and the two tick commands check at every start that the
+database is at the head this tree ships. On a schema that is behind they
+refuse to run and name the command above; see the operator handbook, §6b.
+
 Phase 1 forbids forward-only migrations (per ADR-0034 §5). Every
 migration ships with a working `downgrade()`.
 

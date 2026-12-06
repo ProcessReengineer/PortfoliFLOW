@@ -263,6 +263,10 @@ resolvable credential"; exit 2 on a configuration error (for example
 single tenant's beat failure never fails the tick. The LLM model is
 resolved per tenant (ADR-0112 §4b).
 
+Like `market-data-tick`, the command runs the start-up schema check first
+(§6b): on a schema that is behind the shipped head it exits 2 and touches no
+tenant.
+
 | Option | Notes |
 |---|---|
 | *(none)* | The command is tenant-blind by design. |
@@ -501,6 +505,50 @@ rather than by a commit.
 
 ---
 
+## 6b. The start-up schema check
+
+`portfoliflow-web`, `portfoliflow irene-tick` and `portfoliflow market-data-tick`
+compare, every time they start, the revision the database records in
+`alembic_version` with the head of the migration tree that ships next to the
+code (`db/migrations/`). Migrations are never run automatically, and there is
+no setting that turns the check off.
+
+| The database is … | How it is recognised | `portfoliflow-web` | The tick commands | `schema` in `/health` |
+|---|---|---|---|---|
+| at the shipped head | its revision is the head | serves | run | `ok` |
+| behind | its revision is an older one of the shipped tree — or it answers and has no `alembic_version` table or row (never migrated) | **refuses to start** | exit `2` before any tenant is touched | — (no process answers) |
+| ahead | its revision is not in the shipped tree | serves, one WARNING | run, one WARNING | `ahead` |
+| not checkable | the database is unreachable, the role cannot read `alembic_version`, or there is no `db/` next to the code | serves, one WARNING | run, one WARNING | `unknown` |
+
+**Behind** is the case the check exists for: the code is newer than the
+database. The process logs one ERROR that names both revisions and the
+command, and ends with exit code 3:
+
+```bash
+cd db && alembic upgrade head
+```
+
+Stop the service, run the command from the installation directory, start the
+service again. Under a restart policy the process keeps failing until the
+migration has run.
+
+**Ahead** means an older release runs on a newer database — after a rollback
+of the code, for example. It serves, because refusing would take down a
+working instance over a revision it cannot judge, and it says so in the log
+and in `/health`.
+
+`GET /health` always answers `200`. Besides `tick_scheduler` it reports
+`schema` (`ok`, `ahead` or `unknown`; a running process never reports
+`behind`), `schema_revision` (what the database records, or `null`) and
+`schema_head` (what this release ships, or `null` when the tree cannot be
+loaded). `status` is `ok` only when `schema` is `ok`, and `degraded`
+otherwise.
+
+`portfoliflow status` shows both revisions and the pending migrations at any
+time, without starting anything.
+
+---
+
 ## 7. Verification and troubleshooting
 
 | Symptom | Likely cause | Action |
@@ -512,6 +560,7 @@ rather than by a commit.
 | `localhost:8000` shows the wrong/no tenant | No `LOCAL_DEV_TENANT_SUBDOMAIN`, or stale value | Set it and restart, or switch to the `.localhost` host (Option A) |
 | Seeds missing after `create-tenant` | The post-creation seed step failed (the tenant itself still committed) | Re-run the seed installer or fill defaults via the SAA UI; check the warning in the CLI log |
 | `install.sh` exits 13 with "`.env` exists" | An installation is already configured here | Check it with `./scripts/install.sh --doctor`; to re-configure, `./scripts/install.sh --force` — and since that regenerates every secret, drop the data volume first with `<compose> down -v` (this deletes all data) |
+| `portfoliflow-web` ends at start with "Database schema is behind this release" | The code is newer than the database: the migrations were not applied after an update | Stop the service, run `cd db && alembic upgrade head`, start it again (§6b) |
 
 ---
 

@@ -3,9 +3,12 @@
 
 """FastAPI app factory and ``portfoliflow-web`` runner.
 
-The app factory builds the engines in a lifespan context, queries the
-Alembic ``alembic_version`` table once to populate
-``app.state.schema_revision``, mounts static / template directories,
+The app factory runs the start-up schema check first in its lifespan
+context (#099, :mod:`services.schema_revision`): it compares the
+Alembic ``alembic_version`` table with the shipped migration head,
+refuses to start on a schema that is behind, and otherwise populates
+``app.state.schema_revision``, ``schema_head`` and ``schema_state``.
+Then it builds the engines, mounts static / template directories,
 constructs the auth backend, and registers the sub-stream-2b routes.
 Static assets are served with ``Cache-Control: no-cache`` so that browsers
 revalidate them on every use and a redeployed asset is live on the next
@@ -55,12 +58,12 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from bot import telegram_bot
 from bot.config import get_bot_config
 from core.logging_setup import configure_logging
+from services import schema_revision
 from services.ai_service_core import get_ai_service_core
 from services.auth.local_password import LocalPasswordAuthBackend
 from services.tenant_resolution import (
@@ -141,22 +144,36 @@ class _RevalidatingStaticFiles(StaticFiles):
         return response
 
 
-async def _read_schema_revision(database_url: str | None) -> str | None:
-    """Best-effort fetch of Alembic's head revision id."""
+async def _read_schema_revision(database_url: str | None) -> schema_revision.SchemaCheck:
+    """Run the start-up schema check on a per-call engine (#099).
+
+    The engine is built for this one check, used once and disposed — the
+    lifespan's own engines do not exist yet when it runs.
+
+    Args:
+        database_url: The app-role URL, or ``None`` when no database is
+            configured.
+
+    Returns:
+        The verdict; ``unknown`` without a reading when no URL is configured
+        or the URL cannot be turned into an engine. Ahead and unknown have
+        logged their WARNING inside the helper.
+
+    Raises:
+        schema_revision.SchemaBehindError: The schema is behind the shipped
+            head; the process must not start (D-HS-1-4).
+    """
     if not database_url:
-        return None
+        return schema_revision.unchecked()
     try:
         engine = create_async_engine(database_url, future=True)
-        try:
-            async with engine.connect() as conn:
-                result = await conn.execute(text("SELECT version_num FROM alembic_version LIMIT 1"))
-                row = result.first()
-                return row[0] if row is not None else None
-        finally:
-            await engine.dispose()
     except Exception as exc:  # noqa: BLE001 - degraded mode is intentional
         _LOG.warning("schema-revision lookup failed: %s", exc)
-        return None
+        return schema_revision.unchecked()
+    try:
+        return await schema_revision.require_schema(engine, component="portfoliflow-web")
+    finally:
+        await engine.dispose()
 
 
 async def _resolve_env_bot_tenant(resolver: TenantResolver | None, subdomain: str) -> UUID | None:
@@ -211,6 +228,18 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # Start-up schema check (#099, D-HS-1-4): first, before any engine,
+        # the bot or the tick scheduler exists, so a refusal leaves nothing
+        # behind. Behind refuses; ahead and unknown serve (D-HS-1-5, -6).
+        try:
+            check = await _read_schema_revision(resolved_settings.database_url)
+        except schema_revision.SchemaBehindError as exc:
+            _LOG.error("%s", exc.message)
+            raise
+        app.state.schema_revision = check.revision
+        app.state.schema_head = check.head
+        app.state.schema_state = check.state
+
         # App engine — bound to portfoliflow_app, used by every route.
         # pool_pre_ping recovers connections severed by a Postgres
         # restart; pool_timeout converts pool exhaustion into a fast,
@@ -259,8 +288,6 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
             app.state.tenant_resolver = SubdomainTenantResolver(app.state.audit_engine)
         else:
             app.state.tenant_resolver = None
-
-        app.state.schema_revision = await _read_schema_revision(resolved_settings.database_url)
 
         # AI core — the **instance**, carrying no credentials. The chat
         # turn, the Watch Desk beat, the Telegram bot, the Report Scraper

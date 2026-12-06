@@ -8,11 +8,19 @@ tests keep the endpoint's founding contract in view: ``/health`` must
 answer 200 with the database down, with the lifespan half-configured, and
 with no scheduler at all — an operations workflow treats a 5xx here as
 "restart the web process".
+
+Also covers the start-up schema check's half of the payload (#099,
+D-HS-1-7): ``schema`` and ``schema_head`` next to ``schema_revision``,
+``status`` ``ok`` only when ``schema`` is ``ok``. The doubtful states
+(ahead, tree not loadable, not readable) are driven database-free by
+replacing the helper's reader; the refusal on ``behind`` lives in
+``test_schema_startup_check.py``.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -22,6 +30,8 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from services import schema_revision
+from services.schema_revision import DatabaseRevision
 from web.main import create_app
 from web.settings import WebSettings
 
@@ -29,6 +39,11 @@ from web.settings import WebSettings
 # reaches a tick: what is under test is the reporting, not the loop
 # (``tests/web/test_tick_scheduler.py`` owns that).
 _NEVER_TICKS_SECONDS = 3600
+
+# Syntactically valid, never connected to: the reader is replaced in the
+# tests that use it, and the lifespan's own engines build lazy pools.
+_UNCONNECTED_APP_URL = "postgresql+asyncpg://nobody:nobody@127.0.0.1:1/absent"
+_FAKE = "zz_not_in_this_tree"
 
 
 @asynccontextmanager
@@ -83,6 +98,8 @@ async def test_health_reports_ok_with_schema_revision_when_db_reachable(
     assert payload["status"] == "ok"
     assert payload["schema_revision"] is not None
     assert isinstance(payload["schema_revision"], str)
+    assert payload["schema"] == "ok"
+    assert payload["schema_head"] == payload["schema_revision"]
 
 
 @pytest.mark.asyncio
@@ -94,6 +111,7 @@ async def test_health_reports_degraded_when_database_url_absent(
     payload = response.json()
     assert payload["status"] == "degraded"
     assert payload["schema_revision"] is None
+    assert payload["schema"] == "unknown"
 
 
 # ---------------------------------------------------------------------------
@@ -131,6 +149,7 @@ async def test_health_reports_external_when_the_scheduler_was_enabled_but_never_
         payload = (await client.get("/health")).json()
 
     assert payload["status"] == "degraded"
+    assert payload["schema"] == "unknown"
     assert payload["tick_scheduler"] == {"mode": "external"}
 
 
@@ -201,7 +220,108 @@ async def test_health_still_answers_200_with_its_original_fields_when_degraded(
     payload = response.json()
     assert payload["status"] == "degraded"
     assert payload["schema_revision"] is None
-    assert set(payload) == {"status", "schema_revision", "tick_scheduler"}
+    assert payload["schema"] == "unknown"
+    assert set(payload) == {
+        "status",
+        "schema",
+        "schema_revision",
+        "schema_head",
+        "tick_scheduler",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Start-up schema check (#099, D-HS-1-5, -6, -7, -11) — database-free
+# ---------------------------------------------------------------------------
+
+
+def _replace_reader(monkeypatch: pytest.MonkeyPatch, reading: DatabaseRevision) -> None:
+    """Make the helper's reader return *reading* without touching a database."""
+
+    async def _reader(engine: object) -> DatabaseRevision:
+        return reading
+
+    monkeypatch.setattr(schema_revision, "read_database_revision", _reader)
+
+
+def _schema_warnings(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [
+        r
+        for r in caplog.records
+        if r.name == "portfoliflow.schema" and r.levelno == logging.WARNING
+    ]
+
+
+@pytest.mark.asyncio
+async def test_health_reports_a_schema_ahead_of_the_release_and_serves(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Ahead serves (D-HS-1-5): one WARNING, ``degraded``, both revisions named."""
+    tree = schema_revision.load_migration_tree()
+    assert tree is not None
+    _replace_reader(monkeypatch, DatabaseRevision(kind="read", revision=_FAKE))
+    caplog.set_level(logging.WARNING)
+
+    async with _running_app(
+        database_url=_UNCONNECTED_APP_URL,
+        database_url_superuser=None,
+        tick_scheduler_enabled=False,
+    ) as (client, _app):
+        response = await client.get("/health")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "degraded"
+    assert payload["schema"] == "ahead"
+    assert payload["schema_revision"] == _FAKE
+    assert payload["schema_head"] == tree.head
+    assert len(_schema_warnings(caplog)) == 1
+
+
+@pytest.mark.asyncio
+async def test_health_reports_unknown_when_the_migration_tree_cannot_be_loaded(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """No ``db/`` next to the code: unknown, one WARNING, the app serves (D-HS-1-6)."""
+    monkeypatch.setattr(schema_revision, "load_migration_tree", lambda: None)
+    _replace_reader(monkeypatch, DatabaseRevision(kind="read", revision=_FAKE))
+    caplog.set_level(logging.WARNING)
+
+    async with _running_app(
+        database_url=_UNCONNECTED_APP_URL,
+        database_url_superuser=None,
+        tick_scheduler_enabled=False,
+    ) as (client, _app):
+        response = await client.get("/health")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "degraded"
+    assert payload["schema"] == "unknown"
+    assert payload["schema_head"] is None
+    assert len(_schema_warnings(caplog)) == 1
+
+
+@pytest.mark.asyncio
+async def test_health_reports_unknown_when_alembic_version_is_not_readable(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The role cannot read ``alembic_version``: unknown, never behind (D-HS-1-11)."""
+    _replace_reader(monkeypatch, DatabaseRevision(kind="unreadable", detail="ProgrammingError"))
+    caplog.set_level(logging.WARNING)
+
+    async with _running_app(
+        database_url=_UNCONNECTED_APP_URL,
+        database_url_superuser=None,
+        tick_scheduler_enabled=False,
+    ) as (client, _app):
+        response = await client.get("/health")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "degraded"
+    assert payload["schema"] == "unknown"
+    assert len(_schema_warnings(caplog)) == 1
 
 
 @pytest.mark.asyncio

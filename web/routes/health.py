@@ -6,11 +6,20 @@
 Returns a liveness signal even when the database is unreachable.
 Operations workflows depend on ``/health`` never producing a 5xx —
 otherwise a brief Postgres outage would mark the web process itself
-as unhealthy and trigger restart loops that compound the problem.
+as unhealthy and trigger restart loops that compound the problem. The
+deliberate exception to "always start" is a schema that is behind the
+shipped migration head: then the process refuses to start at all
+(#099, D-HS-1-4), and no ``/health`` answers.
 
-The schema revision (Alembic head) is read once at app startup and
-cached on ``app.state``; routes do not re-query the database on every
-request.
+The start-up schema check (:mod:`services.schema_revision`) runs once
+in the app's lifespan and caches its verdict on ``app.state``; routes do
+not re-query the database on every request. The payload carries
+``schema`` (``ok``, ``ahead`` or ``unknown``), ``schema_revision`` (what
+the database records) and ``schema_head`` (what this release ships).
+HTTP is always 200; ``status`` is ``ok`` only when ``schema`` is ``ok``
+and ``degraded`` otherwise (D-HS-1-7). A running process never reports
+``behind`` — it refused to start; the word stays in the vocabulary for
+the CLI.
 
 The response also carries the built-in tick scheduler's health
 (ADR-0117 §5) — read from in-process state, so it costs no query and
@@ -54,16 +63,27 @@ def _tick_scheduler_payload(view: TickSchedulerView) -> dict[str, object]:
 
 @router.get("/health")
 async def health(request: Request) -> dict[str, object]:
-    """Return liveness, the cached Alembic revision and the tick scheduler.
+    """Return liveness, the cached schema verdict and the tick scheduler.
+
+    Always HTTP 200. The ``getattr`` defaults are load-bearing: an app
+    whose lifespan never ran still answers, as ``degraded``/``unknown``.
 
     Returns:
-        A dict with ``status`` (``"ok"`` when the DB reads succeeded
-        at startup, ``"degraded"`` otherwise), ``schema_revision``
-        (the head revision id, or ``None`` when degraded) and
-        ``tick_scheduler`` (see :func:`_tick_scheduler_payload`).
+        A dict with ``status`` (``"ok"`` only when ``schema`` is ``"ok"``,
+        ``"degraded"`` otherwise), ``schema`` (``"ok"``, ``"ahead"`` or
+        ``"unknown"``; never ``"behind"`` — that process refused to
+        start), ``schema_revision`` (what the database records, or
+        ``None``), ``schema_head`` (what this release ships, or ``None``
+        when the migration tree cannot be loaded) and ``tick_scheduler``
+        (see :func:`_tick_scheduler_payload`).
     """
-    revision: str | None = getattr(request.app.state, "schema_revision", None)
     scheduler = _tick_scheduler_payload(read_tick_scheduler_view(request.app.state))
-    if revision is None:
-        return {"status": "degraded", "schema_revision": None, "tick_scheduler": scheduler}
-    return {"status": "ok", "schema_revision": revision, "tick_scheduler": scheduler}
+    state = request.app.state
+    schema: str = getattr(state, "schema_state", "unknown")
+    return {
+        "status": "ok" if schema == "ok" else "degraded",
+        "schema": schema,
+        "schema_revision": getattr(state, "schema_revision", None),
+        "schema_head": getattr(state, "schema_head", None),
+        "tick_scheduler": scheduler,
+    }

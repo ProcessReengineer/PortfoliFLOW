@@ -14,9 +14,10 @@ Scraper and the Watch Desk beat — so the lifespan parks nothing and
 
 These tests exercise two contracts:
 
-1. The lifespan leaves the singleton untouched, even when the environment
-   *could* configure it. A key parked on a process-global object is a key
-   one tenant's turn could reach from another's, which is exactly what the
+1. The lifespan registers the process-wide instance for the chat route's
+   ``app.state.ai_core`` override seam. The instance holds no credentials
+   to park (ADR-0142): a key on a process-global object would be a key one
+   tenant's turn could reach from another's, which is exactly what the
    per-call resolution exists to prevent.
 2. ``POST /chat/messages`` returns 503 with a clear pointer to both scopes
    when no resolution serves the turn.
@@ -40,7 +41,6 @@ from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from core.tenant_constants import SENTINEL_TENANT_ID
-from services.ai_models import ConnectionStatus
 from services.ai_service_core import get_ai_service_core
 from services.credential_vault import MASTER_KEY_ENV_VAR
 from services.password_hashing import hash_password
@@ -159,30 +159,22 @@ def _build_settings(
 # ---------------------------------------------------------------------------
 
 
-async def test_lifespan_leaves_the_singleton_untouched(
+async def test_lifespan_registers_the_process_wide_instance(
     seeded_user: tuple[UUID, str, str],
 ) -> None:
-    """The lifespan parks nothing, even with a key and model configured.
+    """After start-up ``app.state.ai_core`` is the process-wide instance.
 
-    Pre-polluted deliberately, so the assertion cannot pass by accident on a
-    singleton that merely started clean: the lifespan must neither configure
-    *nor* reset it — since ADR-0132 it simply does not touch the credentials
-    on that object at all. What it still does is register the instance, for
-    the chat route's ``app.state.ai_core`` override seam.
+    That is the chat route's ``app.state.ai_core`` override seam (ADR-0010).
+    A key and a model are configured on purpose: the lifespan has nowhere to
+    park them, since the core holds no credentials (ADR-0142).
     """
-    pre = get_ai_service_core()
-    pre.reset()
-
     settings = _build_settings(
         api_key="sk-or-v1-test-key-not-real",
         model="anthropic/claude-haiku-4.5",
     )
     app = create_app(settings)
     async with app.router.lifespan_context(app):
-        core = app.state.ai_core
-        assert core is get_ai_service_core()
-        assert core.get_status() == ConnectionStatus.DISCONNECTED
-        assert core.get_model() == ""
+        assert app.state.ai_core is get_ai_service_core()
 
 
 async def test_post_messages_returns_503_when_nothing_resolves(

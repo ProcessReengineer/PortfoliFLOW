@@ -26,14 +26,14 @@ from typing import Any
 
 import pytest
 
-from services.ai_models import ConnectionStatus
-from services.ai_service_core import AIServiceCore, SynthesisResult
+from services.ai_service_core import AIServiceCore, ResolvedLLM, SynthesisResult
 from services.irene.synthesis_tool import SURFACE_FINDING_TOOL_V0
 
 _BASE_URL = "https://openrouter.ai/api/v1"
 _API_KEY = "sk-test-key"
 _MODEL = "irene-test-model"
 _COMPLETIONS_URL = f"{_BASE_URL}/chat/completions"
+_LLM = ResolvedLLM(base_url=_BASE_URL, api_key=_API_KEY, model=_MODEL)
 
 
 def _completion(
@@ -62,18 +62,14 @@ def _completion(
 
 
 @pytest.fixture
-def configured_core() -> AIServiceCore:
-    """A fresh :class:`AIServiceCore` already in CONNECTED state."""
-    core = AIServiceCore()
-    core.configure(_BASE_URL, _API_KEY)
-    core.set_status(ConnectionStatus.CONNECTED)
-    core.set_model(_MODEL)
-    return core
+def core() -> AIServiceCore:
+    """A fresh :class:`AIServiceCore`; each call carries ``_LLM``."""
+    return AIServiceCore()
 
 
 @pytest.mark.asyncio
 async def test_run_synthesis_sends_tool_choice_auto_non_streaming(
-    configured_core: AIServiceCore, httpx_mock: Any
+    core: AIServiceCore, httpx_mock: Any
 ) -> None:
     """The request is non-streaming, tool_choice=auto (the default), single tool offered."""
     httpx_mock.add_response(
@@ -82,11 +78,11 @@ async def test_run_synthesis_sends_tool_choice_auto_non_streaming(
         json=_completion(content="Calm book."),
     )
 
-    result = await configured_core.run_synthesis(
+    result = await core.run_synthesis(
         system_prompt="You are Irene.",
         context_messages=[{"role": "user", "content": "beat"}],
         tool=SURFACE_FINDING_TOOL_V0,
-        model=_MODEL,
+        llm=_LLM,
     )
 
     assert isinstance(result, SynthesisResult)
@@ -113,7 +109,7 @@ def test_run_synthesis_defaults_tool_choice_to_auto() -> None:
 
 @pytest.mark.asyncio
 async def test_run_synthesis_forwards_a_forced_tool_choice(
-    configured_core: AIServiceCore, httpx_mock: Any
+    core: AIServiceCore, httpx_mock: Any
 ) -> None:
     """A named-tool choice reaches the wire verbatim, beside the one tool."""
     httpx_mock.add_response(
@@ -123,12 +119,12 @@ async def test_run_synthesis_forwards_a_forced_tool_choice(
     )
     forced: dict[str, Any] = {"type": "function", "function": {"name": "surface_finding"}}
 
-    await configured_core.run_synthesis(
+    await core.run_synthesis(
         system_prompt="You are Irene.",
         context_messages=[{"role": "user", "content": "beat"}],
         tool=SURFACE_FINDING_TOOL_V0,
         tool_choice=forced,
-        model=_MODEL,
+        llm=_LLM,
     )
 
     req = next(r for r in httpx_mock.get_requests() if r.method == "POST")
@@ -140,7 +136,7 @@ async def test_run_synthesis_forwards_a_forced_tool_choice(
 
 @pytest.mark.asyncio
 async def test_run_synthesis_zero_tool_calls_is_silence(
-    configured_core: AIServiceCore, httpx_mock: Any
+    core: AIServiceCore, httpx_mock: Any
 ) -> None:
     """No tool calls in the response ⇒ empty tool_calls (silence)."""
     httpx_mock.add_response(
@@ -149,11 +145,11 @@ async def test_run_synthesis_zero_tool_calls_is_silence(
         json=_completion(content="Nothing material this beat."),
     )
 
-    result = await configured_core.run_synthesis(
+    result = await core.run_synthesis(
         system_prompt="You are Irene.",
         context_messages=[{"role": "user", "content": "beat"}],
         tool=SURFACE_FINDING_TOOL_V0,
-        model=_MODEL,
+        llm=_LLM,
     )
 
     assert result.tool_calls == []
@@ -162,7 +158,7 @@ async def test_run_synthesis_zero_tool_calls_is_silence(
 
 @pytest.mark.asyncio
 async def test_run_synthesis_parses_tool_calls_with_decoded_arguments(
-    configured_core: AIServiceCore, httpx_mock: Any
+    core: AIServiceCore, httpx_mock: Any
 ) -> None:
     """A surface_finding call is returned with JSON-decoded arguments."""
     tool_calls = [
@@ -182,11 +178,11 @@ async def test_run_synthesis_parses_tool_calls_with_decoded_arguments(
         json=_completion(content=None, tool_calls=tool_calls),
     )
 
-    result = await configured_core.run_synthesis(
+    result = await core.run_synthesis(
         system_prompt="You are Irene.",
         context_messages=[{"role": "user", "content": "beat"}],
         tool=SURFACE_FINDING_TOOL_V0,
-        model=_MODEL,
+        llm=_LLM,
     )
 
     assert len(result.tool_calls) == 1
@@ -196,19 +192,6 @@ async def test_run_synthesis_parses_tool_calls_with_decoded_arguments(
     assert call["id"] == "call_1"
     # Null content becomes an empty raw_text.
     assert result.raw_text == ""
-
-
-@pytest.mark.asyncio
-async def test_run_synthesis_raises_when_not_connected(httpx_mock: Any) -> None:
-    """An unconfigured core raises RuntimeError, matching the other methods."""
-    core = AIServiceCore()  # not configured
-    with pytest.raises(RuntimeError, match="connected"):
-        await core.run_synthesis(
-            system_prompt="You are Irene.",
-            context_messages=[{"role": "user", "content": "beat"}],
-            tool=SURFACE_FINDING_TOOL_V0,
-            model=_MODEL,
-        )
 
 
 def test_run_synthesis_does_not_reference_turn_lock() -> None:

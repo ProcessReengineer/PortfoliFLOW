@@ -39,7 +39,6 @@ from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from core.tenant_constants import SENTINEL_TENANT_ID
-from services.ai_models import ConnectionStatus
 from services.password_hashing import hash_password
 from web.main import create_app
 from web.settings import WebSettings
@@ -60,19 +59,9 @@ def _require_db() -> None:
 
 
 class _StubCore:
-    """Tiny stand-in for :class:`AIServiceCore` exposing only the
-    accessors the area handler and the embedded section consume.
+    """Tiny stand-in for :class:`AIServiceCore`; the area handler and the
+    embedded section read nothing from it.
     """
-
-    def __init__(self, model: str = "") -> None:
-        self._model = model
-        self._status = ConnectionStatus.CONNECTED
-
-    def get_model(self) -> str:
-        return self._model
-
-    def get_status(self) -> ConnectionStatus:
-        return self._status
 
 
 @pytest_asyncio.fixture
@@ -157,10 +146,10 @@ async def web_client_factory(
     stack = AsyncExitStack()
     await stack.__aenter__()
 
-    async def _make(*, model: str = "fake/model") -> tuple[AsyncClient, Any]:
+    async def _make() -> tuple[AsyncClient, Any]:
         app = create_app(settings)
         await stack.enter_async_context(app.router.lifespan_context(app))
-        app.state.ai_core = _StubCore(model=model)
+        app.state.ai_core = _StubCore()
         transport = ASGITransport(app=app)
         client = AsyncClient(transport=transport, base_url="http://testserver")
         await stack.enter_async_context(client)
@@ -194,7 +183,7 @@ async def test_assistants_shirley_section_is_the_pointer(
     ``#chat-history`` would stop being unique the moment the dock loads.
     """
     _id, email, password = seeded_user
-    client, _app = await web_client_factory(model="anthropic/claude-opus-4-7")
+    client, _app = await web_client_factory()
     await _login(client, email, password)
 
     response = await client.get("/assistants", follow_redirects=False)
@@ -227,7 +216,7 @@ async def test_assistants_htmx_fragment_carries_neither_chat_nor_column(
     navigating to another Area — so the fragment must not carry them.
     """
     _id, email, password = seeded_user
-    client, _app = await web_client_factory(model="fake/model")
+    client, _app = await web_client_factory()
     await _login(client, email, password)
 
     response = await client.get(
@@ -259,7 +248,7 @@ async def test_assistants_carries_no_providers_credentials_pointer(
     sidebar's second level is covered along with the Area body.
     """
     _id, email, password = seeded_user
-    client, _app = await web_client_factory(model="fake/model")
+    client, _app = await web_client_factory()
     await _login(client, email, password)
 
     response = await client.get("/assistants", follow_redirects=False)
@@ -285,7 +274,7 @@ async def test_assistants_reading_desk_section_carries_its_name(
     from ``/scraper/section``, because routes keep their names.
     """
     _id, email, password = seeded_user
-    client, _app = await web_client_factory(model="fake/model")
+    client, _app = await web_client_factory()
     await _login(client, email, password)
 
     response = await client.get("/assistants", follow_redirects=False)

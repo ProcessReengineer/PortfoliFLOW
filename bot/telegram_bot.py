@@ -23,9 +23,9 @@ Architecture notes
   declared as an *optional* dependency under the ``bot`` extra in
   ``pyproject.toml``. Importing it at module load would break installations
   that opted out of the bot.
-* The bot keeps its **own**, deliberately *unconfigured*
-  :class:`AIServiceCore` instance for the turn machinery (system prompt,
-  registered tools, streaming loop). Since ADR-0112 §4b the endpoint,
+* The bot keeps its **own** :class:`AIServiceCore` instance for the turn
+  machinery (system prompt, registered tools, streaming loop); the core
+  holds no credentials (ADR-0142). Since ADR-0112 §4b the endpoint,
   credential and model are no longer core state at all: they are resolved
   per turn from the tenant's vault rows — falling back to ``.env`` — and
   handed to :meth:`~services.ai_service_core.AIServiceCore.stream_response`
@@ -2164,7 +2164,8 @@ def _bot_ai_core() -> AIServiceCore:
     unaffected.
 
     Returns:
-        The cached, deliberately unconfigured :class:`AIServiceCore`.
+        The cached :class:`AIServiceCore` the bot keeps for the turn
+        machinery; the core holds no credentials.
     """
     global _bot_core
     if _bot_core is None:

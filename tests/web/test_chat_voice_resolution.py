@@ -52,7 +52,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from core.repositories import ScopedSettingRepository, tenant_context
 from core.tenant_constants import SENTINEL_TENANT_ID
-from services.ai_models import ConnectionStatus
 from services.ai_service_core import StreamEvent
 from services.credential_vault import MASTER_KEY_ENV_VAR, VaultCipher
 from services.password_hashing import hash_password
@@ -123,12 +122,6 @@ def _require_db() -> None:
 
 class _FakeCore:
     """Enough of :class:`AIServiceCore` for ``post_voice`` to begin a turn."""
-
-    def get_status(self) -> ConnectionStatus:
-        return ConnectionStatus.CONNECTED
-
-    def get_model(self) -> str:
-        return _LLM_MODEL
 
     def get_system_prompt(self, prompt_name: str = "shirley") -> str:
         return ""

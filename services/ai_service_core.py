@@ -7,7 +7,9 @@ This module owns the OpenAI / OpenRouter client construction, the
 tool-execution loop, soul-identity injection, and the
 :class:`~services.tool_registry.ToolRegistry` integration with
 ADR-0022's per-turn ``begin_turn`` / ``end_turn`` brackets.
-It must not import from :mod:`PyQt6` in any form.
+It must not import from :mod:`PyQt6` in any form. It stores no endpoint,
+credential, model or connection state: every call carries its own
+:class:`ResolvedLLM` (ADR-0112 §4b, ADR-0142).
 
 ADR-0038 named this module as the resolution of ADR-0011's follow-up;
 since ADR-0094 it is the whole AI service. Its consumers are the web
@@ -93,7 +95,6 @@ from openai.types.chat import ChatCompletionToolChoiceOptionParam
 from core.exceptions import PortfoliFlowError
 from services import tool_registry
 from services.ai_models import (
-    ConnectionStatus,
     Conversation,
     Message,
     MessageRole,
@@ -310,10 +311,12 @@ class ResolvedLLM:
     per turn, the Irene tick one per tenant per beat, and the Telegram handler
     one per turn — each through
     :class:`~services.investments.credential_resolver.CredentialResolver`,
-    inside that tenant's context — and hands it to :meth:`stream_response` or
-    :meth:`run_synthesis` as ``llm=``. Nothing is cached and nothing is stashed:
-    the object lives for exactly one call, so a tenant's key can never be held
-    where another tenant's turn could reach it.
+    inside that tenant's context — and hands it to :meth:`stream_response`,
+    :meth:`send_one_shot_extraction` or :meth:`run_synthesis` as ``llm=``, a
+    required argument of all three (ADR-0142). Nothing is cached and nothing
+    is stashed: the object lives for exactly one call, and the core has no
+    slot to keep it in, so a tenant's key can never be held where another
+    tenant's turn could reach it.
 
     Deliberately **inert in logs**: :func:`repr` (hence :func:`str`, hence any
     f-string, log line or traceback that renders it) masks the key, mirroring
@@ -394,18 +397,17 @@ class AIServiceCore:
     * ``ToolRegistry`` integration with the ADR-0022 ``begin_turn`` /
       ``end_turn`` brackets.
     * Synchronous one-shot extraction (:meth:`send_one_shot_extraction`)
-      for callers that want a complete response without streaming —
-      either on a per-call :class:`ResolvedLLM` (every web consumer, per
-      tenant — the Report Scraper since ADR-0112 §4b / ADR-0123, the web
-      research tool since ADR-0132) or on the singleton's own
-      credentials (set by :meth:`configure`; only tests call it).
+      for callers that want a complete response without streaming, on
+      the caller's per-tenant :class:`ResolvedLLM` (the Report Scraper
+      since ADR-0112 §4b / ADR-0123, the web research tool since
+      ADR-0132).
 
     What this class does *not* do:
 
     * No Qt code.
-    * No persistence. Credentials arrive per call as a
-      :class:`ResolvedLLM` (or through :meth:`configure`); the core
-      never reads or writes a credential store.
+    * No credential state and no persistence. Credentials arrive per
+      call as a :class:`ResolvedLLM`; the core stores none and never
+      reads or writes a credential store (ADR-0142).
     * No event delivery. Each consumer is responsible for delivering
       events to its own event loop.
 
@@ -426,9 +428,9 @@ class AIServiceCore:
         module; importing the tools here rather than at module level
         keeps that pair from forming an import cycle at module load.
 
-        Endpoint credentials are stored as plain attributes; the
-        ``openai.AsyncOpenAI`` client is constructed *per call* inside
-        each async method. That avoids the cross-thread / cross-loop
+        The ``openai.AsyncOpenAI`` client is constructed *per call*
+        inside each async method, from that call's :class:`ResolvedLLM`.
+        That avoids the cross-thread / cross-loop
         sharing hazard that would otherwise arise when one instance is
         used from several event loops (the uvicorn loop, the Telegram
         bot's daemon-thread loop, the per-call loops of the synchronous
@@ -436,142 +438,30 @@ class AIServiceCore:
         loop in which it was created, so handing one across threads is
         undefined behaviour.
         """
-        self._base_url: str | None = None
-        self._api_key: str | None = None
-        self._status: ConnectionStatus = ConnectionStatus.DISCONNECTED
-        self._available_models: list[str] = []
-        self._active_model: str = ""
         self._register_default_tools()
 
     # ------------------------------------------------------------------
-    # Connection lifecycle
+    # Per-call client
     # ------------------------------------------------------------------
 
-    def configure(self, base_url: str, api_key: str) -> None:
-        """Store the endpoint credentials.
-
-        No I/O is performed; the actual ``openai.AsyncOpenAI`` client
-        is constructed per-call inside the async methods (see the
-        class docstring for why). Async work — the model-list fetch
-        — happens in :meth:`fetch_models`.
-
-        Args:
-            base_url: The API base URL (e.g.
-                ``"https://openrouter.ai/api/v1"``).
-            api_key: The API key for authentication.
-        """
-        self._base_url = base_url
-        self._api_key = api_key
-        logger.info("AIServiceCore.configure: credentials stored for %s", base_url)
-
-    def _make_async_client(self, llm: ResolvedLLM | None = None) -> openai.AsyncOpenAI:
+    def _make_async_client(self, llm: ResolvedLLM) -> openai.AsyncOpenAI:
         """Construct a fresh ``AsyncOpenAI`` client for this call.
 
-        Called once per async method invocation. The client is
+        Called once per async method invocation, with that call's
+        resolution (ADR-0112 §4b, ADR-0142); the client is built from its
+        endpoint and key by :meth:`ResolvedLLM.make_client`. The client is
         short-lived and bound to the current asyncio loop. ``httpx``
-        intercepts at the transport layer, so ``pytest-httpx`` mocks
-        work transparently with this pattern.
+        intercepts at the transport layer, so ``pytest-httpx`` mocks work
+        transparently with this pattern. Kept as a one-line factory: it is
+        the seam tests patch to observe client construction.
 
         Args:
-            llm: A per-turn resolution (ADR-0112 §4b). When given, the
-                client is built from *its* endpoint and key and the
-                singleton's stored credentials are not consulted at all.
-                ``None`` is the singleton path — the credentials set by
-                :meth:`configure` — and behaves exactly as it always has.
-                Every runtime caller passes a resolution; ``None`` is
-                reached only from tests.
+            llm: The call's resolved endpoint, credential and model.
 
         Returns:
             A new ``openai.AsyncOpenAI`` instance.
-
-        Raises:
-            RuntimeError: If ``llm`` is ``None`` and :meth:`configure` has
-                not been called.
         """
-        if llm is not None:
-            return llm.make_client()
-        if self._base_url is None or self._api_key is None:
-            raise RuntimeError("AIServiceCore: not configured.")
-        return openai.AsyncOpenAI(base_url=self._base_url, api_key=self._api_key)
-
-    async def fetch_models(self) -> list[str]:
-        """Fetch the model list from the configured endpoint.
-
-        Returns:
-            A sorted list of model ID strings.
-
-        Raises:
-            RuntimeError: If :meth:`configure` has not been called.
-            openai.OpenAIError: Any error class the SDK raises on
-                connection / auth / status failure. Callers translate
-                these to channel-appropriate error events.
-        """
-        client = self._make_async_client()
-        try:
-            page = await client.models.list()
-        finally:
-            await client.close()
-        ids = sorted(m.id for m in page.data)
-        logger.debug("AIServiceCore.fetch_models: fetched %d models.", len(ids))
-        return ids
-
-    def reset(self) -> None:
-        """Forget endpoint credentials and clear cached model list / status.
-
-        Clears the singleton-path state that :meth:`configure`,
-        :meth:`set_model` and :meth:`set_status` set.
-        """
-        self._base_url = None
-        self._api_key = None
-        self._available_models = []
-        self._active_model = ""
-        self._status = ConnectionStatus.DISCONNECTED
-        logger.info("AIServiceCore.reset: credentials cleared.")
-
-    # ------------------------------------------------------------------
-    # State accessors / mutators (called by the adapter)
-    # ------------------------------------------------------------------
-
-    def get_status(self) -> ConnectionStatus:
-        """Return the current connection status."""
-        return self._status
-
-    def set_status(self, status: ConnectionStatus) -> None:
-        """Update the connection status.
-
-        The adapter is responsible for emitting the corresponding
-        ``connection_status_changed`` signal.
-
-        Args:
-            status: The new status.
-        """
-        self._status = status
-        logger.debug("AIServiceCore.set_status: %s", status.value)
-
-    def get_available_models(self) -> list[str]:
-        """Return the cached list of model IDs from the last fetch."""
-        return list(self._available_models)
-
-    def set_available_models(self, model_ids: list[str]) -> None:
-        """Cache a model list.
-
-        Args:
-            model_ids: Sorted list of model ID strings.
-        """
-        self._available_models = list(model_ids)
-
-    def set_model(self, model_id: str) -> None:
-        """Set the active model.
-
-        Args:
-            model_id: The model identifier (e.g. ``"openai/gpt-4o"``).
-        """
-        self._active_model = model_id
-        logger.debug("AIServiceCore.set_model: model='%s'", model_id)
-
-    def get_model(self) -> str:
-        """Return the currently selected model ID, or ``""``."""
-        return self._active_model
+        return llm.make_client()
 
     # ------------------------------------------------------------------
     # Streaming
@@ -584,7 +474,7 @@ class AIServiceCore:
         temperature: float = 0.7,
         tool_context: ToolExecutionContext | None = None,
         *,
-        llm: ResolvedLLM | None = None,
+        llm: ResolvedLLM,
         tool_names: frozenset[str] | None = None,
     ) -> AsyncGenerator[StreamEvent, None]:
         """Drive one Shirley turn end-to-end, yielding :class:`StreamEvent`.
@@ -625,15 +515,9 @@ class AIServiceCore:
                 has no tenant binding or no database URL) leaves the
                 context unset and the tools degrade gracefully.
             llm: This turn's resolved endpoint, credential and model
-                (ADR-0112 §4b). When given, the client and the model come
-                from it and the singleton's stored triple and
-                :class:`ConnectionStatus` are **not** consulted — that is
-                what lets one process serve many tenants without a
-                configure-once global. ``None`` keeps the singleton
-                behaviour verbatim, where :meth:`configure` /
-                :meth:`set_model` / :meth:`set_status` remain the seam;
-                both streaming consumers always pass a resolution, so
-                ``None`` is reached only from tests.
+                (ADR-0112 §4b, ADR-0142). Required: the client and the
+                model come from it, which is what lets one process serve
+                many tenants with no configure-once global.
             tool_names: Offer only these registered tools on this turn and
                 refuse every other name in ``execute_tool`` (ADR-0137 §3.1).
                 ``None`` offers the whole registry. An unknown name raises
@@ -643,24 +527,7 @@ class AIServiceCore:
         Yields:
             :class:`StreamEvent` records describing the turn.
         """
-        if llm is None:
-            if (
-                self._base_url is None
-                or self._api_key is None
-                or self._status != ConnectionStatus.CONNECTED
-            ):
-                yield StreamEvent(
-                    "error",
-                    {"message": "Not connected. Call configure() first."},
-                )
-                return
-            if not self._active_model:
-                yield StreamEvent(
-                    "error",
-                    {"message": "No model selected. Call set_model() first."},
-                )
-                return
-        elif not llm.model:
+        if not llm.model:
             # A resolution carrying no model cannot drive a turn. The
             # consumers fail loudly long before they get here (ADR-0112
             # §4b); this is the backstop that keeps a malformed resolution
@@ -711,7 +578,7 @@ class AIServiceCore:
         tool_reg: Any,
         tool_context: ToolExecutionContext | None = None,
         *,
-        llm: ResolvedLLM | None = None,
+        llm: ResolvedLLM,
         tool_names: frozenset[str] | None = None,
     ) -> AsyncGenerator[StreamEvent, None]:
         """Body of :meth:`stream_response` assuming the turn lock is held.
@@ -729,10 +596,8 @@ class AIServiceCore:
         lets the web chat surface and the Telegram bot share this
         process-wide context without racing on it.
 
-        ``llm`` is this turn's resolution (ADR-0112 §4b): it supplies both
-        the client and the model, so nothing below reads ``_active_model``
-        or the stored credentials. ``None`` falls back to the singleton's
-        state, unchanged (reached only from tests).
+        ``llm`` is this turn's resolution (ADR-0112 §4b, ADR-0142): it
+        supplies both the client and the model.
 
         ``tool_names`` is this turn's tool allowlist (ADR-0137 §3.1): only
         those definitions are offered, and the registry refuses every other
@@ -740,7 +605,7 @@ class AIServiceCore:
         """
         if tool_context is not None:
             set_tool_context(tool_context)
-        active_model = llm.model if llm is not None else self._active_model
+        active_model = llm.model
         try:
             tool_reg.begin_turn(allowed_tools=tool_names)
             client = self._make_async_client(llm)
@@ -1026,11 +891,10 @@ class AIServiceCore:
     def send_one_shot_extraction(
         self,
         messages: list[dict[str, Any]],
-        model: str | None = None,
+        *,
+        llm: ResolvedLLM,
         temperature: float = 0.0,
         timeout: float = 120.0,
-        *,
-        llm: ResolvedLLM | None = None,
         max_tokens: int | None = None,
         max_retries: int | None = None,
     ) -> str:
@@ -1050,28 +914,18 @@ class AIServiceCore:
         the calling thread blocks on the join. This preserves the
         synchronous contract without colliding with the caller's loop.
 
-        **Two paths, the same ``llm | model`` contract as**
-        :meth:`run_synthesis` (ADR-0112 §4b, ADR-0123): exactly one of the
-        two is given. With ``llm`` the client comes from
-        :meth:`ResolvedLLM.make_client` and the model from ``llm.model``,
-        and the singleton's stored triple and :class:`ConnectionStatus` are
-        **not** consulted — that is what lets the Report Scraper extract on
-        the requesting tenant's own credential. With ``model`` alone the
-        singleton path uses the credentials set by :meth:`configure`; since
-        ADR-0132 it has no runtime consumer (``web/main.py`` parks nothing)
-        and is reached only from tests.
+        The client comes from :meth:`ResolvedLLM.make_client` and the
+        model from ``llm.model`` (ADR-0112 §4b, ADR-0123, ADR-0142) — that
+        is what lets the Report Scraper extract on the requesting tenant's
+        own credential. Every argument after ``messages`` is keyword-only.
 
         Args:
             messages: OpenAI-format message list. Sent verbatim.
-            model: Model ID for this call. Required on the singleton path;
-                **forbidden** together with ``llm``, which carries its own
-                model — two sources of truth for one call is exactly the
-                drift ADR-0112 §4b removes.
+            llm: This call's resolved endpoint, credential and model
+                (ADR-0112 §4b, ADR-0123). Required: the client **and** the
+                model come from it.
             temperature: Sampling temperature (default ``0.0``).
             timeout: Per-request timeout in seconds (default ``120``).
-            llm: This call's resolved endpoint, credential and model
-                (ADR-0112 §4b, ADR-0123). When given, the client **and** the
-                model come from it and the singleton is not consulted at all.
             max_tokens: Output budget for this call, at least 1 (ADR-0139 §3).
                 With the default the request is unchanged (the web-research
                 callers rely on that).
@@ -1086,10 +940,8 @@ class AIServiceCore:
             API returns null content.
 
         Raises:
-            RuntimeError: If ``llm`` is ``None`` and the core is not
-                connected.
-            ValueError: If both ``llm`` and ``model`` are given, or neither,
-                or ``max_tokens`` is below 1, or ``max_retries`` is below 0.
+            ValueError: If ``max_tokens`` is below 1 or ``max_retries`` is
+                below 0.
             OutputBudgetExceeded: If ``max_tokens`` is given and the call
                 stopped at it.
             openai.OpenAIError: Any error class the SDK raises.
@@ -1102,29 +954,11 @@ class AIServiceCore:
             raise ValueError(
                 "AIServiceCore.send_one_shot_extraction: `max_retries` must be at least 0."
             )
-        if llm is not None:
-            if model is not None:
-                raise ValueError(
-                    "AIServiceCore.send_one_shot_extraction: pass either `llm` or "
-                    "`model`, not both — `llm` carries the model (ADR-0112 §4b)."
-                )
-        else:
-            if (
-                self._base_url is None
-                or self._api_key is None
-                or self._status != ConnectionStatus.CONNECTED
-            ):
-                raise RuntimeError("AIServiceCore not connected. Call configure() first.")
-            if model is None:
-                raise ValueError(
-                    "AIServiceCore.send_one_shot_extraction: `model` is required "
-                    "on the singleton path (no `llm` given)."
-                )
 
         def _run_in_new_loop() -> str:
             return asyncio.run(
                 self._send_one_shot_extraction_async(
-                    messages, model, temperature, timeout, llm, max_tokens, max_retries
+                    messages, llm, temperature, timeout, max_tokens, max_retries
                 )
             )
 
@@ -1163,21 +997,16 @@ class AIServiceCore:
     async def _send_one_shot_extraction_async(
         self,
         messages: list[dict[str, Any]],
-        model: str | None,
+        llm: ResolvedLLM,
         temperature: float,
         timeout: float,
-        llm: ResolvedLLM | None = None,
         max_tokens: int | None = None,
         max_retries: int | None = None,
     ) -> str:
         """Async implementation of :meth:`send_one_shot_extraction`.
 
-        ``llm`` is this call's resolution (ADR-0112 §4b, ADR-0123): it
-        supplies both the client and the model, so nothing below reads the
-        singleton's stored credentials. ``None`` falls back to the singleton
-        — reached only from tests (no runtime consumer since ADR-0132). The
-        caller has already enforced that exactly one of ``llm`` / ``model``
-        is set.
+        ``llm`` is this call's resolution (ADR-0112 §4b, ADR-0123,
+        ADR-0142): it supplies both the client and the model.
 
         ``max_tokens`` is the output budget; a call that stops at it raises
         :class:`OutputBudgetExceeded`. With the default the request is
@@ -1187,7 +1016,7 @@ class AIServiceCore:
         sends it once. With the default the client is used as it was built,
         with the SDK's own count (the web-research callers rely on that).
         """
-        active_model = llm.model if llm is not None else model
+        active_model = llm.model
         client = self._make_async_client(llm)
         try:
             # The retry count belongs to the client, not to the request: a copy
@@ -1233,11 +1062,10 @@ class AIServiceCore:
         system_prompt: str,
         context_messages: list[dict[str, Any]],
         tool: dict[str, Any],
+        llm: ResolvedLLM,
         tool_choice: ChatCompletionToolChoiceOptionParam = "auto",
-        model: str | None = None,
         temperature: float = 0.0,
         timeout: float = 120.0,
-        llm: ResolvedLLM | None = None,
     ) -> SynthesisResult:
         """Issue one non-streaming, structured synthesis call (ADR-0086).
 
@@ -1272,57 +1100,30 @@ class AIServiceCore:
             tool: The OpenAI function-tool dict to offer — for Irene, the
                 ``surface_finding`` schema. Passed as the sole entry of
                 the request ``tools`` array.
+            llm: This beat's resolved endpoint, credential and model
+                (ADR-0112 §4b, ADR-0142). Required: the client **and** the
+                model (Irene's, which need not equal Shirley's — see
+                ``IRENE_MODEL``) come from it, which is what lets one tick
+                beat many tenants on their own credentials.
             tool_choice: ``"auto"`` (default) lets the model decide whether
                 to call the tool. A named-tool choice
                 (``{"type": "function", "function": {"name": …}}``)
                 requires that call.
-            model: Model id for this call (Irene's model, which need not
-                equal Shirley's — see ``IRENE_MODEL``). Required on the
-                singleton path; **forbidden** together with ``llm``, which
-                carries its own model — two sources of truth for one call
-                is exactly the drift ADR-0112 §4b removes.
             temperature: Sampling temperature (default ``0.0`` — synthesis
                 is deterministic).
             timeout: Per-request timeout in seconds.
-            llm: This beat's resolved endpoint, credential and model
-                (ADR-0112 §4b). When given, the client **and** the model
-                come from it and the singleton's stored triple and
-                :class:`ConnectionStatus` are not consulted — which is what
-                lets one tick beat many tenants on their own credentials.
 
         Returns:
             A :class:`SynthesisResult`; an empty ``tool_calls`` list is
             the silence outcome.
 
         Raises:
-            RuntimeError: If ``llm`` is ``None`` and the core is not
-                configured / connected.
-            ValueError: If both ``llm`` and ``model`` are given, or neither.
             openai.OpenAIError: Any error class the SDK raises on
                 connection / auth / status failure. The caller (the beat
                 handler) catches these so one tenant's LLM failure does
                 not abort the whole tick.
         """
-        if llm is not None:
-            if model is not None:
-                raise ValueError(
-                    "AIServiceCore.run_synthesis: pass either `llm` or `model`, "
-                    "not both — `llm` carries the model (ADR-0112 §4b)."
-                )
-            active_model = llm.model
-        else:
-            if (
-                self._base_url is None
-                or self._api_key is None
-                or self._status != ConnectionStatus.CONNECTED
-            ):
-                raise RuntimeError("AIServiceCore not connected. Call configure() first.")
-            if model is None:
-                raise ValueError(
-                    "AIServiceCore.run_synthesis: `model` is required on the "
-                    "singleton path (no `llm` given)."
-                )
-            active_model = model
+        active_model = llm.model
 
         messages: list[dict[str, Any]] = list(context_messages)
         if system_prompt:

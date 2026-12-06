@@ -17,22 +17,15 @@ from typing import Any
 
 import pytest
 
-from services.ai_models import ConnectionStatus, Conversation, Message, MessageRole
-from services.ai_service_core import AIServiceCore
+from services.ai_models import Conversation, Message, MessageRole
+from services.ai_service_core import AIServiceCore, ResolvedLLM
 from services.tool_registry import ToolRegistryError, get_tool_registry
 from tests.fixtures.openrouter_responses import SIMPLE_TEXT_RESPONSE
 from tests.fixtures.sse_helpers import encode_sse_events
 
 _BASE_URL = "https://openrouter.ai/api/v1"
 _COMPLETIONS_URL = f"{_BASE_URL}/chat/completions"
-
-
-def _connected_core() -> AIServiceCore:
-    core = AIServiceCore()
-    core.configure(_BASE_URL, "sk-test-key")
-    core.set_status(ConnectionStatus.CONNECTED)
-    core.set_model("test/model")
-    return core
+_LLM = ResolvedLLM(base_url=_BASE_URL, api_key="sk-test-key", model="test/model")
 
 
 def _conversation() -> Conversation:
@@ -56,11 +49,11 @@ def _request_body(httpx_mock: Any) -> dict[str, Any]:
 
 async def test_tool_names_narrows_offered_tools(httpx_mock: Any) -> None:
     """Only the named tools are offered, in registry order, and the turn finishes."""
-    core = _connected_core()
+    core = AIServiceCore()
     _add_text_response(httpx_mock)
     names = frozenset({"list_investments", "get_portfolio_overview"})
 
-    events = [e async for e in core.stream_response(_conversation(), tool_names=names)]
+    events = [e async for e in core.stream_response(_conversation(), llm=_LLM, tool_names=names)]
 
     offered = [t["function"]["name"] for t in _request_body(httpx_mock)["tools"]]
     registry_order = [d["function"]["name"] for d in get_tool_registry().get_tool_definitions()]
@@ -71,10 +64,12 @@ async def test_tool_names_narrows_offered_tools(httpx_mock: Any) -> None:
 
 async def test_empty_tool_names_offers_no_tools(httpx_mock: Any) -> None:
     """An empty allowlist sends a request without a ``tools`` key."""
-    core = _connected_core()
+    core = AIServiceCore()
     _add_text_response(httpx_mock)
 
-    events = [e async for e in core.stream_response(_conversation(), tool_names=frozenset())]
+    events = [
+        e async for e in core.stream_response(_conversation(), llm=_LLM, tool_names=frozenset())
+    ]
 
     assert "tools" not in _request_body(httpx_mock)
     assert any(e.event_type == "stream_finished" for e in events)
@@ -82,11 +77,11 @@ async def test_empty_tool_names_offers_no_tools(httpx_mock: Any) -> None:
 
 async def test_unknown_tool_name_raises_before_any_request(httpx_mock: Any) -> None:
     """An unregistered name raises ToolRegistryError and nothing is sent."""
-    core = _connected_core()
+    core = AIServiceCore()
 
     with pytest.raises(ToolRegistryError, match="no_such_tool"):
         async for _ in core.stream_response(
-            _conversation(), tool_names=frozenset({"no_such_tool"})
+            _conversation(), llm=_LLM, tool_names=frozenset({"no_such_tool"})
         ):
             pass
 

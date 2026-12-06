@@ -30,7 +30,7 @@ from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from core.tenant_constants import SENTINEL_TENANT_ID
-from services.ai_models import ConnectionStatus, Message, MessageRole
+from services.ai_models import Message, MessageRole
 from services.ai_service_core import StreamEvent
 from services.password_hashing import hash_password
 from web.main import create_app
@@ -53,18 +53,6 @@ def _require_db() -> None:
 
 class _FakeCore:
     """Minimal scripted core — enough for the surviving routes."""
-
-    def __init__(self) -> None:
-        self._status = ConnectionStatus.CONNECTED
-
-    def get_status(self) -> ConnectionStatus:
-        return self._status
-
-    def set_status(self, status: ConnectionStatus) -> None:
-        self._status = status
-
-    def get_model(self) -> str:
-        return "fake/model"
 
     def get_system_prompt(self, prompt_name: str = "shirley") -> str:
         return ""

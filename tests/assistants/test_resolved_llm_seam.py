@@ -1,28 +1,25 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) 2025-2026 Sönke Pinkernelle
 
-"""The per-turn ``llm=`` seam on :class:`AIServiceCore` (ADR-0112 §4b).
+"""The per-call ``llm=`` seam on :class:`AIServiceCore` (ADR-0112 §4b, ADR-0142).
 
-F4 ends the process-global "configure once, serve everyone" posture for the
-LLM turn consumers. The mechanism is one keyword argument on the two turn
-entry points — :meth:`AIServiceCore.stream_response` and
-:meth:`AIServiceCore.run_synthesis` — carrying a :class:`ResolvedLLM`.
+F4 ended the process-global "configure once, serve everyone" posture for the
+LLM turn consumers; ADR-0142 removed the stored-credential path altogether.
+The mechanism is one required keyword argument on the entry points —
+:meth:`AIServiceCore.stream_response` and :meth:`AIServiceCore.run_synthesis`
+among them — carrying a :class:`ResolvedLLM`.
 
-These tests pin the two properties the whole strand rests on:
-
-1. **With** ``llm``, the singleton is not consulted at all — an entirely
-   unconfigured, ``DISCONNECTED`` core still drives a turn, and the client it
-   builds carries the resolution's own ``base_url`` / ``api_key`` / ``model``.
-   That is what lets one process serve many tenants.
-2. **Without** ``llm``, behaviour is exactly what it always was — the
-   singleton path, where ``configure`` / ``set_model`` / ``set_status``
-   remain the seam. It is reached only from tests.
+These tests pin the property the whole strand rests on: the client a call
+builds carries the resolution's own ``base_url`` / ``api_key`` / ``model``,
+on a bare core that holds no credentials of its own. That is what lets one
+process serve many tenants. The absence of any stored state is pinned in
+``tests/regression/test_ai_core_holds_no_credentials.py``.
 
 Plus the security property: :class:`ResolvedLLM` never renders its key, so a
 log line, an f-string or a traceback that touches one cannot leak it.
 
 The client is captured by monkeypatching ``openai.AsyncOpenAI`` — the single
-construction site both paths funnel through — so the assertions are on what
+construction site every call funnels through — so the assertions are on what
 the SDK would actually have been handed.
 """
 
@@ -33,7 +30,7 @@ from typing import Any, ClassVar
 import openai
 import pytest
 
-from services.ai_models import ConnectionStatus, Conversation, Message, MessageRole
+from services.ai_models import Conversation, Message, MessageRole
 from services.ai_service_core import AIServiceCore, ResolvedLLM
 
 _RESOLVED = ResolvedLLM(
@@ -141,12 +138,9 @@ class TestMasking:
 
 
 class TestStreamResponse:
-    async def test_llm_drives_the_turn_on_an_unconfigured_core(
-        self, captured: dict[str, Any]
-    ) -> None:
-        # Never configured, never connected — and the turn still runs.
+    async def test_llm_drives_the_turn(self, captured: dict[str, Any]) -> None:
+        # A bare core holds no credentials; the turn runs on its resolution.
         core = AIServiceCore()
-        assert core.get_status() == ConnectionStatus.DISCONNECTED
 
         events = [e async for e in core.stream_response(_conversation(), llm=_RESOLVED)]
 
@@ -155,20 +149,6 @@ class TestStreamResponse:
             "base_url": "https://tenant.example/api/v1",
             "api_key": "sk-tenant-secret",
         }
-        assert captured["kwargs"]["model"] == "tenant/model"
-
-    async def test_llm_outranks_a_configured_singleton(self, captured: dict[str, Any]) -> None:
-        # The dangerous case: a core that *is* configured must not leak its
-        # own credential into a turn that brought its own.
-        core = AIServiceCore()
-        core.configure("https://singleton.example/api/v1", "sk-singleton")
-        core.set_model("singleton/model")
-        core.set_status(ConnectionStatus.CONNECTED)
-
-        [e async for e in core.stream_response(_conversation(), llm=_RESOLVED)]
-
-        assert captured["client_kwargs"]["api_key"] == "sk-tenant-secret"
-        assert captured["client_kwargs"]["base_url"] == "https://tenant.example/api/v1"
         assert captured["kwargs"]["model"] == "tenant/model"
 
     async def test_the_final_message_carries_the_resolved_model(
@@ -188,47 +168,6 @@ class TestStreamResponse:
         assert [e.event_type for e in events] == ["error"]
         assert "client_kwargs" not in captured
 
-    async def test_without_llm_an_unconfigured_core_still_refuses(
-        self, captured: dict[str, Any]
-    ) -> None:
-        # The singleton path, verbatim: same guard, same message.
-        core = AIServiceCore()
-
-        events = [e async for e in core.stream_response(_conversation())]
-
-        assert [e.event_type for e in events] == ["error"]
-        assert events[0].payload["message"] == "Not connected. Call configure() first."
-        assert "client_kwargs" not in captured
-
-    async def test_without_llm_a_connected_core_without_a_model_refuses(
-        self, captured: dict[str, Any]
-    ) -> None:
-        core = AIServiceCore()
-        core.configure("https://singleton.example/api/v1", "sk-singleton")
-        core.set_status(ConnectionStatus.CONNECTED)
-
-        events = [e async for e in core.stream_response(_conversation())]
-
-        assert [e.event_type for e in events] == ["error"]
-        assert events[0].payload["message"] == "No model selected. Call set_model() first."
-
-    async def test_without_llm_the_singleton_triple_drives_the_turn(
-        self, captured: dict[str, Any]
-    ) -> None:
-        core = AIServiceCore()
-        core.configure("https://singleton.example/api/v1", "sk-singleton")
-        core.set_model("singleton/model")
-        core.set_status(ConnectionStatus.CONNECTED)
-
-        events = [e async for e in core.stream_response(_conversation())]
-
-        assert [e.event_type for e in events] == ["chunk", "stream_finished"]
-        assert captured["client_kwargs"] == {
-            "base_url": "https://singleton.example/api/v1",
-            "api_key": "sk-singleton",
-        }
-        assert captured["kwargs"]["model"] == "singleton/model"
-
 
 # ---------------------------------------------------------------------------
 # run_synthesis
@@ -241,9 +180,7 @@ class TestRunSynthesis:
         "function": {"name": "surface_finding"},
     }
 
-    async def test_llm_drives_the_call_on_an_unconfigured_core(
-        self, captured: dict[str, Any]
-    ) -> None:
+    async def test_llm_drives_the_call(self, captured: dict[str, Any]) -> None:
         core = AIServiceCore()
 
         await core.run_synthesis(
@@ -259,59 +196,6 @@ class TestRunSynthesis:
         }
         assert captured["kwargs"]["model"] == "tenant/model"
         assert captured["kwargs"]["stream"] is False
-
-    async def test_passing_both_llm_and_model_is_refused(self, captured: dict[str, Any]) -> None:
-        # Two sources of truth for one call is exactly the drift F4 removes,
-        # so it is a loud programming error rather than a silent precedence.
-        core = AIServiceCore()
-        with pytest.raises(ValueError, match="not both"):
-            await core.run_synthesis(
-                system_prompt="",
-                context_messages=[],
-                tool=self._TOOL,
-                model="some/model",
-                llm=_RESOLVED,
-            )
-
-    async def test_without_llm_an_unconfigured_core_still_raises(
-        self, captured: dict[str, Any]
-    ) -> None:
-        core = AIServiceCore()
-        with pytest.raises(RuntimeError, match="not connected"):
-            await core.run_synthesis(
-                system_prompt="",
-                context_messages=[],
-                tool=self._TOOL,
-                model="some/model",
-            )
-
-    async def test_without_llm_a_missing_model_is_refused(self, captured: dict[str, Any]) -> None:
-        core = AIServiceCore()
-        core.configure("https://singleton.example/api/v1", "sk-singleton")
-        core.set_status(ConnectionStatus.CONNECTED)
-        with pytest.raises(ValueError, match="`model` is required"):
-            await core.run_synthesis(
-                system_prompt="",
-                context_messages=[],
-                tool=self._TOOL,
-            )
-
-    async def test_without_llm_the_singleton_drives_the_call(
-        self, captured: dict[str, Any]
-    ) -> None:
-        core = AIServiceCore()
-        core.configure("https://singleton.example/api/v1", "sk-singleton")
-        core.set_status(ConnectionStatus.CONNECTED)
-
-        await core.run_synthesis(
-            system_prompt="",
-            context_messages=[],
-            tool=self._TOOL,
-            model="explicit/model",
-        )
-
-        assert captured["client_kwargs"]["api_key"] == "sk-singleton"
-        assert captured["kwargs"]["model"] == "explicit/model"
 
 
 # ---------------------------------------------------------------------------

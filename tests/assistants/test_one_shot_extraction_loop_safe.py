@@ -24,14 +24,14 @@ from typing import Any
 
 import pytest
 
-from services.ai_models import ConnectionStatus
-from services.ai_service_core import AIServiceCore
+from services.ai_service_core import AIServiceCore, ResolvedLLM
 
 
 _BASE_URL = "https://openrouter.ai/api/v1"
 _API_KEY = "sk-test-key"
 _MODEL = "anthropic/claude-haiku-4.5"
 _COMPLETIONS_URL = f"{_BASE_URL}/chat/completions"
+_LLM = ResolvedLLM(base_url=_BASE_URL, api_key=_API_KEY, model=_MODEL)
 
 
 def _completion_response(content: str = "Loop-safe payload.") -> dict[str, Any]:
@@ -57,17 +57,13 @@ def _completion_response(content: str = "Loop-safe payload.") -> dict[str, Any]:
 
 
 @pytest.fixture
-def connected_core() -> AIServiceCore:
-    """A fresh :class:`AIServiceCore` already in CONNECTED state."""
-    core = AIServiceCore()
-    core.configure(_BASE_URL, _API_KEY)
-    core.set_status(ConnectionStatus.CONNECTED)
-    core.set_model(_MODEL)
-    return core
+def core() -> AIServiceCore:
+    """A fresh :class:`AIServiceCore`; each call carries ``_LLM``."""
+    return AIServiceCore()
 
 
 def test_send_one_shot_extraction_works_without_running_loop(
-    connected_core: AIServiceCore, httpx_mock: Any
+    core: AIServiceCore, httpx_mock: Any
 ) -> None:
     """Negative control — the no-live-loop path still returns the content."""
     httpx_mock.add_response(
@@ -76,16 +72,16 @@ def test_send_one_shot_extraction_works_without_running_loop(
         json=_completion_response("Sync path result."),
     )
 
-    result = connected_core.send_one_shot_extraction(
+    result = core.send_one_shot_extraction(
         messages=[{"role": "user", "content": "ping"}],
-        model=_MODEL,
+        llm=_LLM,
     )
 
     assert result == "Sync path result."
 
 
 async def test_send_one_shot_extraction_works_inside_running_loop(
-    connected_core: AIServiceCore, httpx_mock: Any
+    core: AIServiceCore, httpx_mock: Any
 ) -> None:
     """The regression fix — calling from inside a live loop must succeed.
 
@@ -100,16 +96,16 @@ async def test_send_one_shot_extraction_works_inside_running_loop(
         json=_completion_response("Async-loop path result."),
     )
 
-    result = connected_core.send_one_shot_extraction(
+    result = core.send_one_shot_extraction(
         messages=[{"role": "user", "content": "ping"}],
-        model=_MODEL,
+        llm=_LLM,
     )
 
     assert result == "Async-loop path result."
 
 
 async def test_send_one_shot_extraction_propagates_errors_from_worker_thread(
-    connected_core: AIServiceCore, httpx_mock: Any
+    core: AIServiceCore, httpx_mock: Any
 ) -> None:
     """SDK error classes raised on the worker thread reach the caller verbatim.
 
@@ -133,7 +129,7 @@ async def test_send_one_shot_extraction_propagates_errors_from_worker_thread(
     )
 
     with pytest.raises(openai.AuthenticationError):
-        connected_core.send_one_shot_extraction(
+        core.send_one_shot_extraction(
             messages=[{"role": "user", "content": "ping"}],
-            model=_MODEL,
+            llm=_LLM,
         )

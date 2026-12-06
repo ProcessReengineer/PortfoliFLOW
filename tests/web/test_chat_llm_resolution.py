@@ -48,7 +48,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from core.repositories import ScopedSettingRepository, tenant_context
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.ai_models import (
-    ConnectionStatus,
     Conversation,
     Message,
     MessageRole,
@@ -87,14 +86,6 @@ class _FakeCore:
         self.last_llm: Any = None
         self.last_tool_context: Any = None
         self.calls = 0
-
-    def get_status(self) -> ConnectionStatus:
-        # Deliberately DISCONNECTED: the route must never consult this again
-        # (ADR-0112 §4b). A turn that runs anyway proves the gate moved.
-        return ConnectionStatus.DISCONNECTED
-
-    def get_model(self) -> str:
-        return ""
 
     def get_system_prompt(self, prompt_name: str = "shirley") -> str:
         return ""

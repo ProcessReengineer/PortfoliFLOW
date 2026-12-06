@@ -30,8 +30,8 @@ from typing import Any
 import pytest
 
 import services.ai_service_core as core_mod
-from services.ai_models import ConnectionStatus, Conversation, Message, MessageRole
-from services.ai_service_core import AIServiceCore, _temporal_grounding_block
+from services.ai_models import Conversation, Message, MessageRole
+from services.ai_service_core import AIServiceCore, ResolvedLLM, _temporal_grounding_block
 from services.tool_registry import get_tool_registry
 from services.voice_call import load_call_prompt, render_call_capabilities
 from tests.fixtures.openrouter_responses import SIMPLE_TEXT_RESPONSE
@@ -47,6 +47,7 @@ _BRIEFING_ONLY = "You have exactly one tool: write_briefing."
 
 _BASE_URL = "https://openrouter.ai/api/v1"
 _COMPLETIONS_URL = f"{_BASE_URL}/chat/completions"
+_LLM = ResolvedLLM(base_url=_BASE_URL, api_key="sk-test-key", model="test/model")
 
 
 def _fences(text: str) -> list[str]:
@@ -252,9 +253,6 @@ def test_briefing_prompt_falls_back_on_malformed_soul(
 async def test_shirley_stream_offers_full_registry(httpx_mock: Any) -> None:
     """The streaming chat request's ``tools`` field is the whole registry."""
     core = AIServiceCore()
-    core.configure(_BASE_URL, "sk-test-key")
-    core.set_status(ConnectionStatus.CONNECTED)
-    core.set_model("test/model")
     httpx_mock.add_response(
         method="POST",
         url=_COMPLETIONS_URL,
@@ -265,7 +263,7 @@ async def test_shirley_stream_offers_full_registry(httpx_mock: Any) -> None:
     conv.add_message(Message(role=MessageRole.USER, content="hi"))
     registry = get_tool_registry()
 
-    [e async for e in core.stream_response(conv, core.get_system_prompt())]
+    [e async for e in core.stream_response(conv, core.get_system_prompt(), llm=_LLM)]
 
     body = json.loads(next(r for r in httpx_mock.get_requests() if r.method == "POST").content)
     offered = [t["function"]["name"] for t in body["tools"]]

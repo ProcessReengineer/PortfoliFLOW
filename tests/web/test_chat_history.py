@@ -47,7 +47,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.ai_models import (
-    ConnectionStatus,
     Conversation,
     Message,
     MessageRole,
@@ -334,20 +333,10 @@ class _FakeCore:
 
     def __init__(self, events: list[StreamEvent]) -> None:
         self._events = list(events)
-        self._status = ConnectionStatus.CONNECTED
         # ``last_messages`` is a snapshot, not a reference — the SSE
         # handler mutates the conversation in place after the call, so
         # a reference would observe post-turn state.
         self.last_messages: list[Message] = []
-
-    def get_status(self) -> ConnectionStatus:
-        return self._status
-
-    def set_status(self, status: ConnectionStatus) -> None:
-        self._status = status
-
-    def get_model(self) -> str:
-        return "fake/model"
 
     def get_system_prompt(self, prompt_name: str = "shirley") -> str:
         return ""

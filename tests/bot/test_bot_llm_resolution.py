@@ -351,16 +351,13 @@ async def test_a_failed_turn_is_not_remembered(
 # ---------------------------------------------------------------------------
 
 
-def test_the_bot_core_is_built_unconfigured(bot_config: Any) -> None:
-    """The core carries the turn machinery and no endpoint state at all."""
+def test_the_bot_keeps_one_core_per_worker(bot_config: Any) -> None:
+    """The core carries the turn machinery; it holds no credentials (ADR-0142)."""
     import bot.telegram_bot as tb
 
     core = tb._bot_ai_core()
 
     assert isinstance(core, AIServiceCore)
-    assert core.get_model() == ""
-    assert core._base_url is None
-    assert core._api_key is None
     # And it is cached per worker, not rebuilt each turn.
     assert tb._bot_ai_core() is core
 

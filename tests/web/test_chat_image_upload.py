@@ -41,7 +41,7 @@ from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from core.tenant_constants import SENTINEL_TENANT_ID
-from services.ai_models import ConnectionStatus, Message, MessageRole
+from services.ai_models import Message, MessageRole
 from services.ai_service_core import StreamEvent
 from services.password_hashing import hash_password
 from web.main import create_app
@@ -76,23 +76,14 @@ def _require_db() -> None:
 
 
 class _FakeCore:
-    """Stand-in for :class:`AIServiceCore` with a configurable model id.
+    """Stand-in for :class:`AIServiceCore` with a scripted event sequence.
 
-    The image-upload route reads ``get_status()`` and ``get_model()``;
-    the SSE handler additionally drives ``stream_response()``. The model
-    id is configurable so the vision-gate path can be exercised.
+    The SSE handler drives ``stream_response()``; the model the vision gate
+    asks about is the one the turn resolves, set through ``SHIRLEY_MODEL``.
     """
 
-    def __init__(self, events: list[StreamEvent], model: str) -> None:
+    def __init__(self, events: list[StreamEvent]) -> None:
         self._events = list(events)
-        self._status = ConnectionStatus.CONNECTED
-        self._model = model
-
-    def get_status(self) -> ConnectionStatus:
-        return self._status
-
-    def get_model(self) -> str:
-        return self._model
 
     def get_system_prompt(self, prompt_name: str = "shirley") -> str:
         return ""
@@ -188,10 +179,9 @@ async def web_client_factory(
     The app is returned alongside the client so a test can inspect the
     in-memory chat history on ``app.state.chat_histories``.
 
-    The factory's ``model`` argument sets ``SHIRLEY_MODEL`` as well as the
-    fake core's model: since ADR-0112 §4b the vision gate asks about the
-    model the *turn resolved*, not the core's, because the model is the
-    tenant's now and the singleton's could belong to nobody. With no vault
+    The factory's ``model`` argument sets ``SHIRLEY_MODEL``: since ADR-0112
+    §4b the vision gate asks about the model the *turn resolved*, because
+    the model is the tenant's (ADR-0142: the core holds none). With no vault
     rows the chain ends at the environment, which is what is set here.
     """
     settings = WebSettings(
@@ -213,7 +203,7 @@ async def web_client_factory(
         monkeypatch.setenv("SHIRLEY_MODEL", model)
         app = create_app(settings)
         await stack.enter_async_context(app.router.lifespan_context(app))
-        app.state.ai_core = _FakeCore(events, model)
+        app.state.ai_core = _FakeCore(events)
         transport = ASGITransport(app=app)
         client = AsyncClient(transport=transport, base_url="http://testserver")
         await stack.enter_async_context(client)

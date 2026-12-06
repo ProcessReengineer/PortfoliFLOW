@@ -47,8 +47,8 @@ from core.repositories.case_working_file_repository import (
     CasePointRepository,
     CaseThreadRepository,
 )
-from services.ai_models import ConnectionStatus, Conversation, Message, MessageRole
-from services.ai_service_core import AIServiceCore, StreamEvent
+from services.ai_models import Conversation, Message, MessageRole
+from services.ai_service_core import AIServiceCore, ResolvedLLM, StreamEvent
 from services.tool_classes import ToolClass
 from services.tool_registry import _LOCKED_AFTER_UNTRUSTED_FETCH, ToolRegistry, get_tool_registry
 from services.tools import case_tools
@@ -636,6 +636,7 @@ def test_cs5c08_the_description_names_the_badge_not_the_first_line() -> None:
 
 _BASE_URL = "https://openrouter.ai/api/v1"
 _COMPLETIONS_URL = f"{_BASE_URL}/chat/completions"
+_LLM = ResolvedLLM(base_url=_BASE_URL, api_key="sk-test-key", model="test/model")
 
 
 async def test_ca11_the_core_turns_the_envelope_into_a_case_write_event(httpx_mock: Any) -> None:
@@ -666,14 +667,13 @@ async def test_ca11_the_core_turns_the_envelope_into_a_case_write_event(httpx_mo
         tool_class=ToolClass.WRITE_INTERNAL,
     )
     core = AIServiceCore()
-    core.configure(_BASE_URL, "sk-test-key")
-    core.set_status(ConnectionStatus.CONNECTED)
-    core.set_model("test/model")
     conv = Conversation()
     conv.add_message(Message(role=MessageRole.USER, content="Add it to the case."))
 
     with patch("services.tool_registry.get_tool_registry", return_value=fresh):
-        events: list[StreamEvent] = [e async for e in core.stream_response(conv, "system")]
+        events: list[StreamEvent] = [
+            e async for e in core.stream_response(conv, "system", llm=_LLM)
+        ]
 
     (write,) = [e for e in events if e.event_type == "case_write"]
     assert dict(write.payload) == {

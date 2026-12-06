@@ -1920,10 +1920,9 @@ async def _validate_uploads(
         request: The active request (carries the Jinja environment for
             the error fragment).
         model: The model **this turn resolved** (ADR-0112 §4b), which the
-            vision gate is asked about. Takes the resolved model rather than
-            ``core.get_model()``: since the model is per tenant and per user,
-            the singleton's model would gate one tenant's upload on another
-            tenant's (or on nothing at all).
+            vision gate is asked about. The gate takes the model this turn
+            resolved because the model is per tenant and per user: no
+            process-wide model exists that could stand in for it.
         uploads: The non-empty-filename uploads to validate.
 
     Returns:

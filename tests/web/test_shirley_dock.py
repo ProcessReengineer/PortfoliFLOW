@@ -42,7 +42,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from core.repositories._session import tenant_context
 from core.repositories.case_repository import CaseRepository
 from core.tenant_constants import SENTINEL_TENANT_ID
-from services.ai_models import ConnectionStatus
 from services.password_hashing import hash_password
 from web.main import create_app
 from web.settings import WebSettings
@@ -64,12 +63,6 @@ def _require_db() -> None:
 
 class _StubCore:
     """Minimal :class:`AIServiceCore` stand-in — the shell reads nothing."""
-
-    def get_model(self) -> str:
-        return "fake/model"
-
-    def get_status(self) -> ConnectionStatus:
-        return ConnectionStatus.CONNECTED
 
 
 _TRUNCATE = text(

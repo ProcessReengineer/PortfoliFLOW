@@ -20,15 +20,6 @@ from enum import Enum
 from typing import Any
 
 
-class ConnectionStatus(Enum):
-    """Connection state of the AIService."""
-
-    DISCONNECTED = "Disconnected"
-    CONNECTING = "Connecting"
-    CONNECTED = "Connected"
-    ERROR = "Error"
-
-
 class MessageRole(Enum):
     """Role of a message in a conversation."""
 

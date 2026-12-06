@@ -29,11 +29,11 @@ Audit relevance: tenant isolation of credentials (BAIT/VAIT access control; ISO 
 ## Decision
 
 1. **The core holds no endpoint, credential, model or connection state.** The five attributes and the nine methods named above are removed. `AIServiceCore.__init__` registers the default tools and nothing else.
-2. **Every call carries its resolution.** `llm: ResolvedLLM` is a required keyword argument of `stream_response`, `send_one_shot_extraction` and `run_synthesis`. The `model` parameter of `send_one_shot_extraction` and `run_synthesis` is removed with the branch it served; the model is `llm.model`. A call without a resolution fails as a `TypeError` where it is written, and under `pyright` before it runs — not as a "not connected" event at run time.
+2. **Every call carries its resolution.** `llm: ResolvedLLM` is a required keyword argument of `stream_response`, `send_one_shot_extraction` and `run_synthesis`. The `model` parameter of `send_one_shot_extraction` and `run_synthesis` is removed with the branch it served; the model is `llm.model`. A call without a resolution fails as a `TypeError` where it is written, and a regression guard over the runtime call sites fails the fast test tier before it runs — not as a "not connected" event at run time.
 3. **The client of a call is the one its resolution makes** (`ResolvedLLM.make_client()`). `_make_async_client` loses its second branch; whether the one-line factory stays is an implementation choice.
 4. **`ConnectionStatus` goes with the state it described.** It leaves `services/ai_models.py`, and the stand-in cores of the web suite lose the accessors that mirrored it. Should the build find a runtime importer outside the core, it stops and reports instead of removing the enum.
 5. **What stays, unchanged:** the process-wide instance and `get_ai_service_core()` (ADR-0010); the tool registry, the turn lock and the prompt loading; the `app.state.ai_core` override seam of the chat route; `.env` (`OPENROUTER_API_KEY`, `SHIRLEY_MODEL`, `OPENROUTER_BASE_URL`) as the application scope of the per-call resolution chains.
-6. **Tests follow the runtime.** A test that drove a turn, an extraction or a synthesis through the stored path passes a `ResolvedLLM` instead — the HTTP doubles intercept at the transport either way. A test whose only subject was the removed state is deleted. A regression test pins the absence: the core has no `configure`, and the three public signatures require `llm`.
+6. **Tests follow the runtime.** A test that drove a turn, an extraction or a synthesis through the stored path passes a `ResolvedLLM` instead — the HTTP doubles intercept at the transport either way. A test whose only subject was the removed state is deleted. Regression tests pin it: the core has no `configure`, the three public signatures require `llm`, and every runtime call site of the three passes it.
 
 ## Rationale
 
@@ -53,7 +53,7 @@ Audit relevance: tenant isolation of credentials (BAIT/VAIT access control; ISO 
 
 ### Positive
 
-- The hosted instance has no process-wide credential state in the AI core, and the type checker enforces it.
+- The hosted instance has no process-wide credential state in the AI core, and a regression guard enforces it.
 - The class docstring, the three method docstrings and the error messages lose every "singleton path" clause.
 
 ### Negative / accepted
@@ -77,7 +77,7 @@ Audit relevance: tenant isolation of credentials (BAIT/VAIT access control; ISO 
 ## Compliance & Audit Relevance
 
 - **ISO 25010 quality attributes affected:** Security (confidentiality between tenants), Maintainability (analysability — one credential path).
-- **Audit evidence:** the regression test of Decision 6; `pyright` on the three signatures; a tree-wide search for `.configure(` on the core returning no hit outside history.
+- **Audit evidence:** the regression tests of Decision 6 (`tests/regression/test_ai_core_holds_no_credentials.py`); a tree-wide search for `.configure(` on the core returning no hit outside history.
 
 ## References
 
@@ -92,3 +92,4 @@ Audit relevance: tenant isolation of credentials (BAIT/VAIT access control; ISO 
 |------------|----------------------------|------------------------------------------------|
 | 2026-12-06 | HS-1 (strand chat)         | Draft for the owner's release, status Proposed |
 | 2026-12-06 | PortfoliFLOW project owner | Accepted; index row added                      |
+| 2026-12-06 | PortfoliFLOW project owner | Editorial: three sentences named `pyright` as what enforces the required `llm`; the core and its callers lie outside the typing islands (ADR-0109 §3), so they now name the regression guard that does. Nothing of the decision changes |

@@ -77,7 +77,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from core.repositories import ScopedSettingRepository, tenant_context
 from core.tenant_constants import SENTINEL_TENANT_ID
-from services.ai_models import ConnectionStatus, Conversation, Message, MessageRole
+from services.ai_models import Conversation, Message, MessageRole
 from services.ai_service_core import StreamEvent, SynthesisResult
 from services.credential_vault import MASTER_KEY_ENV_VAR, VaultCipher
 from services.investments.credential_resolver import CredentialResolver
@@ -407,12 +407,6 @@ class _FakeCallCore:
             raw_text="",
         )
         self.synthesis_calls: list[dict[str, Any]] = []
-
-    def get_status(self) -> ConnectionStatus:
-        return ConnectionStatus.CONNECTED
-
-    def get_model(self) -> str:
-        return _LLM_MODEL
 
     def get_system_prompt(self, prompt_name: str = "shirley") -> str:
         return ""

@@ -77,7 +77,7 @@ from core.repositories.irene_briefing_repository import IreneBriefingRepository
 from core.repositories.irene_finding_repository import IreneFindingRepository
 from core.tenant_constants import SENTINEL_TENANT_ID
 from core.repositories.case_working_file_repository import CaseProposalRepository
-from services.ai_models import ConnectionStatus, Message, MessageRole
+from services.ai_models import Message, MessageRole
 from services.ai_service_core import StreamEvent, SynthesisResult
 from services.irene.briefing_material import MATERIAL_VERSION
 from services.password_hashing import hash_password
@@ -129,18 +129,11 @@ class _FakeCore:
     def __init__(self, events: list[StreamEvent], base_prompt: str = "") -> None:
         self._events = list(events)
         self._base_prompt = base_prompt
-        self._status = ConnectionStatus.CONNECTED
         self.last_system_prompt: str | None = None
         # The proposals' one-shot (P-CS-5c): what run_synthesis returns (or
         # raises), and the keyword arguments of every call.
         self.synthesis: SynthesisResult | Exception | None = None
         self.synthesis_calls: list[dict[str, Any]] = []
-
-    def get_status(self) -> ConnectionStatus:
-        return self._status
-
-    def get_model(self) -> str:
-        return "fake/model"
 
     def get_system_prompt(self, prompt_name: str = "shirley") -> str:
         return self._base_prompt

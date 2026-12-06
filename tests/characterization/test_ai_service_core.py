@@ -41,13 +41,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from services.ai_models import (
-    ConnectionStatus,
     Conversation,
     Message,
     MessageRole,
 )
 from services.ai_service_core import (
     AIServiceCore,
+    ResolvedLLM,
     StreamEvent,
     get_ai_service_core,
 )
@@ -69,6 +69,7 @@ _BASE_URL = "https://openrouter.ai/api/v1"
 _API_KEY = "sk-test-key"
 _TEST_MODEL = "anthropic/claude-sonnet-4.5"
 _COMPLETIONS_URL = f"{_BASE_URL}/chat/completions"
+_LLM = ResolvedLLM(base_url=_BASE_URL, api_key=_API_KEY, model=_TEST_MODEL)
 
 
 # ---------------------------------------------------------------------------
@@ -124,17 +125,9 @@ def _register_mock_tool(
 
 
 @pytest.fixture
-def configured_core() -> AIServiceCore:
-    """A fresh :class:`AIServiceCore` already in CONNECTED state.
-
-    Bypasses the asynchronous models-list fetch — tests in this module
-    care about the streaming surface, not connection bring-up.
-    """
-    core = AIServiceCore()
-    core.configure(_BASE_URL, _API_KEY)
-    core.set_status(ConnectionStatus.CONNECTED)
-    core.set_model(_TEST_MODEL)
-    return core
+def core() -> AIServiceCore:
+    """A fresh :class:`AIServiceCore`; each turn carries ``_LLM`` (ADR-0142)."""
+    return AIServiceCore()
 
 
 # ---------------------------------------------------------------------------
@@ -144,12 +137,12 @@ def configured_core() -> AIServiceCore:
 
 @pytest.mark.asyncio
 async def test_C_04_concatenated_chunks_match_complete_message(
-    configured_core: AIServiceCore, httpx_mock: Any
+    core: AIServiceCore, httpx_mock: Any
 ) -> None:
     """Concatenated ``chunk`` payloads equal the final ``Message.content``."""
     _add_stream_response(httpx_mock, SIMPLE_TEXT_RESPONSE)
 
-    events = await _drain(configured_core.stream_response(_make_conv("hi")))
+    events = await _drain(core.stream_response(_make_conv("hi"), llm=_LLM))
 
     chunks = [e.payload["text"] for e in events if e.event_type == "chunk"]
     finished = next(e for e in events if e.event_type == "stream_finished")
@@ -164,7 +157,7 @@ async def test_C_04_concatenated_chunks_match_complete_message(
 
 @pytest.mark.asyncio
 async def test_C_07_tool_loop_runs_second_request_after_execution(
-    configured_core: AIServiceCore, httpx_mock: Any
+    core: AIServiceCore, httpx_mock: Any
 ) -> None:
     """``tool_calls`` finish reason triggers exactly one further API call."""
     _add_stream_response(httpx_mock, SINGLE_TOOL_CALL_RESPONSE)
@@ -172,7 +165,7 @@ async def test_C_07_tool_loop_runs_second_request_after_execution(
 
     fresh = _register_mock_tool("list_datasets", lambda **_: "ok")
     with patch("services.tool_registry.get_tool_registry", return_value=fresh):
-        events = await _drain(configured_core.stream_response(_make_conv("trigger")))
+        events = await _drain(core.stream_response(_make_conv("trigger"), llm=_LLM))
 
     assert any(e.event_type == "stream_finished" for e in events)
     posts = [r for r in httpx_mock.get_requests() if r.method == "POST"]
@@ -186,7 +179,7 @@ async def test_C_07_tool_loop_runs_second_request_after_execution(
 
 @pytest.mark.asyncio
 async def test_C_08_multi_tool_calls_executed_sequentially_in_index_order(
-    configured_core: AIServiceCore, httpx_mock: Any
+    core: AIServiceCore, httpx_mock: Any
 ) -> None:
     """Multiple tool calls in one response execute in declared index order.
 
@@ -220,7 +213,7 @@ async def test_C_08_multi_tool_calls_executed_sequentially_in_index_order(
         )
 
     with patch("services.tool_registry.get_tool_registry", return_value=fresh):
-        events = await _drain(configured_core.stream_response(_make_conv("two tools")))
+        events = await _drain(core.stream_response(_make_conv("two tools"), llm=_LLM))
 
     tool_called = [e for e in events if e.event_type == "tool_called"]
     assert [e.payload["name"] for e in tool_called] == ["tool_a", "tool_b"]
@@ -243,7 +236,7 @@ async def test_C_08_multi_tool_calls_executed_sequentially_in_index_order(
 
 @pytest.mark.asyncio
 async def test_C_09_tool_failure_returned_as_error_string_not_event(
-    configured_core: AIServiceCore, httpx_mock: Any
+    core: AIServiceCore, httpx_mock: Any
 ) -> None:
     """A tool exception is swallowed by ``ToolRegistry.execute_tool``.
 
@@ -262,7 +255,7 @@ async def test_C_09_tool_failure_returned_as_error_string_not_event(
 
     fresh = _register_mock_tool("list_datasets", boom)
     with patch("services.tool_registry.get_tool_registry", return_value=fresh):
-        events = await _drain(configured_core.stream_response(_make_conv("trigger failing tool")))
+        events = await _drain(core.stream_response(_make_conv("trigger failing tool"), llm=_LLM))
 
     assert [e for e in events if e.event_type == "error"] == []
 
@@ -281,12 +274,12 @@ async def test_C_09_tool_failure_returned_as_error_string_not_event(
 
 @pytest.mark.asyncio
 async def test_C_13_finish_reason_length_completes_cleanly(
-    configured_core: AIServiceCore, httpx_mock: Any
+    core: AIServiceCore, httpx_mock: Any
 ) -> None:
     """``finish_reason='length'`` still yields a clean ``stream_finished``."""
     _add_stream_response(httpx_mock, LENGTH_LIMITED_RESPONSE)
 
-    events = await _drain(configured_core.stream_response(_make_conv("give me too much")))
+    events = await _drain(core.stream_response(_make_conv("give me too much"), llm=_LLM))
 
     finished = next(e for e in events if e.event_type == "stream_finished")
     assert finished.payload["message"].content == "Truncated"
@@ -300,12 +293,12 @@ async def test_C_13_finish_reason_length_completes_cleanly(
 
 @pytest.mark.asyncio
 async def test_C_14_empty_response_completes_with_zero_chunks(
-    configured_core: AIServiceCore, httpx_mock: Any
+    core: AIServiceCore, httpx_mock: Any
 ) -> None:
     """A response with no content deltas still produces ``stream_finished``."""
     _add_stream_response(httpx_mock, EMPTY_RESPONSE)
 
-    events = await _drain(configured_core.stream_response(_make_conv("respond with nothing")))
+    events = await _drain(core.stream_response(_make_conv("respond with nothing"), llm=_LLM))
 
     chunks = [e for e in events if e.event_type == "chunk"]
     finished = next(e for e in events if e.event_type == "stream_finished")
@@ -320,7 +313,7 @@ async def test_C_14_empty_response_completes_with_zero_chunks(
 
 @pytest.mark.asyncio
 async def test_C_15_conversation_history_preserved_across_turns(
-    configured_core: AIServiceCore, httpx_mock: Any
+    core: AIServiceCore, httpx_mock: Any
 ) -> None:
     """Second request carries user → assistant → tool messages in order."""
     _add_stream_response(httpx_mock, SINGLE_TOOL_CALL_RESPONSE)
@@ -328,7 +321,7 @@ async def test_C_15_conversation_history_preserved_across_turns(
 
     fresh = _register_mock_tool("list_datasets", lambda **_: "tool_result")
     with patch("services.tool_registry.get_tool_registry", return_value=fresh):
-        await _drain(configured_core.stream_response(_make_conv("the original prompt")))
+        await _drain(core.stream_response(_make_conv("the original prompt"), llm=_LLM))
 
     posts = [r for r in httpx_mock.get_requests() if r.method == "POST"]
     msgs = json.loads(posts[1].content)["messages"]
@@ -347,13 +340,13 @@ async def test_C_15_conversation_history_preserved_across_turns(
 
 @pytest.mark.asyncio
 async def test_C_16_system_prompt_prepended_when_provided(
-    configured_core: AIServiceCore, httpx_mock: Any
+    core: AIServiceCore, httpx_mock: Any
 ) -> None:
     """Non-empty ``system_prompt`` becomes the first outgoing message."""
     _add_stream_response(httpx_mock, SIMPLE_TEXT_RESPONSE)
 
-    soul = configured_core.get_system_prompt("shirley")
-    await _drain(configured_core.stream_response(_make_conv("hi"), system_prompt=soul))
+    soul = core.get_system_prompt("shirley")
+    await _drain(core.stream_response(_make_conv("hi"), system_prompt=soul, llm=_LLM))
 
     posts = [r for r in httpx_mock.get_requests() if r.method == "POST"]
     body = json.loads(posts[0].content)
@@ -370,7 +363,7 @@ async def test_C_16_system_prompt_prepended_when_provided(
 
 @pytest.mark.asyncio
 async def test_tool_context_set_during_turn_and_cleared_after(
-    configured_core: AIServiceCore, httpx_mock: Any
+    core: AIServiceCore, httpx_mock: Any
 ) -> None:
     """A passed ``tool_context`` is visible to tools mid-turn, gone after.
 
@@ -406,7 +399,7 @@ async def test_tool_context_set_during_turn_and_cleared_after(
     fresh = _register_mock_tool("list_datasets", record_ctx)
     with patch("services.tool_registry.get_tool_registry", return_value=fresh):
         events = await _drain(
-            configured_core.stream_response(_make_conv("trigger"), tool_context=ctx)
+            core.stream_response(_make_conv("trigger"), tool_context=ctx, llm=_LLM)
         )
 
     # (a) The tool ran and saw exactly the context that was passed in.
@@ -466,9 +459,9 @@ def test_C_17a_lock_serialises_concurrent_turns() -> None:
     import asyncio
     import time
 
-    from services.ai_models import ConnectionStatus, Conversation, Message, MessageRole
+    from services.ai_models import Conversation, Message, MessageRole
     import services.tool_registry as tool_registry_module
-    from services.ai_service_core import AIServiceCore
+    from services.ai_service_core import AIServiceCore, ResolvedLLM
 
     sleep_seconds = 0.3
     call_start_times: list[float] = []
@@ -493,9 +486,6 @@ def test_C_17a_lock_serialises_concurrent_turns() -> None:
 
     def make_core() -> tuple[AIServiceCore, MagicMock]:
         core = AIServiceCore()
-        core.configure("https://example.invalid", "k")
-        core.set_status(ConnectionStatus.CONNECTED)
-        core.set_model("test-model")
 
         mock_client = MagicMock()
         mock_client.chat.completions.create = MagicMock(side_effect=slow_streaming_create)
@@ -507,7 +497,10 @@ def test_C_17a_lock_serialises_concurrent_turns() -> None:
             with patch.object(core, "_make_async_client", return_value=mock_client):
                 conv = Conversation()
                 conv.add_message(Message(role=MessageRole.USER, content="go"))
-                async for _event in core.stream_response(conv, ""):
+                llm = ResolvedLLM(
+                    base_url="https://example.invalid", api_key="k", model="test-model"
+                )
+                async for _event in core.stream_response(conv, "", llm=llm):
                     pass
 
         asyncio.run(_drive())
@@ -667,18 +660,13 @@ def test_empty_tool_orchestration_context_does_not_append_separator(
 
 
 # ---------------------------------------------------------------------------
-# send_one_shot_extraction — the ``llm | model`` contract (ADR-0112 §4b,
-# ADR-0123)
+# send_one_shot_extraction — the call runs on its ``llm`` (ADR-0112 §4b,
+# ADR-0123, ADR-0142)
 # ---------------------------------------------------------------------------
 #
-# The one-shot surface takes the same mutual-exclusion contract
-# ``run_synthesis`` does. Two paths, both still supported: every web consumer
-# hands a per-tenant ``ResolvedLLM`` and never touches the singleton (the
-# Report Scraper since ADR-0123, the web research tool since ADR-0132), while
-# the singleton path — a bare ``model`` against whatever the process has
-# configured — has no runtime consumer since ADR-0132 and is reached only
-# from tests. These tests pin both, and the two ``ValueError`` refusals that
-# keep the paths from being mixed.
+# Every consumer hands a per-tenant ``ResolvedLLM`` (the Report Scraper since
+# ADR-0123, the web research tool since ADR-0132); the core holds no
+# credentials of its own, and ``llm`` is required (ADR-0142).
 
 _LLM_BASE_URL = "https://tenant.example/v1"
 _LLM_COMPLETIONS_URL = f"{_LLM_BASE_URL}/chat/completions"
@@ -701,15 +689,12 @@ def _one_shot_response(content: str, model: str = _TEST_MODEL) -> dict[str, Any]
     }
 
 
-def test_one_shot_llm_bypasses_the_singleton_gate(httpx_mock: Any) -> None:
-    """An ``llm=`` call succeeds on a core that was never configured.
+def test_one_shot_runs_on_its_resolution(httpx_mock: Any) -> None:
+    """A one-shot call runs on its resolution's endpoint, key and model.
 
-    The Report Scraper's whole reason for existing on this seam: the singleton
-    triple is empty and the status is DISCONNECTED, and the call still runs —
-    on the resolution's endpoint, key and model.
+    The Report Scraper's whole reason for existing on this seam: a bare core
+    holds no credentials, and the call carries the requesting tenant's own.
     """
-    from services.ai_service_core import ResolvedLLM
-
     httpx_mock.add_response(
         method="POST",
         url=_LLM_COMPLETIONS_URL,
@@ -717,7 +702,6 @@ def test_one_shot_llm_bypasses_the_singleton_gate(httpx_mock: Any) -> None:
     )
 
     core = AIServiceCore()
-    assert core.get_status() is ConnectionStatus.DISCONNECTED
 
     result = core.send_one_shot_extraction(
         messages=[{"role": "user", "content": "extract"}],
@@ -734,38 +718,6 @@ def test_one_shot_llm_bypasses_the_singleton_gate(httpx_mock: Any) -> None:
     assert request.headers["authorization"] == "Bearer sk-tenant-key"
 
 
-def test_one_shot_rejects_both_llm_and_model() -> None:
-    """Two sources of truth for one call is the drift the contract removes."""
-    from services.ai_service_core import ResolvedLLM
-
-    core = AIServiceCore()
-    with pytest.raises(ValueError, match="not both"):
-        core.send_one_shot_extraction(
-            messages=[{"role": "user", "content": "x"}],
-            model=_TEST_MODEL,
-            llm=ResolvedLLM(base_url=_LLM_BASE_URL, api_key="sk", model=_TEST_MODEL),
-        )
-
-
-def test_one_shot_rejects_neither_llm_nor_model(configured_core: AIServiceCore) -> None:
-    """A connected core still needs to be told *which* model to call."""
-    with pytest.raises(ValueError, match="`model` is required"):
-        configured_core.send_one_shot_extraction(messages=[{"role": "user", "content": "x"}])
-
-
-def test_one_shot_singleton_path_still_requires_connection() -> None:
-    """Without ``llm``, the pre-ADR-0123 gate is verbatim.
-
-    The singleton path (no runtime consumer since ADR-0132; reached only from tests).
-    """
-    core = AIServiceCore()
-    with pytest.raises(RuntimeError, match="not connected"):
-        core.send_one_shot_extraction(
-            messages=[{"role": "user", "content": "x"}],
-            model=_TEST_MODEL,
-        )
-
-
 # ---------------------------------------------------------------------------
 # send_one_shot_extraction — the output budget (ADR-0139 §3, RD-D-28)
 # ---------------------------------------------------------------------------
@@ -773,8 +725,6 @@ def test_one_shot_singleton_path_still_requires_connection() -> None:
 
 def _budget_llm() -> Any:
     """A per-tenant resolution on the one-shot test endpoint."""
-    from services.ai_service_core import ResolvedLLM
-
     return ResolvedLLM(base_url=_LLM_BASE_URL, api_key="sk-tenant-key", model=_TEST_MODEL)
 
 
@@ -848,9 +798,6 @@ def test_one_shot_rejects_a_budget_below_one(httpx_mock: Any) -> None:
 
     with pytest.raises(ValueError, match="max_tokens"):
         core.send_one_shot_extraction(messages=messages, llm=_budget_llm(), max_tokens=0)
-    # Ahead of the connection gate, too.
-    with pytest.raises(ValueError, match="max_tokens"):
-        core.send_one_shot_extraction(messages=messages, max_tokens=0)
 
     assert httpx_mock.get_requests() == []
 
@@ -941,8 +888,5 @@ def test_one_shot_rejects_a_retry_count_below_zero(httpx_mock: Any) -> None:
 
     with pytest.raises(ValueError, match="max_retries"):
         core.send_one_shot_extraction(messages=messages, llm=_budget_llm(), max_retries=-1)
-    # Ahead of the connection gate, too.
-    with pytest.raises(ValueError, match="max_retries"):
-        core.send_one_shot_extraction(messages=messages, max_retries=-1)
 
     assert httpx_mock.get_requests() == []

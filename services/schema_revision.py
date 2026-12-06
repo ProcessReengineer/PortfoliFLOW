@@ -162,6 +162,15 @@ def pending_revisions(script: ScriptDirectory, current: str | None) -> list[str]
     return pending
 
 
+def migration_tree_of(script: ScriptDirectory) -> MigrationTree | None:
+    """The head and the revision ids of a loaded script directory; None when it holds no head."""
+    head = expected_head_revision(script)
+    if head is None:
+        return None
+    revisions = frozenset(rev.revision for rev in script.walk_revisions())
+    return MigrationTree(head=head, revisions=revisions | {head})
+
+
 @functools.lru_cache(maxsize=1)
 def load_migration_tree() -> MigrationTree | None:
     """Load the shipped migration tree once per process.
@@ -175,14 +184,9 @@ def load_migration_tree() -> MigrationTree | None:
         cannot be loaded or holds no head. Never raises.
     """
     try:
-        script = alembic_script_directory()
-        head = expected_head_revision(script)
-        if head is None:
-            return None
-        revisions = frozenset(rev.revision for rev in script.walk_revisions())
+        return migration_tree_of(alembic_script_directory())
     except Exception:  # noqa: BLE001 - an unloadable tree is the "unknown" verdict
         return None
-    return MigrationTree(head=head, revisions=revisions | {head})
 
 
 # ---------------------------------------------------------------------------

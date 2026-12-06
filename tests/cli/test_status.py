@@ -35,10 +35,12 @@ from typer.testing import CliRunner
 from cli import app
 from cli.status import (
     _populate_ai_service_section,
+    _query_database_section,
     _StatusReport,
 )
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
+from services.schema_revision import alembic_script_directory, expected_head_revision
 
 runner = CliRunner()
 
@@ -316,3 +318,102 @@ def test_ai_section_reachability_failure_sets_section_not_ok(
     items = dict(report.ai_service.items)
     assert items["Reachability"] == "FAILED (HTTP 401)"
     assert report.ai_service.ok is False
+
+
+# ---------------------------------------------------------------------------
+# Database section — pure unit tests on a stand-in engine (no DB needed)
+# ---------------------------------------------------------------------------
+
+_AHEAD_REVISION = "zz_not_in_this_tree"
+_OUT_OF_DATE_NOTE = "Schema is out of date. Run `cd db && alembic upgrade head`."
+_AHEAD_NOTE = (
+    "Database schema is ahead of this release: its revision is not in the shipped "
+    "migration tree. Deploy the release that matches the database."
+)
+
+
+class _FakeResult:
+    def __init__(self, revision: str | None) -> None:
+        self._revision = revision
+
+    def first(self) -> tuple[str] | None:
+        return (self._revision,) if self._revision is not None else None
+
+
+class _FakeConnection:
+    def __init__(self, revision: str | None) -> None:
+        self._revision = revision
+
+    async def execute(self, statement: Any) -> _FakeResult:
+        return _FakeResult(self._revision)
+
+
+class _FakeConnect:
+    def __init__(self, revision: str | None) -> None:
+        self._revision = revision
+
+    async def __aenter__(self) -> _FakeConnection:
+        return _FakeConnection(self._revision)
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        return None
+
+
+class _FakeEngine:
+    """Stands in for the engine: ``alembic_version`` records ``revision`` (None: no row)."""
+
+    def __init__(self, revision: str | None) -> None:
+        self._revision = revision
+
+    def connect(self) -> _FakeConnect:
+        return _FakeConnect(self._revision)
+
+
+async def _database_section(revision: str | None) -> tuple[Any, dict[str, str]]:
+    report = _StatusReport()
+    await _query_database_section(_FakeEngine(revision), report)  # type: ignore[arg-type]
+    return report.database, dict(report.database.items)
+
+
+def _tree_head() -> str:
+    head = expected_head_revision(alembic_script_directory())
+    assert head is not None
+    return head
+
+
+async def test_database_section_reports_a_database_ahead_of_the_release() -> None:
+    section, items = await _database_section(_AHEAD_REVISION)
+    assert section.ok is False
+    assert items["Schema Head (DB)"] == _AHEAD_REVISION
+    assert items["Schema Head (Tree)"] == _tree_head()
+    assert items["Pending Migrations"] == "not applicable (database is ahead of this release)"
+    assert _AHEAD_NOTE in section.notes
+    assert _OUT_OF_DATE_NOTE not in section.notes
+
+
+async def test_database_section_behind_is_unchanged() -> None:
+    script = alembic_script_directory()
+    head = _tree_head()
+    down_revision = script.get_revision(head).down_revision
+    assert isinstance(down_revision, str)
+    section, items = await _database_section(down_revision)
+    assert items["Pending Migrations"] == f"1 ({head})"
+    assert section.notes == [_OUT_OF_DATE_NOTE]
+    assert section.ok is False
+
+
+async def test_database_section_at_head_is_unchanged() -> None:
+    section, items = await _database_section(_tree_head())
+    assert items["Pending Migrations"] == "none"
+    assert section.ok is True
+    assert section.notes == []
+
+
+async def test_database_section_never_migrated_is_unchanged() -> None:
+    script = alembic_script_directory()
+    every_revision = [rev.revision for rev in script.walk_revisions()]
+    section, items = await _database_section(None)
+    assert items["Schema Head (DB)"] == "<none>"
+    assert items["Pending Migrations"] == f"{len(every_revision)} ({', '.join(every_revision)})"
+    assert _OUT_OF_DATE_NOTE in section.notes
+    assert section.ok is False

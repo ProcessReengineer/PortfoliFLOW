@@ -66,8 +66,11 @@ from core.logging_setup import configure_logging
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.schema_revision import (
     UPGRADE_COMMAND,
+    DatabaseRevision,
     alembic_script_directory,
+    classify,
     expected_head_revision,
+    migration_tree_of,
     pending_revisions,
 )
 
@@ -145,7 +148,11 @@ class _StatusReport:
 
 
 async def _query_database_section(engine: AsyncEngine, report: _StatusReport) -> str | None:
-    """Populate the database section. Returns the current head revision."""
+    """Populate the database section. Returns the current head revision.
+
+    A revision the shipped tree does not know is reported as ahead of this
+    release, not as a schema with every migration pending (D-HS-1-14).
+    """
     section = report.database
     try:
         async with engine.connect() as conn:
@@ -176,6 +183,21 @@ async def _query_database_section(engine: AsyncEngine, report: _StatusReport) ->
 
     expected_head = expected_head_revision(script)
     section.items.append(("Schema Head (Tree)", expected_head or "<none>"))
+
+    tree = migration_tree_of(script)
+    if (
+        current_revision is not None
+        and classify(DatabaseRevision(kind="read", revision=current_revision), tree) == "ahead"
+    ):
+        section.ok = False
+        section.items.append(
+            ("Pending Migrations", "not applicable (database is ahead of this release)")
+        )
+        section.notes.append(
+            "Database schema is ahead of this release: its revision is not in the shipped "
+            "migration tree. Deploy the release that matches the database."
+        )
+        return current_revision
 
     pending = pending_revisions(script, current_revision)
     if pending:

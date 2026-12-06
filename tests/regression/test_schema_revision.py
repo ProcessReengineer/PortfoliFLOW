@@ -39,6 +39,7 @@ from services.schema_revision import (
     classify,
     enforce_schema,
     load_migration_tree,
+    migration_tree_of,
     read_database_revision,
     unchecked,
 )
@@ -117,6 +118,10 @@ def test_the_shipped_tree_loads_with_one_head_that_it_contains() -> None:
     assert len(heads) == 1
     assert tree.head == heads[0]
     assert tree.head in tree.revisions
+
+
+def test_migration_tree_of_the_shipped_directory_is_the_loaded_tree() -> None:
+    assert migration_tree_of(schema_revision.alembic_script_directory()) == load_migration_tree()
 
 
 def test_an_unloadable_tree_is_none_and_does_not_raise(

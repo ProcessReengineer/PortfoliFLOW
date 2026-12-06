@@ -2,7 +2,7 @@
 
 **Status:** feature-complete since 2026-09-29 — refinement of the existing Areas;
 no new Areas and no wholly new functional areas.
-**Last updated:** 2026-11-30
+**Last updated:** 2026-12-06
 **Owner:** Soenke (ProcessReengineer)
 
 This is the steering document for PortfoliFLOW: what is being worked on, what
@@ -15,7 +15,7 @@ against, and what has shipped. It records no history — that lives in git and i
 **How to read it.**
 
 - Items carry a flat running number (`#001`, `#002`, …) that never encodes the
-  bucket and is never reused. **Next free ID: `#100`.**
+  bucket and is never reused. **Next free ID: `#101`.**
 - An ID sits in exactly one bucket. An item that shipped in part stays where its
   remaining scope is, and its block says what shipped; the Shipped record lists
   items with nothing left. Where a finished item left a separate remainder,
@@ -132,49 +132,40 @@ against, and what has shipped. It records no history — that lives in git and i
 
 | Rank | ID | Title | ADR |
 |---|---|---|---|
-| 1 | #072 | Tenant and credential resolution in the bot and the AI core | — |
-| 2 | #065 | openai SDK 3.x migration | — |
-| 3 | #071 | Per-user / per-tenant AI turn lock | — |
-| 4 | #066 | Installer: `--doctor` re-resolves the engine | ADR-0124 §1.1 |
-| 5 | #064 | Provider retry policy in the tick | ADR-0091, ADR-0125 |
-| 6 | #035 | DataStore decommission | ADR-0094 §5 |
-| 7 | #041 | Functional-currency identifier renames (`*_eur`) | ADR-0099, ADR-0101 |
-| 8 | #019 | Limit-set editing | ADR-0055–0057 |
-| 9 | #046 | Portfolio Review restructure (hierarchical tile sets) | — |
-| 10 | #001 | Portfolio Review PDF export and detail areas | ADR-0073 §5, ADR-0020 |
-| 11 | #063 | Market-data trading-hours awareness | ADR-0125 |
-| 12 | #042 | Live FX-rate supply | ADR-0099 §5, ADR-0091 |
-| 13 | #099 | Start-up check that the schema is at head | — |
-| 14 | #098 | Reading Desk hardening | ADR-0139 |
-| 15 | #025 | Hosted deployment (Hetzner) | — |
-| 16 | #036 | Bloomberg live smoke | ADR-0090 – ADR-0093, ADR-0096 |
-| 17 | #007 | Investment sub-class field | — |
-| 18 | #031 | Sample-data fidelity follow-ups | ADR-0081 |
-| 19 | #073 | Scope the autouse `reset_schema` in `tests/services` | — |
-| 20 | #074 | Register default AI tools from the composition root | — |
-| 21 | #075 | Speed up the example-portfolio roundtrip test | — |
-| 22 | #079 | FX-rate series read tool for Shirley | — |
-| 23 | #080 | Manager view | — |
-| 24 | #081 | `nav_move` watch family for reported investments | ADR-0116 annex |
-| 25 | #082 | Press review per investment or manager | ADR-0022, ADR-0023 |
-| 26 | #083 | Document input for Shirley | ADR-0022, ADR-0023, ADR-0139 |
-| 27 | #084 | Reading room | ADR-0139 §10 |
-| 28 | #085 | Reading Desk: monthly-letter profile | ADR-0139 |
-| 29 | #086 | Stated-vs-book performance reconciliation | — |
-| 30 | #087 | Prospective-commitment impact | ADR-0104 |
-| 31 | #088 | Hedge ratio and currency exposure per fund | — |
-| 32 | #089 | Background Shirley jobs landing in a case | — |
-| 33 | #090 | Generated briefing documents | ADR-0073 §5 |
-| 34 | #091 | Dictated conversation notes | ADR-0136 |
-| 35 | #096 | Reading Desk as a data source for the book | ADR-0139, ADR-0092 |
-
-### #072 — Tenant and credential resolution in the bot and the AI core
-
-- **Purpose:** the bot's environment-token dispatcher runs without a tenant
-  when `TELEGRAM_BOT_TOKEN` is set and `DATABASE_URL_SUPERUSER` is not; the AI
-  core's stored-credential path is reached only from tests.
-- **Remaining:** investigate first, then fix or document.
-- **Why rank 1:** tenant isolation is the first thing a reviewer checks.
+| 1 | #065 | openai SDK 3.x migration | — |
+| 2 | #071 | Per-user / per-tenant AI turn lock | — |
+| 3 | #066 | Installer: `--doctor` re-resolves the engine | ADR-0124 §1.1 |
+| 4 | #064 | Provider retry policy in the tick | ADR-0091, ADR-0125 |
+| 5 | #035 | DataStore decommission | ADR-0094 §5 |
+| 6 | #041 | Functional-currency identifier renames (`*_eur`) | ADR-0099, ADR-0101 |
+| 7 | #019 | Limit-set editing | ADR-0055–0057 |
+| 8 | #046 | Portfolio Review restructure (hierarchical tile sets) | — |
+| 9 | #001 | Portfolio Review PDF export and detail areas | ADR-0073 §5, ADR-0020 |
+| 10 | #063 | Market-data trading-hours awareness | ADR-0125 |
+| 11 | #042 | Live FX-rate supply | ADR-0099 §5, ADR-0091 |
+| 12 | #098 | Reading Desk hardening | ADR-0139 |
+| 13 | #025 | Hosted deployment (Hetzner) | — |
+| 14 | #036 | Bloomberg live smoke | ADR-0090 – ADR-0093, ADR-0096 |
+| 15 | #007 | Investment sub-class field | — |
+| 16 | #031 | Sample-data fidelity follow-ups | ADR-0081 |
+| 17 | #073 | Scope the autouse `reset_schema` in `tests/services` | — |
+| 18 | #074 | Register default AI tools from the composition root | — |
+| 19 | #075 | Speed up the example-portfolio roundtrip test | — |
+| 20 | #079 | FX-rate series read tool for Shirley | — |
+| 21 | #080 | Manager view | — |
+| 22 | #081 | `nav_move` watch family for reported investments | ADR-0116 annex |
+| 23 | #082 | Press review per investment or manager | ADR-0022, ADR-0023 |
+| 24 | #083 | Document input for Shirley | ADR-0022, ADR-0023, ADR-0139 |
+| 25 | #084 | Reading room | ADR-0139 §10 |
+| 26 | #085 | Reading Desk: monthly-letter profile | ADR-0139 |
+| 27 | #086 | Stated-vs-book performance reconciliation | — |
+| 28 | #087 | Prospective-commitment impact | ADR-0104 |
+| 29 | #088 | Hedge ratio and currency exposure per fund | — |
+| 30 | #089 | Background Shirley jobs landing in a case | — |
+| 31 | #090 | Generated briefing documents | ADR-0073 §5 |
+| 32 | #091 | Dictated conversation notes | ADR-0136 |
+| 33 | #096 | Reading Desk as a data source for the book | ADR-0139, ADR-0092 |
+| 34 | #100 | Remove the deprecated environment bot-token path | ADR-0112 |
 
 ### #065 — openai SDK 3.x migration
 
@@ -277,17 +268,6 @@ against, and what has shipped. It records no history — that lives in git and i
   a security. `FxRateRepository.upsert_live` is already waiting.
 - **ADR:** ADR-0099 §5, ADR-0091, ADR-0092. **Depends on:** #036. #079 is the
   read-tool sibling.
-
-### #099 — Start-up check that the schema is at head
-
-- **Purpose:** an instance whose code is ahead of its database starts
-  normally and fails later, on the first query that meets a missing table or
-  column; nothing at start-up says that `alembic upgrade head` was not run.
-- **Remaining:** when the application starts, compare the database's Alembic
-  revision with the head the code ships, and refuse to serve or warn loudly
-  when they differ; decide which of the two, and what applies while a hosted
-  instance is being upgraded.
-- **Depends on:** nothing. Wanted before #025.
 
 ### #098 — Reading Desk hardening
 
@@ -509,6 +489,18 @@ against, and what has shipped. It records no history — that lives in git and i
 - **ADR:** ADR-0139 (no book writes in v1); ADR-0092 for `ingest_origin`
   and the Excel precedence. **Depends on:** #095 (shipped).
 
+### #100 — Remove the deprecated environment bot-token path
+
+- **Purpose:** `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USER_IDS` and
+  `SHIRLEY_BOT_TENANT_SUBDOMAIN` are a deprecated, single-tenant way to run
+  the Telegram bot beside the per-tenant tokens of the credential vault.
+  Since #072 the environment token serves only when it is bound to a tenant;
+  the path itself still ships in `2026.12.0`.
+- **Remaining:** remove the three variables, the environment-token
+  dispatcher and its fallbacks from `bot/` and the web lifespan; say in the
+  CHANGELOG how an instance moves its token into the vault.
+- **ADR:** ADR-0112. **Depends on:** #072 (shipped).
+
 ---
 
 ## Ideas
@@ -690,8 +682,10 @@ testing shows the need.
 | #059 | Per-tenant voice settings | ≤ 2026-08-16 | ADR-0118 |
 | #061 | Transactions | 2026-09-08 | ADR-0128 – ADR-0130 |
 | #069 | Watch Desk refinement: briefing artefact, watch-point scope, presets | 2026-10-12 | ADR-0133 |
+| #072 | Tenant and credential resolution in the bot and the AI core | 2026-12-06 | ADR-0142 |
 | #078 | Cases rework: the working file | 2026-11-18 | ADR-0138 |
 | #095 | Reading Desk v1 | 2026-11-30 | ADR-0139 – ADR-0141 |
+| #099 | Start-up check that the schema is at head | 2026-12-06 | — |
 
 ---
 

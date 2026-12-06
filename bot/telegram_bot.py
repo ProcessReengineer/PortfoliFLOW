@@ -229,7 +229,9 @@ _bot_database_url: str = ""
 # tenant's bot token on, injected by the web lifespan alongside the app-role
 # URL. Empty whenever the deployment has no superuser URL configured (and in
 # tests that call ``start_bot()`` with no arguments) — discovery is then
-# skipped and only an environment token can serve. The bot never reads
+# skipped. In a deployment nothing serves in that case: without that URL the
+# web lifespan has no tenant resolver, so an environment token gets no
+# tenant and is refused (D-HS-1-1). The bot never reads
 # ``DATABASE_URL_SUPERUSER`` itself; ``cli/_db.py`` remains its only reader.
 _bot_superuser_url: str = ""
 
@@ -439,7 +441,9 @@ def start_bot(
             :class:`~services.tools._tool_context.ToolExecutionContext`.
         superuser_url: The RLS-bypassing URL the cross-tenant token scan
             runs on (:mod:`bot.token_discovery`). Empty skips discovery
-            entirely, leaving only an environment token to serve.
+            entirely; an environment token then serves only if ``tenant_id``
+            is given — which the web lifespan cannot resolve without this
+            URL (D-HS-1-1).
     """
     global _bot_thread, _bot_tenant_id, _bot_database_url, _bot_superuser_url
 

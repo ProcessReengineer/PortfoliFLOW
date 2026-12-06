@@ -7,6 +7,50 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
 
 ## [Unreleased]
 
+### Added
+
+- **Start-up schema check** (roadmap #099). `portfoliflow-web`,
+  `portfoliflow irene-tick` and `portfoliflow market-data-tick` compare the
+  database's Alembic revision with the migration head the release ships.
+  On a schema that is behind, the web process does not start (exit code 3)
+  and the tick commands exit 2 before they touch a tenant; both name the
+  command to run. A schema that is ahead, an unreachable database, an
+  `alembic_version` the role cannot read, and a missing `db/` directory
+  each produce one WARNING and stop nothing. No setting turns the check
+  off, and migrations are still never run automatically. See the operator
+  handbook, §6b.
+- `GET /health` reports `schema` (`ok`, `ahead` or `unknown`) and
+  `schema_head` next to `schema_revision`.
+
+### Changed
+
+- `GET /health`: `status` is `ok` only when `schema` is `ok`. Until now it
+  was `ok` whenever a revision could be read, so an instance whose database
+  is ahead of its code now reports `degraded`. The HTTP status stays 200.
+- **Telegram bot** (roadmap #072): the environment-token dispatcher
+  (`TELEGRAM_BOT_TOKEN`) no longer starts without a tenant. When
+  `SHIRLEY_BOT_TENANT_SUBDOMAIN` does not resolve to an active tenant —
+  which includes every deployment without `DATABASE_URL_SUPERUSER` — the
+  bot logs one ERROR and the environment token serves nobody; bots of
+  tenants that store their own token start as before. Until now such a
+  dispatcher ran bound to no tenant, and a subdomain that failed to resolve
+  could keep every bot from starting.
+- `portfoliflow status` recognises a database that is ahead of the release
+  instead of listing every migration as pending.
+- **Upgrading:** from this release on, `portfoliflow-web` does not start and
+  the tick commands do not run while the database is behind the shipped
+  migration head. Stop the service, run `cd db && alembic upgrade head`,
+  start it again.
+
+### Removed
+
+- **AI service core** (ADR-0142, roadmap #072): the stored-credential path.
+  `configure`, `fetch_models`, `reset`, the status and model accessors
+  (`get_status`, `set_status`, `get_available_models`,
+  `set_available_models`, `set_model`, `get_model`), `ConnectionStatus` and
+  the `model` argument of the call methods are gone; every call takes a
+  required `llm` (`ResolvedLLM`). No runtime code used the removed path.
+
 ## [2026.11.1] — 2026-11-30
 
 ### Added

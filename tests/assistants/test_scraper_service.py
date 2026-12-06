@@ -51,8 +51,8 @@ def stub_ai_service(monkeypatch):
     calls: list[dict] = []
     responses: list[tuple[str, object]] = []
 
-    def _fake_send(self, messages, model=None, *, llm=None, **kwargs):
-        calls.append({"messages": messages, "model": model, "llm": llm, "kwargs": kwargs})
+    def _fake_send(self, messages, *, llm, **kwargs):
+        calls.append({"messages": messages, "llm": llm, "kwargs": kwargs})
         if not responses:
             raise RuntimeError("Test stub exhausted — add more entries to responses")
         kind, value = responses.pop(0)
@@ -214,9 +214,8 @@ class TestScraperServiceHappyPath:
 
         assert len(stub_ai_service["calls"]) == 1
         call = stub_ai_service["calls"][0]
-        # The resolution reaches the core as ``llm=`` — never as a bare model
-        # id against the parked singleton (ADR-0123).
-        assert call["model"] is None
+        # The resolution reaches the core as ``llm=`` — the core takes no
+        # bare model id and stores no credentials (ADR-0123, ADR-0142).
         assert call["llm"] is not None
         assert call["llm"].model == _MODEL
         assert call["llm"].api_key == "sk-test"

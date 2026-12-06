@@ -544,8 +544,9 @@ and in `/health`.
 loaded). `status` is `ok` only when `schema` is `ok`, and `degraded`
 otherwise.
 
-`portfoliflow status` shows both revisions and the pending migrations at any
-time, without starting anything.
+`portfoliflow status` shows both revisions and the pending migrations — or
+says that the database is ahead of the release — at any time, without
+starting anything.
 
 ---
 

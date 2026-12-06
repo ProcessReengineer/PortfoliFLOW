@@ -27,8 +27,9 @@ setting — skips or softens the check (D-HS-1-12). The module reads
 
 ``cli/status.py`` takes its migration helpers from here
 (:func:`alembic_script_directory`, :func:`expected_head_revision`,
-:func:`pending_revisions`) and :data:`UPGRADE_COMMAND`, so the command an
-operator is told to run is spelled once.
+:func:`pending_revisions`, :func:`migration_tree_of`), judges "ahead" with
+:func:`classify`, and prints :data:`UPGRADE_COMMAND` — so the verdict and
+the command an operator is told to run are each spelled once.
 """
 
 from __future__ import annotations

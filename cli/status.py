@@ -34,7 +34,8 @@ Exit codes:
     ``0`` — all checks passed; the deployment is healthy.
 
     ``1`` — at least one critical issue was detected (schema out of
-    date, sentinel missing, AIService not configured). The text
+    date or ahead of the release, sentinel missing, AIService not
+    configured). The text
     output flags each issue inline.
 
     ``2`` — the status check itself failed (DB unreachable, missing

@@ -8,10 +8,8 @@ control LLM responses and error injection deterministically. HTTP-layer
 correctness is covered by tests/characterization/test_ai_service_core.py.
 
 Since ADR-0123 the service takes a :class:`ResolvedLLM` rather than a model
-id, and the singleton's connection state is irrelevant to it — the fixture
-below deliberately does **not** configure the singleton, which is itself the
-regression pin: a service that reached for the parked credentials again would
-fail on an unconfigured core.
+id. Since ADR-0142 the AI core stores no credentials, so the resolution the
+service passes is the only one there is.
 
 No Qt setup — ScraperService is PyQt-free.
 """
@@ -48,8 +46,7 @@ def stub_ai_service(monkeypatch):
         ('raise', Exception). Consumed FIFO.
         RuntimeError if the queue runs dry mid-test.
 
-    The singleton is left **unconfigured** on purpose (ADR-0123): the service
-    passes ``llm=`` and must never consult the parked triple again.
+    The service passes ``llm=``; the core stores no credentials (ADR-0142).
     """
     calls: list[dict] = []
     responses: list[tuple[str, object]] = []

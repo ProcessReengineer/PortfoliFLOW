@@ -141,32 +141,6 @@ def _deterministic_llm_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CREDENTIAL_VAULT_MASTER_KEY", raising=False)
 
 
-@pytest.fixture(autouse=True)
-def _ai_core_hygiene() -> Generator[None, None, None]:
-    """Reset the process-global AIServiceCore after every web test.
-
-    The web lifespan no longer parks anything on the singleton (ADR-0132
-    retired the last consumer that needed it), but the teardown stays:
-    wiring tests still pre-pollute it deliberately, and any test that
-    configures it in-body would otherwise leak that state into a module
-    running after ``tests/web`` in the same process (order-dependent
-    flake — fires in ad-hoc combined runs such as ``pytest tests/web
-    tests/assistants``).
-
-    Teardown-only by design: resetting *before* the test would be
-    redundant (the polluters are in this package) and the wiring tests
-    construct their own pre-pollution in-body. ``reset()`` clears
-    exactly the polluted fields (credentials, model list, active model,
-    status) and leaves the ToolRegistry untouched — the default tools
-    register via the import cache and would not come back after a
-    registry wipe.
-    """
-    yield
-    from services.ai_service_core import get_ai_service_core
-
-    get_ai_service_core().reset()
-
-
 def _build_settings(*, database_url: str | None) -> WebSettings:
     return WebSettings(
         web_host="127.0.0.1",

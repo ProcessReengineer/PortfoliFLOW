@@ -43,8 +43,9 @@ Rules (ADR-0112 §5, D2):
   mis-rotated row must not take a whole deployment's bots down;
 * the environment token is *additive*: it becomes one more dispatcher for
   the tenant ``SHIRLEY_BOT_TENANT_SUBDOMAIN`` names, and only when that
-  tenant has no enabled row of its own. Scope precedence — the tenant's
-  own row wins, as everywhere else in ADR-0112 §1;
+  tenant has no enabled row of its own, and never without a resolved
+  tenant. Scope precedence — the tenant's own row wins, as everywhere else
+  in ADR-0112 §1;
 * **token changes apply on restart.** There is no rescan timer in v1;
   the admin surface and ``docs/deploy/telegram-multi-bot.md`` both say so.
 
@@ -99,15 +100,14 @@ class DiscoveredBot:
     keeps for credential payloads (ADR-0095 §4).
 
     Attributes:
-        tenant_id: The tenant this bot serves. ``None`` only for the
-            environment token when the web lifespan resolved no tenant
-            for it (no superuser URL to resolve on), where the
-            Postgres-native tools degrade gracefully anyway.
+        tenant_id: The tenant this bot serves. Every discovered bot
+            serves exactly one tenant; an environment token with no
+            tenant is not discovered at all (D-HS-1-1).
         token: The BotFather token. Never logged, never rendered.
         source: :data:`SOURCE_VAULT` or :data:`SOURCE_ENV_FALLBACK`.
     """
 
-    tenant_id: UUID | None
+    tenant_id: UUID
     token: str
     source: str
 
@@ -146,6 +146,7 @@ async def discover_bot_tokens(
             the deployment has moved fully to per-tenant tokens.
         env_tenant_id: The tenant the environment token is bound to — what
             the web lifespan resolved ``SHIRLEY_BOT_TENANT_SUBDOMAIN`` to.
+            With ``None`` the environment token adds no dispatcher.
 
     Returns:
         The discovered bots, vault entries first (ordered by tenant id so
@@ -235,11 +236,16 @@ def _env_fallback(
     one *more* dispatcher rather than switching the bot into a different
     mode — but it stands down for the tenant it is bound to as soon as
     that tenant stores its own token, which is the ordinary scope
-    precedence of ADR-0112 §1 applied to a process-level resource.
+    precedence of ADR-0112 §1 applied to a process-level resource. It is
+    never built without a tenant to bind it to (D-HS-1-1).
     """
     if not env_token.strip():
         return None
-    if env_tenant_id is not None and any(bot.tenant_id == env_tenant_id for bot in discovered):
+    if env_tenant_id is None:
+        # Never a tenant-less dispatcher (D-HS-1-1); the refusal is logged
+        # once, by :func:`bot.telegram_bot.start_bot`.
+        return None
+    if any(bot.tenant_id == env_tenant_id for bot in discovered):
         logger.info(
             "Telegram bot discovery: tenant %s carries its own bot token, so "
             "the environment TELEGRAM_BOT_TOKEN is not used.",

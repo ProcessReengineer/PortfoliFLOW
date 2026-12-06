@@ -444,6 +444,120 @@ def test_start_bot_noops_without_a_token_or_a_discovery_url(
     assert any("not starting" in r.getMessage() for r in caplog.records)
 
 
+class _RecordingInertThread:
+    """A worker-thread stand-in that records being started and never polls."""
+
+    started: bool = False
+
+    def __init__(self, *a: object, **k: object) -> None:
+        pass
+
+    def start(self) -> None:
+        self.started = True
+
+    def is_alive(self) -> bool:
+        return False
+
+    def join(self, timeout: float | None = None) -> None:
+        pass
+
+
+def _refusal_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    """Return the ERROR records of ``bot.telegram_bot`` naming the refusal."""
+    return [
+        r
+        for r in caplog.records
+        if r.name == "bot.telegram_bot"
+        and r.levelno == logging.ERROR
+        and "bound to no tenant" in r.getMessage()
+    ]
+
+
+def test_start_bot_refuses_the_environment_token_without_a_tenant(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A token with no tenant and no scan URL: one ERROR, no thread (D-HS-1-1).
+
+    Before the refusal this started a dispatcher bound to no tenant, which
+    answered whitelisted accounts with no tenant, no user and no tool
+    context on the ``.env`` key.
+    """
+    monkeypatch.setenv("TELEGRAM_BOT_ENABLED", "true")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "tok")
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://app@localhost/db")
+
+    import bot.telegram_bot as tb
+
+    monkeypatch.setattr(tb.threading, "Thread", _RecordingInertThread)
+
+    with caplog.at_level(logging.INFO, logger="bot.telegram_bot"):
+        tb.start_bot(database_url="postgresql+asyncpg://app@localhost/db")
+
+    assert tb._bot_thread is None
+    errors = [
+        r for r in caplog.records if r.name == "bot.telegram_bot" and r.levelno == logging.ERROR
+    ]
+    assert len(errors) == 1
+    assert "bound to no tenant" in errors[0].getMessage()
+    assert len([r for r in caplog.records if "not starting" in r.getMessage()]) == 1
+
+
+def test_start_bot_without_a_tenant_still_starts_discovery(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The refusal costs the environment dispatcher only, not discovery.
+
+    With a superuser URL the thread still starts, so tenants that store
+    their own token get their bots; the environment token stays unbound.
+    """
+    monkeypatch.setenv("TELEGRAM_BOT_ENABLED", "true")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "tok")
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://app@localhost/db")
+
+    import bot.telegram_bot as tb
+
+    monkeypatch.setattr(tb.threading, "Thread", _RecordingInertThread)
+
+    with caplog.at_level(logging.INFO, logger="bot.telegram_bot"):
+        tb.start_bot(
+            database_url="postgresql+asyncpg://app@localhost/db",
+            superuser_url="postgresql+asyncpg://su@localhost/db",
+        )
+
+    thread = tb._bot_thread
+    assert isinstance(thread, _RecordingInertThread)
+    assert thread.started is True
+    assert len(_refusal_records(caplog)) == 1
+    assert len([r for r in caplog.records if r.levelno == logging.ERROR]) == 1
+    assert tb._bot_tenant_id is None
+
+
+def test_env_only_yields_nothing_without_a_tenant() -> None:
+    """``_env_only`` never builds a tenant-less dispatcher (D-HS-1-1)."""
+    from uuid import uuid4
+
+    import bot.telegram_bot as tb
+    from bot.config import BotSettings
+    from bot.token_discovery import SOURCE_ENV_FALLBACK, DiscoveredBot
+
+    config = BotSettings(
+        enabled=True,
+        telegram_token="tok",
+        database_url="postgresql+asyncpg://app@localhost/db",
+    )
+
+    tb._bot_tenant_id = None
+    assert tb._env_only(config) == []
+
+    tid = uuid4()
+    tb._bot_tenant_id = tid
+    assert tb._env_only(config) == [
+        DiscoveredBot(tenant_id=tid, token="tok", source=SOURCE_ENV_FALLBACK)
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Status seam for the admin card (ADR-0112 §5)
 # ---------------------------------------------------------------------------

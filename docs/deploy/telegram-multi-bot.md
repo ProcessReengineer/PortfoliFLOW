@@ -135,7 +135,8 @@ tenant:
 | A token is revoked at BotFather | One ERROR naming the tenant; **that** dispatcher stops. Others keep polling. |
 | The network drops | One WARNING, then capped-backoff retries until it returns. |
 | A stored token will not decrypt (wrong master key) | That tenant is skipped at discovery with an ERROR naming the row id; the others start. |
-| The token scan itself fails | Logged; the process runs with whatever the environment token can serve. |
+| `TELEGRAM_BOT_TOKEN` is set but its tenant cannot be resolved (no `DATABASE_URL_SUPERUSER`, an unknown or inactive `SHIRLEY_BOT_TENANT_SUBDOMAIN`, the database unreachable at start-up) | One ERROR; the environment-token dispatcher is not started. Per-tenant bots start as usual. |
+| The token scan itself fails | Logged; the process runs with the environment-token dispatcher alone, if one is configured and its tenant resolved. |
 | Anything above | The web app is unaffected. A bot failure never blocks web start-up. |
 
 No log line, error message or template ever contains a bot token or a
@@ -149,8 +150,8 @@ Three `.env` variables survive as a transition path and will be removed:
 
 | Variable | Status |
 |---|---|
-| `TELEGRAM_BOT_TOKEN` | **Deprecated.** Spawns one *additional* dispatcher, bound to the `SHIRLEY_BOT_TENANT_SUBDOMAIN` tenant — and only while that tenant has stored no token of its own (its own row wins). |
-| `SHIRLEY_BOT_TENANT_SUBDOMAIN` | **Deprecated.** Binds the variable above and nothing else. Ignored when it is empty. Logs one WARNING at start-up when it is actually used. |
+| `TELEGRAM_BOT_TOKEN` | **Deprecated.** Spawns one *additional* dispatcher, bound to the `SHIRLEY_BOT_TENANT_SUBDOMAIN` tenant — and only while that tenant has stored no token of its own (its own row wins). Never starts without a tenant: if the subdomain below does not resolve, this dispatcher is refused with one ERROR at start-up. |
+| `SHIRLEY_BOT_TENANT_SUBDOMAIN` | **Deprecated.** Binds the variable above and nothing else. Ignored when it is empty. Logs one WARNING at start-up when it is actually used. If it names no active tenant, the environment-token dispatcher is not started. |
 | `TELEGRAM_ALLOWED_USER_IDS` | **Deprecated.** Admits a Telegram *account* on the environment-token dispatcher only, with **no** user identity — so user-scope settings do not apply to those turns. Logs one WARNING at start-up and one when it first admits a turn. |
 
 `TELEGRAM_BOT_ENABLED` is **not** deprecated: it remains the master switch

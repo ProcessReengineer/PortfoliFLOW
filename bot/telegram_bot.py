@@ -95,10 +95,12 @@ RLS-bypass and the ``tenants`` table is unreadable without a tenant
 context. The web lifespan hands :func:`start_bot` the app-role database
 URL, the superuser URL discovery scans on, and the tenant id it resolved
 for the deprecated ``SHIRLEY_BOT_TENANT_SUBDOMAIN`` — which now binds the
-environment-token dispatcher alone. Without a superuser URL the lifespan
-resolves no tenant and injects no scan URL: discovery is skipped, and the
-Postgres-native tools degrade gracefully. All three are unset only when
-:func:`start_bot` is called with no arguments, which only tests do.
+environment-token dispatcher alone. That dispatcher never starts without
+a tenant: when the lifespan resolved none (no superuser URL, an unknown or
+inactive subdomain, the database unreachable at start), :func:`start_bot`
+refuses it with one ERROR line and starts only what discovery finds —
+nothing at all without a superuser URL to scan on. All three are unset only
+when :func:`start_bot` is called with no arguments, which only tests do.
 """
 
 from __future__ import annotations
@@ -216,10 +218,10 @@ _BOT_RETRY_BACKOFF_MAX: float = 60.0  # cap
 # Since ADR-0112 §5 this is *one* dispatcher's identity, not the process's:
 # every vault-discovered bot carries its own tenant on its
 # :class:`_BotBinding`. What is left here is exactly the transition
-# dispatcher's binding. It stays unset when the lifespan injects no tenant
-# (no environment token, or no superuser URL to resolve it on) and when tests
-# call ``start_bot()`` with no arguments; the Postgres-native tools then
-# degrade gracefully. Reset by :func:`stop_bot`.
+# dispatcher's binding. It stays unset when the lifespan injected no tenant
+# and when tests call ``start_bot()`` with no arguments; no
+# environment-token dispatcher exists then (D-HS-1-1). Reset by
+# :func:`stop_bot`.
 _bot_tenant_id: UUID | None = None
 _bot_database_url: str = ""
 
@@ -338,8 +340,9 @@ class _BotBinding:
     Attributes:
         tenant_id: The tenant this dispatcher serves. Scopes the pairing
             lookup, the credential resolution, the tool context and the
-            conversation history. ``None`` only for the environment-token
-            dispatcher when the lifespan injected no tenant for it.
+            conversation history. ``None`` only on the binding the
+            handler-level tests build through :func:`_default_binding`; no
+            registered dispatcher carries it.
         source: ``"vault"`` for a tenant's own stored token,
             ``"env-fallback"`` for the deprecated ``TELEGRAM_BOT_TOKEN``
             dispatcher — the only one where the legacy whitelist still
@@ -424,11 +427,10 @@ def start_bot(
         tenant_id: The tenant the **environment token** is bound to,
             resolved from the deprecated ``SHIRLEY_BOT_TENANT_SUBDOMAIN``
             and injected by the web lifespan (ADR-0063). ``None`` when the
-            lifespan resolved none (no environment token, or no superuser
-            URL to resolve it on), where the Postgres-native tools then
-            degrade gracefully (no tenant context, "data unavailable").
-            Tenants whose own token discovery finds carry their own id and
-            never consult this one.
+            lifespan resolved none; the environment-token dispatcher is
+            then refused with one ERROR line (D-HS-1-1). Tenants whose own
+            token discovery finds carry their own id and never consult
+            this one.
         database_url: The ``portfoliflow_app`` (RLS-scoped) asyncpg URL the
             tools build a short-lived engine from, and the bot's own
             engine opens tenant contexts on. Unset when no
@@ -450,13 +452,29 @@ def start_bot(
         logger.warning("Telegram bot already running; start_bot() ignored.")
         return
 
-    if not config.telegram_token and not superuser_url:
-        # Nothing to discover and nothing to fall back on: the deployment
-        # simply has no bot. Not an error — a token-less enabled flag is
-        # the natural state of a fresh install (ADR-0112 §5, D3).
+    env_token_set = bool(config.telegram_token.strip())
+    if env_token_set and tenant_id is None:
+        # The environment token is bound to a tenant or to nothing: a
+        # tenant-less dispatcher would answer with no tenant, no user and
+        # no tool context on the ``.env`` key (D-HS-1-1). Refuse it and
+        # carry on — discovery may still have per-tenant bots to start.
+        logger.error(
+            "Telegram bot: TELEGRAM_BOT_TOKEN is set but bound to no tenant — "
+            "SHIRLEY_BOT_TENANT_SUBDOMAIN did not resolve to an active tenant, "
+            "so the environment-token dispatcher is not started. Bots of "
+            "tenants that store their own token are unaffected."
+        )
+
+    env_token_usable = env_token_set and tenant_id is not None
+    if not env_token_usable and not superuser_url:
+        # Nothing to discover and nothing usable to fall back on: the
+        # deployment simply has no bot. Not an error in itself — a
+        # token-less enabled flag is the natural state of a fresh install
+        # (ADR-0112 §5, D3).
         logger.info(
-            "Telegram bot enabled but no token is configured and no "
-            "superuser URL was injected to discover one; not starting."
+            "Telegram bot enabled but no usable environment token is "
+            "configured and no superuser URL was injected to discover one; "
+            "not starting."
         )
         return
 
@@ -596,8 +614,8 @@ def bot_status(tenant_id: UUID | None) -> BotStatus:
 
     Args:
         tenant_id: The tenant to answer :attr:`BotStatus.tenant_served`
-            for — the session's tenant on the web surface. ``None`` asks
-            about the environment-token dispatcher bound to no tenant.
+            for — the session's tenant on the web surface. ``None`` is
+            never served: no dispatcher registers without a tenant.
 
     Returns:
         The :class:`BotStatus` triple for that tenant.
@@ -853,12 +871,17 @@ async def _discover_bots(config: BotSettings) -> list[DiscoveredBot]:
 
 
 def _env_only(config: BotSettings) -> list[DiscoveredBot]:
-    """Return the environment token as the sole dispatcher, or nothing."""
-    if not config.telegram_token.strip():
+    """Return the environment token as the sole dispatcher, or nothing.
+
+    Nothing as well when no tenant is bound to the token: the refusal is
+    logged once by :func:`start_bot` (D-HS-1-1), so this stays silent.
+    """
+    tenant_id = _bot_tenant_id
+    if not config.telegram_token.strip() or tenant_id is None:
         return []
     return [
         DiscoveredBot(
-            tenant_id=_bot_tenant_id,
+            tenant_id=tenant_id,
             token=config.telegram_token.strip(),
             source=SOURCE_ENV_FALLBACK,
         )
@@ -2170,10 +2193,10 @@ async def _resolve_bot_llm(
     §4b left this axis empty and F5 fills it. A whitelist-admitted turn still
     resolves tenant-then-environment.
 
-    Without an engine or a tenant id (no database URL injected, or an
-    environment token bound to no tenant) the resolver is built without a
-    session and the environment is the only source — the
-    same graceful degradation the Postgres-native tools take.
+    Without an engine or a tenant id (no database URL injected, or the
+    tenant-less binding a handler-level test builds) the resolver is built
+    without a session and the environment is the only source — the same
+    graceful degradation the Postgres-native tools take.
 
     Args:
         config: The validated bot configuration, for the ``base_url``

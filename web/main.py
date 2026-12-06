@@ -48,6 +48,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import uvicorn
 from fastapi import FastAPI, Request, Response
@@ -62,7 +63,11 @@ from bot.config import get_bot_config
 from core.logging_setup import configure_logging
 from services.ai_service_core import get_ai_service_core
 from services.auth.local_password import LocalPasswordAuthBackend
-from services.tenant_resolution import SubdomainTenantResolver
+from services.tenant_resolution import (
+    SubdomainTenantResolver,
+    TenantResolutionError,
+    TenantResolver,
+)
 from web.icons import pf_icon
 from web.routes.areas import router as areas_router
 from web.routes.benchmarks_attribution import (
@@ -154,6 +159,52 @@ async def _read_schema_revision(database_url: str | None) -> str | None:
         return None
 
 
+async def _resolve_env_bot_tenant(resolver: TenantResolver | None, subdomain: str) -> UUID | None:
+    """Resolve the tenant the deprecated environment bot token is bound to.
+
+    Never raises: a subdomain that does not resolve costs the
+    environment-token dispatcher only, never the per-tenant bots discovery
+    starts (D-HS-1-1). Each failure is one WARNING naming the cause;
+    :func:`bot.telegram_bot.start_bot` logs the one ERROR that names the
+    consequence.
+
+    Args:
+        resolver: The lifespan's tenant resolver, or ``None`` when the audit
+            engine is missing.
+        subdomain: ``SHIRLEY_BOT_TENANT_SUBDOMAIN``.
+
+    Returns:
+        The active tenant's id, or ``None`` when it cannot be resolved.
+    """
+    if resolver is None:
+        _LOG.warning(
+            "Telegram bot: the tenant resolver is unavailable (audit engine "
+            "missing), so SHIRLEY_BOT_TENANT_SUBDOMAIN (%r) cannot be resolved.",
+            subdomain,
+        )
+        return None
+    try:
+        tenant_id = await resolver.resolve(host=f"{subdomain}.localhost")
+    except TenantResolutionError as exc:
+        _LOG.warning(
+            "Telegram bot: SHIRLEY_BOT_TENANT_SUBDOMAIN (%r) names no active tenant (%s).",
+            subdomain,
+            exc,
+        )
+        return None
+    except Exception as exc:  # noqa: BLE001 - a bot binding must never block web start
+        # The type only, never the text: a connection error may carry the
+        # host, the port or the role it tried.
+        _LOG.warning(
+            "Telegram bot: resolving SHIRLEY_BOT_TENANT_SUBDOMAIN (%r) failed (%s).",
+            subdomain,
+            type(exc).__name__,
+        )
+        return None
+    _LOG.info("Telegram bot: resolved tenant %r -> %s", subdomain, tenant_id)
+    return tenant_id
+
+
 def create_app(settings: WebSettings | None = None) -> FastAPI:
     """Build a configured FastAPI application."""
     resolved_settings = settings if settings is not None else get_web_settings()
@@ -235,7 +286,9 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
         # ``SHIRLEY_BOT_TENANT_SUBDOMAIN`` binds only the additive
         # environment-token dispatcher — resolved here because the bot has
         # no RLS-bypass and the ``tenants`` table is unreadable without a
-        # tenant context. A bot failure must never block web startup.
+        # tenant context. A subdomain that does not resolve costs the
+        # environment-token dispatcher only: the per-tenant bots still start
+        # (D-HS-1-1). A bot failure must never block web startup.
         #
         # Single-worker only, and now load-bearing N times over: each bot
         # polls Telegram via ``getUpdates``, Telegram allows exactly one
@@ -259,22 +312,9 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
                         "Admin → Providers & Credentials instead.",
                         bot_cfg.tenant_subdomain,
                     )
-                    if app.state.tenant_resolver is None:
-                        _LOG.error(
-                            "Telegram bot: the tenant resolver is unavailable "
-                            "(audit engine missing), so the environment token "
-                            "cannot be bound to a tenant; starting the "
-                            "discovered per-tenant bots only."
-                        )
-                    else:
-                        bot_tenant_id = await app.state.tenant_resolver.resolve(
-                            host=f"{bot_cfg.tenant_subdomain}.localhost"
-                        )
-                        _LOG.info(
-                            "Telegram bot: resolved tenant %r -> %s",
-                            bot_cfg.tenant_subdomain,
-                            bot_tenant_id,
-                        )
+                    bot_tenant_id = await _resolve_env_bot_tenant(
+                        app.state.tenant_resolver, bot_cfg.tenant_subdomain
+                    )
                 telegram_bot.start_bot(
                     tenant_id=bot_tenant_id,
                     database_url=resolved_settings.database_url or "",

@@ -290,6 +290,33 @@ async def test_a_disabled_tenant_falls_back_to_the_env_token(master_key: str) ->
     ]
 
 
+async def test_the_env_token_without_a_tenant_adds_no_dispatcher(master_key: str) -> None:
+    """An environment token bound to no tenant is not discovered (D-HS-1-1).
+
+    Every discovered bot serves exactly one tenant, and the tenants that
+    store their own token start regardless.
+    """
+    assert (
+        await discover_bot_tokens(  # type: ignore[arg-type]
+            _FakeEngine([]),
+            env_token="env-token",
+            env_tenant_id=None,
+        )
+        == []
+    )
+
+    cipher = VaultCipher(master_key)
+    engine = _FakeEngine([_token_row(_TENANT_A, cipher.encrypt("token-a"))])
+
+    discovered = await discover_bot_tokens(  # type: ignore[arg-type]
+        engine,
+        env_token="env-token",
+        env_tenant_id=None,
+    )
+
+    assert discovered == [DiscoveredBot(tenant_id=_TENANT_A, token="token-a", source=SOURCE_VAULT)]
+
+
 async def test_no_rows_and_no_env_token_discovers_nothing(master_key: str) -> None:
     assert await discover_bot_tokens(_FakeEngine([])) == []  # type: ignore[arg-type]
 

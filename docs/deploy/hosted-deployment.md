@@ -235,11 +235,16 @@ never on the command line:
 
 ```bash
 read -rs OWNER_PW && printf '%s\n' "$OWNER_PW" | \
-  sudo portfoliflow-admin portfoliflow bootstrap --email owner@example.com --password-stdin
+  sudo portfoliflow-admin env SUPER_ADMIN_EMAIL= portfoliflow bootstrap --email owner@example.com --password-stdin
 read -rs ADMIN_PW && printf '%s\n' "$ADMIN_PW" | \
   sudo portfoliflow-admin portfoliflow create-super-admin --email "<SUPER_ADMIN_EMAIL>" --password-stdin
 unset OWNER_PW ADMIN_PW
 ```
+
+Bootstrap runs with `SUPER_ADMIN_EMAIL` emptied for that one command:
+`.env` names the super-admin's address for `create-tenant`, and bootstrap
+refuses to run when it finds the address without `SUPER_ADMIN_PASSWORD`.
+The super-admin is created by the second command instead.
 
 ## 8. The web process
 
@@ -473,7 +478,8 @@ migrated the database, the older code now runs on a newer schema: it starts,
 logs one WARNING and reports `"schema": "ahead"` and `"status": "degraded"`
 on `/health` — and it may fail on tables that changed. The safe way back
 across a migration is the dump taken before the upgrade, restored as in
-section 10. There is no supported downgrade migration.
+section 10. The migrations ship downgrades (ADR-0034), but running one on a
+hosted instance is not a supported operator procedure.
 
 ## 14. Adding a tenant
 

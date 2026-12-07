@@ -26,6 +26,11 @@ responsible for. Subcommands:
   the system tenant (ADR-0064 §3).
 - ``portfoliflow create-user`` — create a user in a target tenant
   with the given roles.
+- ``portfoliflow create-platform-role`` — create the platform database
+  role ``portfoliflow_platform`` or align an existing one with ADR-0143
+  (attributes, membership in the application role, password);
+  idempotent, the password from ``--password-stdin`` or
+  ``PLATFORM_DB_PASSWORD``.
 - ``portfoliflow inspect-tenant`` — read-only emergency diagnostic
   for a target tenant. Mandatory ``--reason``; every invocation is
   audited platform-side and mirrored into the tenant (ADR-0064 §3).
@@ -53,10 +58,12 @@ responsible for. Subcommands:
   under ``DATA_DIR`` and print its provenance; exit 5 when no usable
   cache exists (SB-3b).
 
-The CLI connects to Postgres as the **superuser** (the only code path
-in PortfoliFLOW permitted to do so — see ADR-0040 §2). Application
-code (FastAPI web app, Telegram bot) always connects as the
-unprivileged ``portfoliflow_app`` role.
+The CLI connects to Postgres as the **superuser** because it does what
+needs one: bootstrap, cross-tenant provisioning, role management. The
+web process no longer does: it reaches its enumerated cross-tenant
+paths as ``portfoliflow_platform`` through ``DATABASE_URL_PLATFORM`` and
+falls back to the superuser URL only when that variable is unset
+(ADR-0143, which amends ADR-0040 §2).
 """
 
 from __future__ import annotations
@@ -71,6 +78,7 @@ from cli.directory import directory_refresh_command, directory_status_command
 from cli.inspect_tenant import inspect_tenant_command
 from cli.irene_tick import irene_tick_command
 from cli.market_data_tick import market_data_tick_command
+from cli.platform_role import create_platform_role_command
 from cli.reset_dev import reset_dev_command
 from cli.seed_watchpoints import seed_watchpoints_command
 from cli.status import status_command
@@ -90,6 +98,7 @@ app.command(name="status")(status_command)
 app.command(name="create-tenant")(create_tenant_command)
 app.command(name="create-super-admin")(create_super_admin_command)
 app.command(name="create-user")(create_user_command)
+app.command(name="create-platform-role")(create_platform_role_command)
 app.command(name="inspect-tenant")(inspect_tenant_command)
 app.command(name="irene-tick")(irene_tick_command)
 app.command(name="market-data-tick")(market_data_tick_command)

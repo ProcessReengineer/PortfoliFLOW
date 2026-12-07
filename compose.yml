@@ -25,6 +25,9 @@ services:
       # Consumed by db/init/01-create-app-role.sh on FIRST container start
       # only (ADR-0124 §1.2). Must match the password inside DATABASE_URL.
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:-app_dev_password_change_me}
+      # Consumed by the init script on first start only; empty means the
+      # platform role is not created (ADR-0143).
+      PLATFORM_DB_PASSWORD: ${PLATFORM_DB_PASSWORD:-}
     ports:
       # Bind to loopback only — never expose to the LAN by accident.
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"

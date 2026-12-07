@@ -19,6 +19,7 @@ All values are read from environment variables / ``.env`` via
 from __future__ import annotations
 
 from pathlib import Path
+from typing import NamedTuple
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -34,6 +35,13 @@ _MAX_TICK_INTERVAL_SECONDS = 3600
 # its own ``LOG_LEVEL`` against — one spelling of the knob across both
 # entry points, so an operator who sets it once gets it everywhere.
 _VALID_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
+
+
+class PrivilegedDatabaseUrl(NamedTuple):
+    """The URL the web process builds its RLS-bypassing engine from."""
+
+    url: str | None
+    variable: str | None  # "DATABASE_URL_PLATFORM", "DATABASE_URL_SUPERUSER" or None
 
 
 class WebSettings(BaseSettings):
@@ -64,15 +72,18 @@ class WebSettings(BaseSettings):
     # web lifespan can build the engine without re-reading os.environ.
     database_url: str | None = None
 
-    # The superuser (RLS-bypassing) connection URL. Every consumer is
-    # enumerated and pinned by the regression guard
-    # ``tests/regression/test_audit_engine_only_writes_login_audit.py``:
-    # ``login_audit`` writes, the pre-tenant session resolve, the
-    # subdomain lookup, the cross-tenant Telegram bot-token scan since
-    # ADR-0112 §5 (which the lifespan injects into ``start_bot`` rather
-    # than performing itself), and — since ADR-0117 §3 — the built-in tick
-    # scheduler's cross-tenant due reads. The asymmetry is deliberate (see
-    # ``services/auth/local_password.py``).
+    # The two URLs the web process may build its RLS-bypassing engine from
+    # (``app.state.audit_engine``). ``database_url_platform``
+    # (``DATABASE_URL_PLATFORM``) names the role ``portfoliflow_platform`` —
+    # RLS bypass and nothing else (ADR-0143) — and is what the privileged
+    # engine is built from. ``database_url_superuser``
+    # (``DATABASE_URL_SUPERUSER``) is the fallback when it is unset, so an
+    # installer-made or existing installation behaves as before. Only
+    # :meth:`privileged_database_url` knows that order. The six consumers of
+    # the engine are enumerated in ``web/main.py`` and pinned by the
+    # regression guard
+    # ``tests/regression/test_audit_engine_only_writes_login_audit.py``.
+    database_url_platform: str | None = None
     database_url_superuser: str | None = None
 
     # When True (production), session and CSRF cookies are marked
@@ -221,6 +232,23 @@ class WebSettings(BaseSettings):
             The stripped identifier, or ``"dev"`` when it is blank.
         """
         return value.strip() or "dev"
+
+    def privileged_database_url(self) -> PrivilegedDatabaseUrl:
+        """Resolve "platform, else superuser" (ADR-0143 clause 2).
+
+        A blank or whitespace-only value counts as unset.
+
+        Returns:
+            The URL the privileged engine is built from and the name of the
+            variable it came from; both ``None`` when neither is set.
+        """
+        platform_url = (self.database_url_platform or "").strip()
+        if platform_url:
+            return PrivilegedDatabaseUrl(platform_url, "DATABASE_URL_PLATFORM")
+        superuser_url = (self.database_url_superuser or "").strip()
+        if superuser_url:
+            return PrivilegedDatabaseUrl(superuser_url, "DATABASE_URL_SUPERUSER")
+        return PrivilegedDatabaseUrl(None, None)
 
 
 def get_web_settings() -> WebSettings:

@@ -3,12 +3,15 @@
 
 """Regression: audit engine usage is limited to the sanctioned paths.
 
-The audit engine (bound to the Postgres superuser via
-``DATABASE_URL_SUPERUSER``) bypasses RLS by construction; ADR-0036 §1c
-introduced it solely so ``login_audit`` inserts can happen even when
-no trusted ``app.tenant_id`` exists yet. ADR-0063 §4 extended the
-sanctioned usage to two further paths, ADR-0064 §1 added a third,
-ADR-0112 §5 a fourth, and ADR-0117 §3 a fifth:
+The audit engine — bound to the platform role ``portfoliflow_platform``
+through ``DATABASE_URL_PLATFORM``, or to the Postgres superuser through
+``DATABASE_URL_SUPERUSER`` as a fallback when that variable is unset
+(ADR-0143) — bypasses RLS by construction; ADR-0036 §1c introduced it
+solely so ``login_audit`` inserts can happen even when no trusted
+``app.tenant_id`` exists yet. ADR-0063 §4 extended the sanctioned usage
+to two further paths, ADR-0064 §1 added the super-admin surface,
+ADR-0112 §5 the token scan, ADR-0117 §3 the tick scheduler; ADR-0143
+clause 3 numbers all six:
 
 1. ``services/auth/local_password.py`` — ``login_audit`` writes only.
 2. ``web/auth.py::get_optional_session`` — the pre-tenant
@@ -37,11 +40,18 @@ ADR-0112 §5 a fourth, and ADR-0117 §3 a fifth:
    third due read of the same shape — the tenant enumeration on
    ``irene_schedule`` behind ``find_case_tick_tenants`` — and reads and
    lifts cases only inside ``tenant_context``.
+6. ``web/routes/super_admin.py`` → ``services/super_admin/operations.py``
+   — the super-admin surface (ADR-0064 §1): ``tenants``, ``users``,
+   ``sessions``, ``super_admin_audit`` and a read of ``login_audit``,
+   each in one transaction the route opens on the engine; the seed step
+   hands the engine to ``seed_tenant_defaults``, which uses it only
+   inside ``tenant_context``.
 
 This guard parses each file structurally and asserts the engine
-touches only the table named for that path. The test does NOT cover
-the ``super_admin_audit`` write path; that comes with ADR-0064's
-``super_admin_audit`` table landing (migration b013).
+touches only the table named for that path. Path 6 completes what
+ADR-0064 §1 announced and ADR-0143 clause 7 requires: the guard covers
+all six paths. Its SQL is collected from the string argument of every
+``text(…)`` call with :mod:`ast`, so prose cannot satisfy or trip it.
 
 Paths 1–4 parse with regular expressions because their invariant is
 about SQL *text*: which table name appears inside an engine block.
@@ -515,3 +525,266 @@ def test_tick_runner_due_read_blocks_touch_no_domain_table() -> None:
                 "read is read-only; every write belongs inside "
                 f"`tenant_context` (ADR-0117 §3):\n{block}"
             )
+
+
+# ---------------------------------------------------------------------------
+# Path 6: web/routes/super_admin.py → services/super_admin/operations.py —
+# the super-admin surface (ADR-0064 §1, ADR-0143 clauses 3 and 7)
+# ---------------------------------------------------------------------------
+
+
+_SUPER_ADMIN_ROUTE_SRC = _read("web", "routes", "super_admin.py")
+_SUPER_ADMIN_OPS_SRC = _read("services", "super_admin", "operations.py")
+_WATCHPOINT_SEEDING_SRC = _read("services", "watch_desk", "seeding.py")
+
+# The tables the operations may name. ``login_audit`` is read only (the
+# super-admin list's "last login" column).
+_SUPER_ADMIN_OPS_TABLES: frozenset[str] = frozenset(
+    {"tenants", "users", "sessions", "super_admin_audit", "login_audit"}
+)
+
+# Conservative, in the style of paths 1–5: tenant data the super-admin
+# surface has no business naming in its own SQL. The seed step reaches
+# tenant tables only through ``tenant_context`` (G6-d), never here.
+_SUPER_ADMIN_OPS_FORBIDDEN: frozenset[str] = frozenset(
+    {
+        "audit_log",
+        "data_store_entries",
+        "scoped_settings",
+        "investments",
+        "investment_navs",
+        "investment_cashflows",
+        "watchpoints",
+        "cases",
+        "irene_finding",
+    }
+)
+
+_TABLE_REFERENCE = re.compile(
+    r"\b(DELETE\s+FROM|FROM|JOIN|INTO|UPDATE)\s+([A-Za-z_][A-Za-z0-9_]*)",
+    re.IGNORECASE,
+)
+
+
+def _sql_texts(tree: ast.Module, module: str) -> list[str]:
+    """The string argument of every ``text(…)`` call; a non-literal fails."""
+    texts: list[str] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "text"
+        ):
+            assert node.args, f"{module}: `text()` without an argument at line {node.lineno}."
+            argument = node.args[0]
+            assert isinstance(argument, ast.Constant) and isinstance(argument.value, str), (
+                f"{module}: `text(...)` at line {node.lineno} is not given a string "
+                "literal. The privileged surface must be readable from the source; "
+                "build no SQL at runtime here."
+            )
+            texts.append(argument.value)
+    return texts
+
+
+def _table_references(sql: str) -> list[tuple[str, str]]:
+    """``(keyword, table)`` pairs: the name after FROM, JOIN, INTO, UPDATE, DELETE FROM."""
+    return [
+        (" ".join(keyword.upper().split()), table.lower())
+        for keyword, table in _TABLE_REFERENCE.findall(sql)
+    ]
+
+
+def _function(tree: ast.Module, name: str) -> ast.FunctionDef | ast.AsyncFunctionDef:
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+            return node
+    raise AssertionError(f"Function {name!r} not found — update this regression guard.")
+
+
+def _as_module(node: ast.stmt) -> ast.Module:
+    """Wrap one function so the module-level helpers above can walk it."""
+    return ast.Module(body=[node], type_ignores=[])
+
+
+def _first_positional_ids(tree: ast.AST, callees: frozenset[str]) -> set[int]:
+    """Node ids of the first positional argument passed to the named callables."""
+    return {
+        id(node.args[0])
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in callees
+        and node.args
+    }
+
+
+def _is_audit_engine_read(node: ast.AST) -> bool:
+    """``….state.audit_engine`` or ``getattr(….state, "audit_engine", …)``."""
+    if (
+        isinstance(node, ast.Attribute)
+        and node.attr == "audit_engine"
+        and isinstance(node.value, ast.Attribute)
+        and node.value.attr == "state"
+    ):
+        return True
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "getattr"
+        and len(node.args) >= 2
+        and isinstance(node.args[0], ast.Attribute)
+        and node.args[0].attr == "state"
+        and isinstance(node.args[1], ast.Constant)
+        and node.args[1].value == "audit_engine"
+    )
+
+
+def test_super_admin_route_takes_the_engine_at_two_sites_only() -> None:
+    """G6-a: ``_audit_conn`` opens the transaction; the seed step gets the engine.
+
+    Inside ``_audit_conn`` the name ``engine`` is only tested against
+    ``None`` and turned into ``engine.begin()``; outside it, ``engine`` is
+    only handed to ``seed_tenant_defaults`` as its first argument.
+    """
+    tree = ast.parse(_SUPER_ADMIN_ROUTE_SRC)
+
+    sites = [node for node in ast.walk(tree) if _is_audit_engine_read(node)]
+    assert len(sites) == 2, (
+        "web/routes/super_admin.py should take the audit engine from the app "
+        f"state at exactly two sites (_audit_conn and the seed step); found "
+        f"{len(sites)} at lines {[n.lineno for n in sites]}."
+    )
+
+    audit_conn = _function(tree, "_audit_conn")
+    inside: set[int] = set()
+    for node in ast.walk(audit_conn):
+        if (
+            isinstance(node, ast.Compare)
+            and isinstance(node.left, ast.Name)
+            and node.left.id == "engine"
+            and [type(op) for op in node.ops] == [ast.Is]
+        ):
+            assert isinstance(node.comparators[0], ast.Constant)
+            assert node.comparators[0].value is None
+            inside.add(id(node.left))
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "engine"
+        ):
+            assert node.func.attr == "begin", (
+                f"_audit_conn calls `engine.{node.func.attr}()` at line {node.lineno}; "
+                "only `engine.begin()` is sanctioned."
+            )
+            inside.add(id(node.func.value))
+    audit_conn_uses = _loaded_names(_as_module(audit_conn), "engine")
+    assert audit_conn_uses, "_audit_conn no longer uses `engine` — update this guard."
+    for node in audit_conn_uses:
+        assert id(node) in inside, (
+            f"_audit_conn uses `engine` at line {node.lineno} other than in the "
+            "`is None` test or as `engine.begin()`."
+        )
+
+    in_audit_conn = {id(node) for node in ast.walk(audit_conn)}
+    seed_sink = _first_positional_ids(tree, frozenset({"seed_tenant_defaults"}))
+    outside = [n for n in _loaded_names(tree, "engine") if id(n) not in in_audit_conn]
+    assert outside, "The seed step no longer receives the engine — update this guard."
+    for node in outside:
+        assert id(node) in seed_sink, (
+            f"web/routes/super_admin.py uses `engine` at line {node.lineno} outside "
+            "_audit_conn for something other than the first argument of "
+            "seed_tenant_defaults."
+        )
+
+
+def test_super_admin_route_sql_only_reads_users() -> None:
+    """G6-b: the route's own SQL names ``users`` and nothing else, and writes nothing."""
+    texts = _sql_texts(ast.parse(_SUPER_ADMIN_ROUTE_SRC), "web/routes/super_admin.py")
+    assert texts, "No `text(...)` call in web/routes/super_admin.py — update this guard."
+
+    tables = {table for sql in texts for _, table in _table_references(sql)}
+    assert tables == {"users"}, f"The route's SQL names {sorted(tables)}; only `users`."
+    for sql in texts:
+        for statement in ("INSERT", "UPDATE", "DELETE"):
+            assert not re.search(rf"\b{statement}\b", sql, re.IGNORECASE), (
+                f"web/routes/super_admin.py issues {statement} itself; every write "
+                f"belongs in services/super_admin/operations.py:\n{sql}"
+            )
+
+
+def test_super_admin_operations_sql_stays_on_its_tables() -> None:
+    """G6-c: the operations' SQL names only the five tables of ADR-0143 clause 3.
+
+    ``login_audit`` appears only after ``FROM`` — a read — and none of the
+    forbidden tenant-data tables appears anywhere in a SQL text.
+    """
+    texts = _sql_texts(ast.parse(_SUPER_ADMIN_OPS_SRC), "services/super_admin/operations.py")
+    assert len(texts) >= 20, (
+        f"Only {len(texts)} `text(...)` calls in services/super_admin/operations.py — "
+        "the module's shape changed; update this regression guard."
+    )
+
+    references = [ref for sql in texts for ref in _table_references(sql)]
+    tables = {table for _, table in references}
+    assert tables <= _SUPER_ADMIN_OPS_TABLES, (
+        "services/super_admin/operations.py names tables outside the super-admin "
+        f"surface: {sorted(tables - _SUPER_ADMIN_OPS_TABLES)}."
+    )
+    assert "login_audit" in tables, "The login_audit read is gone — update this guard."
+    login_audit_keywords = {keyword for keyword, table in references if table == "login_audit"}
+    assert login_audit_keywords == {"FROM"}, (
+        "login_audit is read-only on the super-admin surface; found it after "
+        f"{sorted(login_audit_keywords)}."
+    )
+    for sql in texts:
+        for forbidden in _SUPER_ADMIN_OPS_FORBIDDEN:
+            assert not re.search(rf"\b{re.escape(forbidden)}\b", sql, re.IGNORECASE), (
+                f"Super-admin SQL names forbidden table {forbidden!r}:\n{sql}"
+            )
+
+
+def test_seed_step_uses_the_engine_only_through_tenant_context() -> None:
+    """G6-d: the seed step hands the engine to ``tenant_context`` and the installer only.
+
+    In ``seed_tenant_defaults`` every use of ``engine`` is the first argument
+    of ``tenant_context`` or of ``install_default_watchpoints_for_tenant``;
+    no ``engine.<attribute>`` occurs anywhere in ``operations.py``; and the
+    watchpoint installer itself uses its engine only through
+    ``tenant_context`` (preflight U1 counted no direct use).
+    """
+    ops = ast.parse(_SUPER_ADMIN_OPS_SRC)
+    for node in ast.walk(ops):
+        if (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "engine"
+        ):
+            raise AssertionError(
+                f"services/super_admin/operations.py uses `engine.{node.attr}` at line "
+                f"{node.lineno}; the RLS-bypassing engine is only ever handed on."
+            )
+
+    seed = _function(ops, "seed_tenant_defaults")
+    sinks = _first_positional_ids(
+        seed, frozenset({"tenant_context", "install_default_watchpoints_for_tenant"})
+    )
+    uses = _loaded_names(_as_module(seed), "engine")
+    assert len(uses) >= 2, "seed_tenant_defaults no longer uses `engine` — update this guard."
+    for node in uses:
+        assert id(node) in sinks, (
+            f"seed_tenant_defaults uses `engine` at line {node.lineno} other than as "
+            "the first argument of tenant_context or install_default_watchpoints_for_tenant."
+        )
+
+    seeding = ast.parse(_WATCHPOINT_SEEDING_SRC)
+    installer = _function(seeding, "install_default_watchpoints_for_tenant")
+    tenant_scoped = _first_positional_ids(installer, frozenset({"tenant_context"}))
+    installer_uses = _loaded_names(_as_module(installer), "engine")
+    assert installer_uses, "install_default_watchpoints_for_tenant no longer uses `engine`."
+    for node in installer_uses:
+        assert id(node) in tenant_scoped, (
+            "services/watch_desk/seeding.py: install_default_watchpoints_for_tenant uses "
+            f"`engine` at line {node.lineno} other than as the first argument of "
+            "tenant_context."
+        )

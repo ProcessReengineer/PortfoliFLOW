@@ -25,6 +25,9 @@
 # Since ADR-0124 §1.2 the password and the database name are read from
 # the container environment (APP_DB_PASSWORD, POSTGRES_DB), so
 # overriding the default no longer requires editing this tracked file.
+#
+# The script also creates the platform role portfoliflow_platform when
+# PLATFORM_DB_PASSWORD is set (ADR-0143); see the second block below.
 
 set -e
 
@@ -44,3 +47,27 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-S
 	ALTER DEFAULT PRIVILEGES IN SCHEMA public
 	  GRANT USAGE, SELECT ON SEQUENCES TO portfoliflow_app;
 SQL
+
+# The platform role (ADR-0143) — the role the web process uses for its
+# enumerated cross-tenant paths instead of the superuser. It can do what
+# portfoliflow_app can do (membership, with the inherit and the set
+# option) plus address rows across tenants (BYPASSRLS); it owns nothing
+# and receives no grant of its own.
+#
+# Created only when PLATFORM_DB_PASSWORD is set. A login role with
+# BYPASSRLS gets no default password, so an installation that never asked
+# for the role does not have it. An existing database gets the role from
+# `portfoliflow create-platform-role` instead — this script runs on a
+# fresh data directory only.
+#
+# The password reaches SQL as a psql variable (:'platform_password' is
+# psql's literal quoting), never through shell interpolation, and the
+# heredoc is quoted so the shell expands nothing inside it.
+if [ -n "${PLATFORM_DB_PASSWORD:-}" ]; then
+	psql -v ON_ERROR_STOP=1 -v platform_password="$PLATFORM_DB_PASSWORD" \
+		--username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-'SQL'
+		CREATE ROLE portfoliflow_platform WITH LOGIN BYPASSRLS NOSUPERUSER
+		  NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD :'platform_password';
+		GRANT portfoliflow_app TO portfoliflow_platform WITH INHERIT TRUE, SET TRUE;
+	SQL
+fi

@@ -44,7 +44,7 @@ development database; never run it against data you want to keep.
 | `compose.yml` *(repo root)* | Container definition, port binding, volume mounts, healthcheck. |
 | `compose.test.yml` *(repo root)* | The test suite's own container: data in tmpfs (RAM), port 5433, same config and init script (ADR-0135). See below. |
 | `db/postgresql.conf` | Custom Postgres config overrides, mounted read-only. Currently empty. |
-| `db/init/01-create-app-role.sh` | Creates the unprivileged `portfoliflow_app` role on first start. |
+| `db/init/01-create-app-role.sh` | Creates the unprivileged `portfoliflow_app` role on first start, and the platform role `portfoliflow_platform` when `PLATFORM_DB_PASSWORD` is set (ADR-0143). |
 | `db/alembic.ini` | Alembic configuration (URL, script location). |
 | `db/migrations/` | Alembic `env.py` plus the `versions/` directory of migrations. |
 
@@ -92,6 +92,17 @@ The password in the file is a dev-only literal
 (`app_dev_password_change_me`) and must be overridden before first
 start in any deployment beyond a local machine.
 
+**The second, conditional block.** When `PLATFORM_DB_PASSWORD` is set
+in the container environment, the same script also creates the
+platform role `portfoliflow_platform` (ADR-0143; see *Database roles*
+below) and grants it membership in `portfoliflow_app` with the inherit
+and the set option. The role has no default password: without the
+variable the block creates nothing. The password reaches SQL as a psql
+variable, never through shell interpolation. `compose.test.yml` sets it
+(`platform_test`), `compose.yml` passes it through from `.env` (empty by
+default). A database that already exists gets the role from
+`portfoliflow create-platform-role` instead (`docs/operator-handbook.md`).
+
 **When it runs.** The `postgres:16` image's entry point executes
 everything under `/docker-entrypoint-initdb.d` (into which `compose.yml`
 mounts `./db/init` read-only) **exactly once: on the first container
@@ -132,16 +143,31 @@ exists.
 
 ## Database roles
 
-Two roles are used:
+Three roles are used:
 
-- **`postgres`** — superuser. Used **only** by Alembic (DDL needs
-  ownership) and for ad-hoc admin tasks. The application never connects
-  as this role.
+- **`postgres`** — superuser. Used by Alembic (DDL needs ownership), by
+  the `portfoliflow` CLI and for ad-hoc admin tasks. The web process
+  connects as this role only as a fallback, when `DATABASE_URL_PLATFORM`
+  is unset (ADR-0143); it then logs that it did.
 - **`portfoliflow_app`** — unprivileged application role. Created by
   `db/init/01-create-app-role.sh`. It does **not** have `BYPASSRLS`
   or `SUPERUSER`, so RLS policies bind on every query — exactly the
   way they will in production. Both the app and the repository test
   suite connect through this role.
+- **`portfoliflow_platform`** — the platform role (ADR-0143 clause 1).
+  `LOGIN` and `BYPASSRLS`; explicitly `NOSUPERUSER`, `NOCREATEDB`,
+  `NOCREATEROLE`, `NOREPLICATION`. It is a member of `portfoliflow_app`
+  with the inherit and the set option, owns no object and receives no
+  grant of its own: it can do what the application role can do, plus
+  read and write rows across tenants. The web process builds its
+  privileged engine (`app.state.audit_engine`) from it for its six
+  enumerated cross-tenant paths. It **cannot** change the schema, drop
+  or alter an RLS policy, disable a trigger, create or alter a role,
+  load an extension, or read and write files on the database server.
+  Inside `tenant_context` it switches to `portfoliflow_app` (the set
+  option makes that possible), so RLS binds again there. Created only
+  when asked for — `PLATFORM_DB_PASSWORD` on a fresh volume, or
+  `portfoliflow create-platform-role` on an existing database.
 
 The split is deliberate: tests that ran as superuser would silently
 skip the RLS layer, masking the very bugs that RLS exists to catch
@@ -149,15 +175,25 @@ skip the RLS layer, masking the very bugs that RLS exists to catch
 
 ## Connection URLs
 
-Both URLs come from `.env`:
+All three URLs come from `.env`:
 
 ```
 DATABASE_URL=postgresql+asyncpg://portfoliflow_app:...@localhost:5432/portfoliflow_dev
 DATABASE_URL_SUPERUSER=postgresql+asyncpg://postgres:...@localhost:5432/portfoliflow_dev
+DATABASE_URL_PLATFORM=postgresql+asyncpg://portfoliflow_platform:...@localhost:5432/portfoliflow_dev
 ```
 
-The application and the repository tests use `DATABASE_URL`. Alembic
-and the schema-reset fixture use `DATABASE_URL_SUPERUSER`.
+- `DATABASE_URL` — the application's tenant-scoped engine and the
+  repository tests.
+- `DATABASE_URL_PLATFORM` (optional) — the web process's privileged
+  engine and the Telegram bot's token scan (ADR-0143).
+- `DATABASE_URL_SUPERUSER` — Alembic, the `portfoliflow` CLI and the
+  schema-reset fixture; the web process uses it only when
+  `DATABASE_URL_PLATFORM` is unset.
+
+The test suite uses its own `TEST_DATABASE_URL*` variables instead
+(*The test database*, above) and never builds the web process's
+privileged engine from a `DATABASE_URL_PLATFORM` in `.env`.
 
 ## Running migrations
 

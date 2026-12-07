@@ -18,6 +18,13 @@ The contract is unchanged:
 * ``superuser_engine`` — function-scoped engine bound to ``postgres``
   (used only by fixtures that need to bypass RLS to seed tenants
   and truncate domain tables).
+* ``platform_engine`` — function-scoped engine bound to
+  ``portfoliflow_platform`` (ADR-0143: ``BYPASSRLS``, member of the
+  application role, nothing else), the role the web process builds its
+  privileged engine from. Skips when no platform URL is configured
+  (:func:`tests._test_database.platform_test_database_url`); a URL that
+  does not connect **fails** the test, because the test container was
+  then started before ``db/init`` created the role.
 * ``reset_schema`` — autouse: TRUNCATE every domain table before AND
   after each test so cross-test pollution cannot accumulate.
 * ``seed_tenant`` — superuser helper to create a tenant row (the app
@@ -38,9 +45,12 @@ from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from tests._run_lock import RunLockRefused, redacted_url
+from tests._test_database import platform_test_database_url
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
 
 # Load .env from the repo root before any os.getenv() call.
-load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+load_dotenv(_REPO_ROOT / ".env")
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
@@ -83,6 +93,45 @@ async def superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
             "Is the test container running? `podman compose -f compose.test.yml up -d`.",
             allow_module_level=False,
         )
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+_PLATFORM_ROLE_MISSING = (
+    "portfoliflow_platform cannot connect to the test database. Re-create the test "
+    "container so db/init creates the role: podman compose -f compose.test.yml down "
+    "&& podman compose -f compose.test.yml up -d"
+)
+
+
+@pytest_asyncio.fixture
+async def platform_engine(
+    superuser_engine: AsyncEngine,
+) -> AsyncGenerator[AsyncEngine, None]:
+    """Engine bound to the platform role ``portfoliflow_platform`` (ADR-0143).
+
+    Function-scoped with NullPool for the same event-loop reason
+    documented on ``superuser_engine``, on which it depends so the
+    database is reachable and the run lock held before it connects.
+    Unlike the other two it does not skip on a connection failure: the
+    database is up, so a refused login means the container predates the
+    role, and the test fails with the remedy.
+    """
+    url = platform_test_database_url(_REPO_ROOT)
+    if not url:
+        pytest.skip("No platform-role URL is configured (TEST_DATABASE_URL_PLATFORM).")
+    engine = create_async_engine(url, future=True, poolclass=NullPool)
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+    except RunLockRefused:
+        await engine.dispose()
+        raise
+    except Exception as exc:  # noqa: BLE001 - intentional, turned into a failure
+        await engine.dispose()
+        pytest.fail(f"{_PLATFORM_ROLE_MISSING} ({type(exc).__name__})")
     try:
         yield engine
     finally:

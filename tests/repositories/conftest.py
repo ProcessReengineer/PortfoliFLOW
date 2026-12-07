@@ -19,6 +19,7 @@ from __future__ import annotations
 # package.
 from tests._db_fixtures import (  # noqa: F401
     app_engine,
+    platform_engine,
     reset_schema,
     seed_tenant,
     superuser_engine,

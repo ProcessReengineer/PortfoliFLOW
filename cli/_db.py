@@ -3,12 +3,15 @@
 
 """Superuser database connection helper for the CLI.
 
-This module is the **single source of truth** for reading the
-``DATABASE_URL_SUPERUSER`` environment variable. No other code path in
-PortfoliFLOW is permitted to read this variable — application code
-(FastAPI web app, Telegram bot) connects exclusively through
-the unprivileged ``portfoliflow_app`` role using ``DATABASE_URL`` (see
-ADR-0040 §2).
+This module builds the CLI's superuser engine from the
+``DATABASE_URL_SUPERUSER`` environment variable. Two other readers
+exist outside the web process: ``cli/reset_dev.py`` reads the variable
+once more for its target-database safety check, and Alembic's
+``db/migrations/env.py`` reads it for migrations. The web process reads
+it only as the fallback of ``WebSettings.privileged_database_url()``
+when ``DATABASE_URL_PLATFORM`` is unset (ADR-0143 clause 2, which
+amends ADR-0040 §2). Nothing under ``bot/`` or ``services/`` reads it,
+which ``tests/regression/test_superuser_url_readers.py`` pins.
 
 Loading ``.env`` here mirrors the discipline in
 ``core/config.py``: callers do not need a ``.env`` to be exported in

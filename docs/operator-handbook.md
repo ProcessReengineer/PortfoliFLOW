@@ -58,15 +58,20 @@ the system tenant.
    `python -m cli` entry point.
 
 2. **Configure `.env`.** The CLI connects to PostgreSQL as the
-   **superuser** — the only code path permitted to do so. It therefore
-   requires `DATABASE_URL_SUPERUSER` (see `.env.example`):
+   **superuser**, because it does what needs one — bootstrap, cross-tenant
+   provisioning, role management. It therefore requires
+   `DATABASE_URL_SUPERUSER` (see `.env.example`):
 
    ```
    DATABASE_URL_SUPERUSER=postgresql+asyncpg://postgres:…@localhost:5432/portfoliflow_dev
    ```
 
-   Application code (FastAPI web app, bot) never uses this — it connects as
-   the unprivileged `portfoliflow_app` role via `DATABASE_URL`.
+   The web process connects as the unprivileged `portfoliflow_app` role via
+   `DATABASE_URL` for every tenant-scoped request. For its enumerated
+   cross-tenant paths it uses `DATABASE_URL_PLATFORM` (the platform role
+   `portfoliflow_platform`, see [`create-platform-role`](#create-platform-role))
+   when that is set, and the superuser URL otherwise (ADR-0143); the start-up
+   log names which.
 
 3. **A running database with the schema at head.** Apply migrations with
    `alembic upgrade head` (the Alembic config lives at `db/alembic.ini`),
@@ -209,6 +214,43 @@ active super-admin.
 ```bash
 echo -n 'pw' | portfoliflow create-user \
     --tenant demo --email analyst@demo.example --roles member --password-stdin
+```
+
+### `create-platform-role`
+
+Create the platform database role `portfoliflow_platform`, or bring an
+existing one to the state ADR-0143 requires: `LOGIN`, `BYPASSRLS`, no
+`SUPERUSER`, `CREATEDB`, `CREATEROLE` or `REPLICATION`; membership in the
+application role (`APP_DB_ROLE`, default `portfoliflow_app`) with the
+inherit and the set option and without the admin option; and the given
+password. The web process uses this role for its cross-tenant paths once
+`DATABASE_URL_PLATFORM` is set. The command prints the role's attributes
+and membership as read back from the catalog, a `WARNING` line if anything
+still differs, and the `DATABASE_URL_PLATFORM` line to set.
+
+| Option | Notes |
+|---|---|
+| `--password-stdin` | Password on stdin (one line). Falls back to the `PLATFORM_DB_PASSWORD` env var. There is no option that takes the password on the command line. |
+
+The password is never printed or logged. Empty, whitespace-only, or
+containing a line break or a NUL: refused.
+
+Idempotent: a re-run aligns the role's attributes and membership and sets
+the password again — which is also how to rotate it. A fresh data volume
+gets the role from `db/init` when `PLATFORM_DB_PASSWORD` is set in the
+container environment; this command is for a database that already exists.
+
+Exit codes: `2` configuration or usage error (no or unusable password,
+`DATABASE_URL_SUPERUSER` unset), `3` database or other operational failure.
+
+```bash
+read -rs PLATFORM_PW && printf '%s\n' "$PLATFORM_PW" | portfoliflow create-platform-role --password-stdin
+```
+
+Then add the URL the command prints to `.env`, with the same password:
+
+```
+DATABASE_URL_PLATFORM=postgresql+asyncpg://portfoliflow_platform:<password>@localhost:5432/portfoliflow_dev
 ```
 
 ### `inspect-tenant`

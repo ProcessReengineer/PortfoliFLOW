@@ -20,25 +20,34 @@ Two engines are managed:
   ``portfoliflow_app`` role via ``DATABASE_URL``. This is the engine
   every request handler interacts with for domain-table access; RLS
   policies bind on every query exactly as they will in production.
-- ``app.state.audit_engine`` — bound to the Postgres superuser via
-  ``DATABASE_URL_SUPERUSER``. Its consumers are **enumerated**, and the
+- ``app.state.audit_engine`` — the privileged, RLS-bypassing engine.
+  It is bound to the role ``portfoliflow_platform`` through
+  ``DATABASE_URL_PLATFORM`` (RLS bypass and nothing else, ADR-0143), and
+  to the Postgres superuser through ``DATABASE_URL_SUPERUSER`` only as a
+  fallback when that variable is unset; the lifespan logs once which of
+  the two it was built from. Its consumers are **enumerated**, and the
   regression guard
   ``tests/regression/test_audit_engine_only_writes_login_audit.py``
-  pins each one to the surface it is sanctioned for: the auth
-  backend's ``login_audit`` writes (the asymmetry is documented in
-  ``services/auth/local_password.py``), the pre-tenant session
-  resolve, the subdomain lookup, the cross-tenant Telegram bot-token
-  scan (ADR-0112 §5), and — since ADR-0117 §3 — the built-in tick
-  scheduler. The scheduler is the one consumer that also carries
-  *tenant-table* writes, and its superuser-privileged reach is
-  nonetheless confined to the two cross-tenant due reads: every
-  tenant-scoped statement of a beat runs inside ``tenant_context``,
-  which drops the session to the unprivileged ``APP_DB_ROLE`` so RLS
-  is enforced regardless of the role the engine connects as
-  (ADR-0078). Configured only when the superuser URL is supplied;
-  without it, the auth backend cannot be constructed and ``/login``
-  breaks, and the tick scheduler stays down (the health endpoint
-  still reports degraded but liveness).
+  pins each one to the surface it is sanctioned for, in the order of
+  ADR-0143 clause 3: (1) the auth backend's ``login_audit`` writes (the
+  asymmetry is documented in ``services/auth/local_password.py``),
+  (2) the pre-tenant session resolve, (3) the subdomain lookup, (4) the
+  cross-tenant Telegram bot-token scan (ADR-0112 §5), (5) the built-in
+  tick scheduler (ADR-0117 §3), and (6) the super-admin surface
+  (``web/routes/super_admin.py`` → ``services/super_admin/operations.py``:
+  ``tenants``, ``users``, ``sessions``, ``super_admin_audit`` and a read
+  of ``login_audit``; its seed step runs inside ``tenant_context``). The
+  scheduler and the super-admin seed step carry *tenant-table* writes,
+  and their privileged reach is nonetheless confined: every
+  tenant-scoped statement runs inside ``tenant_context``, which drops
+  the session to the unprivileged ``APP_DB_ROLE`` so RLS is enforced
+  regardless of the role the engine connects as (ADR-0078). Under the
+  platform role that switch needs membership in ``APP_DB_ROLE`` with the
+  set option, which the role is created with (ADR-0143 clause 1).
+  Configured only when one of the two URLs is supplied; without either,
+  the auth backend cannot be constructed and ``/login`` breaks, and the
+  tick scheduler stays down (the health endpoint still reports degraded
+  but liveness).
 
 Per ADR-0041, FastAPI routes do not call ``get_data_store()`` or
 import ``PersistentDataStore``.
@@ -254,15 +263,26 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
         else:
             app.state.engine = None
 
-        # Audit engine — bound to the Postgres superuser. Its consumers
+        # Audit engine — the privileged engine, bound to
+        # portfoliflow_platform through DATABASE_URL_PLATFORM, or to the
+        # Postgres superuser as a fallback (ADR-0143). Its six consumers
         # are enumerated in the module docstring above and asserted by
         # tests/regression/test_audit_engine_only_writes_login_audit.py;
-        # the fifth, added by ADR-0117 §3, is the built-in tick scheduler
-        # started at the end of this lifespan. The asymmetry is documented
-        # in services/auth/local_password.py.
-        if resolved_settings.database_url_superuser:
+        # the fifth, the built-in tick scheduler, is started at the end of
+        # this lifespan, and the sixth is the super-admin surface. The
+        # asymmetry is documented in services/auth/local_password.py. The
+        # log line names the variable, never the URL (D-HS-2-16).
+        privileged = resolved_settings.privileged_database_url()
+        if privileged.url:
+            if privileged.variable == "DATABASE_URL_PLATFORM":
+                _LOG.info("privileged engine: built from DATABASE_URL_PLATFORM")
+            else:
+                _LOG.info(
+                    "privileged engine: built from DATABASE_URL_SUPERUSER "
+                    "(fallback — DATABASE_URL_PLATFORM is not set)"
+                )
             app.state.audit_engine = create_async_engine(
-                resolved_settings.database_url_superuser,
+                privileged.url,
                 future=True,
                 pool_pre_ping=True,
             )
@@ -309,7 +329,7 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
         # Shirley on Telegram reads the same Postgres data as the web chat.
         # Since ADR-0112 §5 one thread multiplexes **one bot per tenant**:
         # the bot discovers each tenant's stored ``telegram.bot_token`` on
-        # the superuser URL injected below, and the deprecated
+        # the privileged URL injected below, and the deprecated
         # ``SHIRLEY_BOT_TENANT_SUBDOMAIN`` binds only the additive
         # environment-token dispatcher — resolved here because the bot has
         # no RLS-bypass and the ``tenants`` table is unreadable without a
@@ -345,7 +365,7 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
                 telegram_bot.start_bot(
                     tenant_id=bot_tenant_id,
                     database_url=resolved_settings.database_url or "",
-                    superuser_url=resolved_settings.database_url_superuser or "",
+                    superuser_url=privileged.url or "",
                 )
         except Exception:  # noqa: BLE001 — bot must never block web startup
             _LOG.exception("Telegram bot failed to start; web continues without it.")
@@ -354,7 +374,7 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
         # a fresh install has a working Irene heartbeat and market-data
         # refresh with no systemd knowledge required. Started last, after
         # the audit engine it drives the shared runner with (ADR-0117 §3 —
-        # no second superuser engine on the same URL) and after the bot,
+        # no second privileged engine on the same URL) and after the bot,
         # and it sleeps one full interval before its first tick, so it
         # never competes with startup.
         #
@@ -371,9 +391,10 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
             )
         elif app.state.audit_engine is None:
             _LOG.warning(
-                "tick-scheduler: DATABASE_URL_SUPERUSER is not set, so the "
-                "cross-tenant due read has no RLS-bypassing connection — the "
-                "built-in scheduler stays down (ADR-0117 §3)."
+                "tick-scheduler: neither DATABASE_URL_PLATFORM nor "
+                "DATABASE_URL_SUPERUSER is set, so the cross-tenant due read "
+                "has no RLS-bypassing connection — the built-in scheduler "
+                "stays down (ADR-0117 §3)."
             )
         else:
             app.state.tick_scheduler = start_tick_scheduler(

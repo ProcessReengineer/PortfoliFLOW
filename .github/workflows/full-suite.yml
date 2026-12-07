@@ -51,6 +51,7 @@ jobs:
       # CI has one throwaway service database, so both pairs name it.
       TEST_DATABASE_URL: postgresql+asyncpg://portfoliflow_app:app_dev_password_change_me@localhost:5432/portfoliflow_dev
       TEST_DATABASE_URL_SUPERUSER: postgresql+asyncpg://postgres:postgres_ci@localhost:5432/portfoliflow_dev
+      TEST_DATABASE_URL_PLATFORM: postgresql+asyncpg://portfoliflow_platform:platform_ci@localhost:5432/portfoliflow_dev
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -69,13 +70,16 @@ jobs:
         # reads its inputs from the environment the postgres entrypoint
         # would supply, so those variables are set by hand here instead of
         # feeding the file to `psql -f`. APP_DB_PASSWORD is left unset so
-        # the script's documented development default applies.
+        # the script's documented development default applies. The same
+        # script creates the platform role of ADR-0143 because
+        # PLATFORM_DB_PASSWORD is set.
         env:
           PGHOST: localhost
           PGPORT: "5432"
           PGPASSWORD: postgres_ci
           POSTGRES_USER: postgres
           POSTGRES_DB: portfoliflow_dev
+          PLATFORM_DB_PASSWORD: platform_ci
         run: ./db/init/01-create-app-role.sh
       - name: Apply migrations
         run: alembic -c db/alembic.ini upgrade head

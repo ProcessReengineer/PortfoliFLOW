@@ -898,6 +898,14 @@ Two further operator docs cover surfaces that are not ticks:
   `openai_compatible` voice provider (ADR-0136 §11): engines, licences,
   example configurations.
 
+A hosted, multi-tenant instance behind TLS has a guide of its own:
+
+- [`docs/deploy/hosted-deployment.md`](deploy/hosted-deployment.md) — one
+  server, tenants on their own host names: Postgres as a podman Quadlet
+  unit, the web unit, the two environment files and the
+  `portfoliflow-admin` wrapper, Caddy, fail2ban, encrypted backups with a
+  restore check, the health monitor, upgrade and rollback (ADR-0143).
+
 ---
 
 *Successor work: render this handbook as a styled PDF once the content

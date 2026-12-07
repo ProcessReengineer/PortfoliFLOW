@@ -1,0 +1,20 @@
+# systemd unit: one encrypted database dump (see portfoliflow-backup.sh).
+#
+#     sudo install -m 0755 portfoliflow-backup.sh /usr/local/sbin/portfoliflow-backup
+#     sudo install -m 0644 portfoliflow-backup.service portfoliflow-backup.timer /etc/systemd/system/
+#     sudo systemctl daemon-reload
+#     sudo systemctl enable --now portfoliflow-backup.timer
+#
+# Run one now with: sudo systemctl start portfoliflow-backup.service
+
+[Unit]
+Description=PortfoliFLOW database backup (dump, restore check, age, retention)
+After=portfoliflow-postgres.service
+Requires=portfoliflow-postgres.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/portfoliflow-backup
+# Override the script's defaults here when the instance differs, e.g.:
+# Environment=PF_BACKUP_KEEP=14
+Nice=10

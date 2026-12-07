@@ -1,0 +1,13 @@
+# systemd USER timer: pull once a day, after the server's 02:30 backup.
+
+[Unit]
+Description=Daily pull of the encrypted PortfoliFLOW dumps
+
+[Timer]
+OnCalendar=*-*-* 04:30:00
+RandomizedDelaySec=15min
+# A run missed while this machine was off is made up when it is on again.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

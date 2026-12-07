@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2025-2026 Sönke Pinkernelle
+#
+# portfoliflow-admin — the one way to run Alembic and the portfoliflow CLI on
+# a hosted instance.
+#
+#   sudo portfoliflow-admin portfoliflow status
+#   sudo portfoliflow-admin sh -c 'cd db && alembic upgrade head'
+#   printf '%s\n' "$PASSWORD" | sudo portfoliflow-admin portfoliflow create-platform-role --password-stdin
+#
+# Alembic and the CLI need DATABASE_URL_SUPERUSER. On a hosted instance that
+# credential is in no file the web process can read: it lives in the
+# root-only environment file. This wrapper has systemd read that file and run
+# the command as a transient unit — systemd parses the file exactly as it
+# would for a service, and the command's standard input, output and exit
+# code are passed through.
+#
+# The command runs as root, from the installation directory, with the
+# virtual environment first on PATH, and with the file system read-only
+# except the data directory. It runs as root, not as the web process's
+# account, on purpose: a process environment is readable by every process of
+# the same account, so running it as that account would show the superuser
+# credential to the web process for as long as the command runs. The
+# installation directory belongs to root, so root runs no code the web
+# process could have changed.
+#
+# Configuration (environment; the defaults fit the guide):
+#   PF_ADMIN_ENV_FILE   the root-only environment file  (/etc/portfoliflow/admin.env)
+#   PF_ADMIN_DIR        the installation directory      (/opt/portfoliflow)
+#   PF_ADMIN_DATA_DIR   the writable data directory     (/var/lib/portfoliflow)
+#
+# Exit codes: the command's own; 2 for a usage or configuration error here.
+
+set -euo pipefail
+
+ENV_FILE="${PF_ADMIN_ENV_FILE:-/etc/portfoliflow/admin.env}"
+INSTALL_DIR="${PF_ADMIN_DIR:-/opt/portfoliflow}"
+DATA_DIR="${PF_ADMIN_DATA_DIR:-/var/lib/portfoliflow}"
+
+usage_error() { printf 'portfoliflow-admin: ERROR: %s\n' "$*" >&2; exit 2; }
+
+[[ $# -ge 1 ]] || usage_error "usage: sudo portfoliflow-admin <command> [arguments...]"
+[[ "$(id -u)" -eq 0 ]] || usage_error "run it with sudo"
+[[ -r "$ENV_FILE" ]] || usage_error "environment file is not readable: $ENV_FILE"
+[[ -x "$INSTALL_DIR/.venv/bin/python" ]] || usage_error "no virtual environment under $INSTALL_DIR/.venv"
+[[ -d "$DATA_DIR" ]] || usage_error "data directory does not exist: $DATA_DIR"
+command -v systemd-run >/dev/null 2>&1 || usage_error "systemd-run is not available"
+
+exec systemd-run --quiet --collect --wait --pipe \
+    --description="PortfoliFLOW admin command" \
+    -p EnvironmentFile="$ENV_FILE" \
+    -p WorkingDirectory="$INSTALL_DIR" \
+    -p Environment="PATH=$INSTALL_DIR/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+    -p Environment=PYTHONDONTWRITEBYTECODE=1 \
+    -p NoNewPrivileges=yes \
+    -p PrivateTmp=yes \
+    -p ProtectHome=yes \
+    -p ProtectSystem=strict \
+    -p ReadWritePaths="$DATA_DIR" \
+    -- "$@"

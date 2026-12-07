@@ -21,6 +21,26 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
   handbook, §6b.
 - `GET /health` reports `schema` (`ok`, `ahead` or `unknown`) and
   `schema_head` next to `schema_revision`.
+- **Platform database role** (ADR-0143, roadmap #025). The web process
+  reaches its cross-tenant paths — login audit, session resolve, subdomain
+  lookup, Telegram token scan, tick scheduler, super-admin surface — as the
+  role `portfoliflow_platform` through the new `DATABASE_URL_PLATFORM`. The
+  role can do what the application role can do plus address rows across
+  tenants; it cannot change the schema, drop policies, manage roles or touch
+  files on the database server. A fresh data volume creates it when
+  `PLATFORM_DB_PASSWORD` is set; the role has no default password.
+- `portfoliflow create-platform-role` creates the role on a database that
+  already exists, or aligns it and sets its password again. The password
+  comes from `--password-stdin` or `PLATFORM_DB_PASSWORD` and reaches
+  neither the output, the log nor a database error.
+- **Hosted deployment guide**
+  ([`docs/deploy/hosted-deployment.md`](docs/deploy/hosted-deployment.md),
+  roadmap #025) with the files it installs under `docs/deploy/hosted/`:
+  Postgres as a podman Quadlet unit, the web unit, a wrapper that runs
+  Alembic and the CLI with a root-only credential file, a Caddy site block,
+  a fail2ban jail for failed logins, an encrypted backup with a restore
+  check before encryption and a fourteen-dump retention, and a health
+  monitor and backup pull for a second machine, alerting through ntfy.
 
 ### Changed
 
@@ -41,6 +61,14 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
   the tick commands do not run while the database is behind the shipped
   migration head. Stop the service, run `cd db && alembic upgrade head`,
   start it again.
+- `portfoliflow-web` builds its privileged engine from
+  `DATABASE_URL_PLATFORM` and falls back to `DATABASE_URL_SUPERUSER` only
+  when that is unset; one INFO line per start names the variable it used.
+  An installation that sets neither new variable behaves as before. A hosted
+  instance sets `DATABASE_URL_PLATFORM` and keeps the superuser URL out of
+  the web process's environment.
+- CI runs the fast test tier on Python 3.14 (Ubuntu) as well. It is not an
+  installer reference platform.
 
 ### Removed
 

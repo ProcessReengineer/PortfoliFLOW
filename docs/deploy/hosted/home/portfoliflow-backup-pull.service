@@ -1,0 +1,16 @@
+# systemd USER unit for the machine that keeps the off-site backup copies.
+#
+#     install -D -m 0755 portfoliflow-backup-pull.sh ~/.local/bin/portfoliflow-backup-pull
+#     install -D -m 0644 portfoliflow-backup-pull.service portfoliflow-backup-pull.timer -t ~/.config/systemd/user/
+#     systemctl --user daemon-reload
+#     systemctl --user enable --now portfoliflow-backup-pull.timer
+
+[Unit]
+Description=Pull the encrypted PortfoliFLOW dumps from the server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/portfoliflow/home.env
+ExecStart=%h/.local/bin/portfoliflow-backup-pull

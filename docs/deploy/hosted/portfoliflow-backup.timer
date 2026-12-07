@@ -1,0 +1,13 @@
+# systemd timer: the daily database backup.
+
+[Unit]
+Description=Daily PortfoliFLOW database backup
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=15min
+# A run missed while the server was off is made up after boot.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

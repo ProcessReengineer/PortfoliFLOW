@@ -1,0 +1,46 @@
+# Caddy site block for a hosted PortfoliFLOW instance — an EXAMPLE to merge
+# into the server's own Caddyfile (which lives outside this repository).
+# Written for Caddy 2.11.
+#
+# Every tenant host is named here, and Caddy obtains one certificate per
+# name over HTTP-01. Adding a tenant is: create it with
+# `portfoliflow create-tenant`, add its host name to the list below, and
+# `sudo systemctl reload caddy`. The DNS wildcard already points every name
+# at the server.
+#
+# Replace example.com with the instance's domain. The first label of the
+# host name is the tenant's subdomain; `admin` is the system tenant.
+
+admin.example.com, minathena-capital.example.com {
+    encode zstd gzip
+
+    # The application accepts uploads up to WEB_MAX_UPLOAD_SIZE_MB (50) and
+    # answers a larger one with its own message. This limit sits a little
+    # above, as a backstop.
+    request_body {
+        max_size 55MB
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "SAMEORIGIN"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    # The access log fail2ban reads (JSON, one line per request). The
+    # directory belongs to the caddy user; Caddy rotates the file itself.
+    log {
+        output file /var/log/caddy/portfoliflow-access.log {
+            roll_size 20MiB
+            roll_keep 10
+            roll_keep_for 336h
+        }
+        format json
+    }
+
+    # 127.0.0.1, not localhost: the web process binds IPv4 loopback only and
+    # trusts the forwarded headers from exactly this address.
+    reverse_proxy 127.0.0.1:8000
+}

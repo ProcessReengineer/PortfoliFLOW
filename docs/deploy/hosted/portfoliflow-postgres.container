@@ -1,0 +1,68 @@
+# Quadlet unit: PostgreSQL 16 for a hosted PortfoliFLOW instance (rootful podman).
+#
+# The same image, init directory and configuration as compose.yml, as a
+# systemd service instead of a Compose project (D-HS-2-19). Install:
+#
+#     sudo install -m 0644 portfoliflow-postgres.container /etc/containers/systemd/
+#     sudo systemctl daemon-reload
+#     sudo systemctl start portfoliflow-postgres.service
+#
+# Quadlet generates portfoliflow-postgres.service from this file at every
+# daemon-reload. A generated unit cannot be "enabled"; the [Install] section
+# below is what starts it at boot.
+#
+# Written against the podman 5.x documentation (podman-systemd.unit(5));
+# check the generated unit on the server with:
+#
+#     /usr/lib/systemd/system-generators/podman-system-generator --dryrun
+
+[Unit]
+Description=PostgreSQL 16 for PortfoliFLOW (podman)
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+Image=docker.io/library/postgres:16
+ContainerName=portfoliflow-postgres
+
+# Loopback only: the web process and the CLI reach it on 127.0.0.1:5432,
+# nothing else does.
+PublishPort=127.0.0.1:5432:5432
+
+# The data lives in a named podman volume, as with compose.yml.
+Volume=portfoliflow_postgres_data:/var/lib/postgresql/data
+# Configuration and init directory straight from the installation, which
+# belongs to root. The init script runs on a fresh data volume only.
+Volume=/opt/portfoliflow/db/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+Volume=/opt/portfoliflow/db/init:/docker-entrypoint-initdb.d:ro
+Exec=postgres -c config_file=/etc/postgresql/postgresql.conf
+
+# Not secrets, and the health command below names them: fixed here.
+Environment=POSTGRES_USER=postgres
+Environment=POSTGRES_DB=portfoliflow
+# The secrets — POSTGRES_PASSWORD, APP_DB_PASSWORD, PLATFORM_DB_PASSWORD —
+# come from the root-only file (mode 0600). The first two are read on the
+# first start only; the init script creates portfoliflow_platform when the
+# third is set (ADR-0143).
+EnvironmentFile=/etc/portfoliflow/admin.env
+
+# systemd reports this unit started only once the container is healthy, so
+# a unit ordered after it finds a database that answers. The check goes
+# over TCP on purpose: while the image initialises a fresh data directory
+# it runs a temporary server on the Unix socket only, and a socket check
+# would report "healthy" before the init script has finished.
+HealthCmd=pg_isready -h 127.0.0.1 -U postgres -d portfoliflow
+HealthInterval=5s
+HealthTimeout=5s
+HealthRetries=5
+HealthStartPeriod=60s
+Notify=healthy
+
+[Service]
+Restart=on-failure
+RestartSec=5
+# The first start pulls the image and initialises the data directory.
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

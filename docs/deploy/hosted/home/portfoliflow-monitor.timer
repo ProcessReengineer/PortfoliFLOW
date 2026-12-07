@@ -1,0 +1,11 @@
+# systemd USER timer: check the instance every five minutes.
+
+[Unit]
+Description=PortfoliFLOW health check every five minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

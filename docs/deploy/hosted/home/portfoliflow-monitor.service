@@ -1,0 +1,17 @@
+# systemd USER unit for the machine that watches the instance.
+#
+#     install -D -m 0755 portfoliflow-monitor.sh ~/.local/bin/portfoliflow-monitor
+#     install -D -m 0644 portfoliflow-monitor.service portfoliflow-monitor.timer -t ~/.config/systemd/user/
+#     systemctl --user daemon-reload
+#     systemctl --user enable --now portfoliflow-monitor.timer
+#     loginctl enable-linger "$USER"      # timers keep running while logged out
+
+[Unit]
+Description=PortfoliFLOW health check (alerts through ntfy)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/portfoliflow/home.env
+ExecStart=%h/.local/bin/portfoliflow-monitor

@@ -2,7 +2,7 @@
 
 **Status:** feature-complete since 2026-09-29 — refinement of the existing Areas;
 no new Areas and no wholly new functional areas.
-**Last updated:** 2026-12-06
+**Last updated:** 2026-12-07
 **Owner:** Soenke (ProcessReengineer)
 
 This is the steering document for PortfoliFLOW: what is being worked on, what
@@ -144,7 +144,7 @@ against, and what has shipped. It records no history — that lives in git and i
 | 10 | #063 | Market-data trading-hours awareness | ADR-0125 |
 | 11 | #042 | Live FX-rate supply | ADR-0099 §5, ADR-0091 |
 | 12 | #098 | Reading Desk hardening | ADR-0139 |
-| 13 | #025 | Hosted deployment (Hetzner) | — |
+| 13 | #025 | Hosted deployment (Hetzner) | ADR-0143 |
 | 14 | #036 | Bloomberg live smoke | ADR-0090 – ADR-0093, ADR-0096 |
 | 15 | #007 | Investment sub-class field | — |
 | 16 | #031 | Sample-data fidelity follow-ups | ADR-0081 |
@@ -291,10 +291,21 @@ against, and what has shipped. It records no history — that lives in git and i
 
 - **Purpose:** a production instance for the first users other than the owner.
   The local installer (ADR-0124) does not cover it.
-- **Remaining:** server hardening, reverse proxy and TLS, container vs. systemd,
-  Postgres backup and restore test, secrets, logging, monitoring, CD; tenant
-  routing by subdomain vs. path.
-- **Depends on:** #015 (shipped).
+- **Shipped so far:** the platform database role (ADR-0143): the web process
+  reaches its cross-tenant paths as `portfoliflow_platform` and needs no
+  superuser credential, with `portfoliflow create-platform-role` for a
+  database that already exists; and the hosted deployment pack
+  ([`docs/deploy/hosted-deployment.md`](deploy/hosted-deployment.md)):
+  Postgres as a podman Quadlet unit, the web unit, the two environment files
+  and the `portfoliflow-admin` wrapper, a Caddy site block with named tenant
+  hosts (tenant routing is by subdomain), a fail2ban jail for failed logins,
+  encrypted backups with a restore check, and a health monitor. CI runs the
+  fast tier on Python 3.14 as well.
+- **Remaining:** the first walk of the guide on the server (bring-up, restore,
+  monitor, upgrade rehearsal); then automatic deployment (CD), an application
+  container, on-demand TLS or a wildcard certificate, and narrow grants for
+  the platform role (the successor ADR-0143 names).
+- **ADR:** ADR-0143. **Depends on:** #015 (shipped).
 
 ### #036 — Bloomberg live smoke
 
@@ -600,6 +611,18 @@ information while keeping its basic optics (filled area against the zero
 line); inspiration from Bloomberg-style terminals. Deferred from the
 pre-release polish of `2026.10.0`; needs a short concept note before a build
 prompt.
+
+**Content-Security-Policy (from #025).** A Content-Security-Policy with
+nonces for the web surface. The templates carry inline scripts and inline
+style attributes, so a policy needs a nonce on each or their removal first;
+the hosted instance sets only the basic security headers at the reverse
+proxy.
+
+**Reserved subdomains on a hosted instance (from #025).** With tenants
+directly under the domain, tenant subdomains share one namespace with every
+other host there. Extend the reserved list beyond `admin`, `www` and `api`
+(mail, status, docs and the like), or make it configurable, before people
+other than the owner choose tenant names.
 
 **#092 — Fee terms and fee drag.** Fee terms on the investment (management fee
 basis and rate, carry, hurdle, catch-up) and a fee-drag comparison across

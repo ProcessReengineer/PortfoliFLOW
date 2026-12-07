@@ -33,7 +33,8 @@ services:
       PLATFORM_DB_PASSWORD: platform_test
     ports:
       # Bind to loopback only. If you change the port, set
-      # TEST_DATABASE_URL and TEST_DATABASE_URL_SUPERUSER to match.
+      # TEST_DATABASE_URL, TEST_DATABASE_URL_SUPERUSER and
+      # TEST_DATABASE_URL_PLATFORM to match.
       - "127.0.0.1:${POSTGRES_TEST_PORT:-5433}:5432"
     tmpfs:
       - /var/lib/postgresql/data:rw,size=2g,mode=0700

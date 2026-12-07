@@ -11,6 +11,9 @@ itself, with that password, and proves the restore with a login.
 
 * C-1 — ``ensure_platform_role`` on a scratch role name, twice: created,
   then aligned; clause 1 holds both times. The scratch role is dropped.
+* C-1b — a ``CREATE ROLE`` the server refuses (a reserved ``pg_`` name):
+  the error carries the SQLSTATE and the block's own message, and the
+  password appears nowhere in it (P-HS-2b2).
 * C-2 — the real role degraded (``NOBYPASSRLS``, membership revoked), then
   ensured with a hostile password, which logs in.
 * C-3 — the command through typer's ``CliRunner``: no password and a blank
@@ -34,6 +37,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import NullPool, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from typer.testing import CliRunner
 
@@ -49,6 +53,12 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 # inject into, an interpolated statement.
 _HOSTILE_PASSWORD = "p'w\"\\$2 %s %L :pw ${HOME} `id`;DROP ROLE x;--"
 
+# The password of C-1b. A fixed value, so that a gate can look for it in the
+# test container's server log; it must appear there no more than in the error.
+_PROBE_PASSWORD = "probe-hs2b2-7f3a9c41d2"
+_RESERVED_ROLE = "pg_reserved_probe"
+_RESERVED_NAME = "42939"
+
 runner = CliRunner()
 
 
@@ -63,6 +73,14 @@ def _configured_password() -> str:
     password = make_url(_platform_url()).password
     assert password, "The platform-role test URL carries no password."
     return password
+
+
+def _sqlstate(exc: DBAPIError) -> str | None:
+    """The SQLSTATE of a driver error, wherever the adapter keeps it."""
+    orig = exc.orig
+    return getattr(orig, "sqlstate", None) or getattr(
+        getattr(orig, "__cause__", None), "sqlstate", None
+    )
 
 
 def _assert_clause_1(state: PlatformRoleState) -> None:
@@ -120,6 +138,40 @@ async def test_c1_ensure_creates_then_aligns_a_scratch_role(
         left = (
             await conn.execute(
                 text("SELECT count(*) FROM pg_roles WHERE rolname = :r"), {"r": scratch}
+            )
+        ).scalar_one()
+    assert left == 0
+
+
+# ---------------------------------------------------------------------------
+# C-1b — a failed statement does not carry the password
+# ---------------------------------------------------------------------------
+
+
+async def test_c1b_failed_role_statement_does_not_leak_the_password(
+    superuser_engine: AsyncEngine,
+) -> None:
+    with pytest.raises(DBAPIError) as refused:
+        await _ensure(superuser_engine, password=_PROBE_PASSWORD, role_name=_RESERVED_ROLE)
+
+    exc = refused.value
+    assert _sqlstate(exc) == _RESERVED_NAME
+    cause = getattr(exc.orig, "__cause__", None)
+    texts = [str(exc), str(exc.orig), str(cause)]
+    for message in texts:
+        assert "platform role statement failed" in message
+        assert _PROBE_PASSWORD not in message
+    # asyncpg keeps the server's CONTEXT in a field of its own, which str()
+    # does not show; the unwrapped block leaked the password there.
+    as_dict = getattr(cause, "as_dict", None)
+    raw = as_dict() if callable(as_dict) else None
+    fields = raw if isinstance(raw, dict) else {}
+    assert fields, "the driver error exposes no server fields to check"
+    assert not [key for key, value in fields.items() if _PROBE_PASSWORD in str(value)]
+    async with superuser_engine.connect() as conn:
+        left = (
+            await conn.execute(
+                text("SELECT count(*) FROM pg_roles WHERE rolname = :r"), {"r": _RESERVED_ROLE}
             )
         ).scalar_one()
     assert left == 0

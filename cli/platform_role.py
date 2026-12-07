@@ -57,7 +57,11 @@ _LOG = logging.getLogger("portfoliflow.cli")
 # The constant statement of ADR-0143 clause 5. It reads its three inputs from
 # transaction-local settings and quotes them server-side (%I, %L), so no
 # value is ever part of this text. Run through ``exec_driver_sql`` so
-# SQLAlchemy never scans it for ``:name`` parameters.
+# SQLAlchemy never scans it for ``:name`` parameters. The three ``EXECUTE``
+# statements run in an inner block whose handler re-raises with the message
+# and the SQLSTATE only. A failed statement's text carries the password
+# literal, which PostgreSQL would otherwise report in the error's CONTEXT and
+# write to the server log.
 _ENSURE_PLATFORM_ROLE_SQL = """
 DO $platform$
 DECLARE
@@ -68,16 +72,25 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v_app) THEN
         RAISE EXCEPTION 'application role % does not exist', v_app;
     END IF;
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v_role) THEN
+    BEGIN
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v_role) THEN
+            EXECUTE format(
+                'ALTER ROLE %I WITH LOGIN BYPASSRLS NOSUPERUSER NOCREATEDB '
+                'NOCREATEROLE NOREPLICATION PASSWORD %L', v_role, v_pw);
+        ELSE
+            EXECUTE format(
+                'CREATE ROLE %I WITH LOGIN BYPASSRLS NOSUPERUSER NOCREATEDB '
+                'NOCREATEROLE NOREPLICATION PASSWORD %L', v_role, v_pw);
+        END IF;
         EXECUTE format(
-            'ALTER ROLE %I WITH LOGIN BYPASSRLS NOSUPERUSER NOCREATEDB '
-            'NOCREATEROLE NOREPLICATION PASSWORD %L', v_role, v_pw);
-    ELSE
-        EXECUTE format(
-            'CREATE ROLE %I WITH LOGIN BYPASSRLS NOSUPERUSER NOCREATEDB '
-            'NOCREATEROLE NOREPLICATION PASSWORD %L', v_role, v_pw);
-    END IF;
-    EXECUTE format('GRANT %I TO %I WITH ADMIN FALSE, INHERIT TRUE, SET TRUE', v_app, v_role);
+            'GRANT %I TO %I WITH ADMIN FALSE, INHERIT TRUE, SET TRUE', v_app, v_role);
+    EXCEPTION WHEN OTHERS THEN
+        -- The failed statement's text carries the password literal and
+        -- would travel in the error's CONTEXT and into the server log.
+        -- Re-raise with the message and the SQLSTATE only.
+        RAISE EXCEPTION 'platform role statement failed: %', SQLERRM
+            USING ERRCODE = SQLSTATE;
+    END;
 END
 $platform$;
 """

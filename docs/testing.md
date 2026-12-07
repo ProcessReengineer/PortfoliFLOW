@@ -29,11 +29,13 @@ another interpreter and report installed packages as unresolved imports.
 Lint, the typing islands and the full suite run once, on Ubuntu 24.04 with
 Python 3.11 (the `requires-python` floor). The fast tier runs on the
 reference platforms: Ubuntu 24.04 with Python 3.11 and 3.13, and macOS 26
-with Python 3.13. Runner images are pinned by name and actions by commit
-SHA; `.github/dependabot.yml` proposes action updates weekly. The one
-exception is `installer.yml`, which deliberately follows `ubuntu-latest`
-and `macos-latest` as an early warning for runner-image drift (see its
-header).
+with Python 3.13. It also runs on Ubuntu 24.04 with Python 3.14, because
+the hosted reference instance runs on Ubuntu 26.04, which ships 3.14; that
+is not an installer reference platform. Runner images are pinned by name
+and actions by commit SHA; `.github/dependabot.yml` proposes action
+updates weekly. The one exception is `installer.yml`, which deliberately
+follows `ubuntu-latest` and `macos-latest` as an early warning for
+runner-image drift (see its header).
 
 The selection strings, as the workflows run them:
 

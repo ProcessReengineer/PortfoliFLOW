@@ -47,6 +47,12 @@ usage_error() { printf 'portfoliflow-admin: ERROR: %s\n' "$*" >&2; exit 2; }
 [[ -d "$DATA_DIR" ]] || usage_error "data directory does not exist: $DATA_DIR"
 command -v systemd-run >/dev/null 2>&1 || usage_error "systemd-run is not available"
 
+# systemd-run looks up the first word of the command itself, on its own
+# PATH - under sudo that is sudo's secure_path, which lacks the virtual
+# environment. Put it first here as well, so that a bare `portfoliflow`
+# resolves; the unit's PATH below covers everything the command starts.
+export PATH="$INSTALL_DIR/.venv/bin:$PATH"
+
 exec systemd-run --quiet --collect --wait --pipe \
     --description="PortfoliFLOW admin command" \
     -p EnvironmentFile="$ENV_FILE" \

@@ -11,14 +11,17 @@ job id from another session never resolves.
 
 The state machine::
 
+    waiting_for_turn ──note_waiting(reason)──► waiting_for_turn
     waiting_for_turn ──start()──► running
     waiting_for_turn | running ──complete()──► done
     waiting_for_turn | running ──fail()──────► failed
     waiting_for_turn | running ──cancel()────► cancelled
 
 A job is ``waiting_for_turn`` from its creation until the turn yields its
-first event, which proves the turn lock is held (ADR-0137 §6). Any other
-transition raises :class:`~services.voice_call.errors.CallJobStateError`,
+first event other than ``turn_waiting``, which proves the turn was admitted
+by the turn gate (ADR-0144 §1–§3). Through ``turn_waiting`` events the job
+stays ``waiting_for_turn`` and records their reason, which the poll endpoint
+reports (ADR-0144 §4). Any other transition raises :class:`~services.voice_call.errors.CallJobStateError`,
 except :meth:`CallJob.cancel`, which is idempotent: a barge-in may race a
 completion, and a cancel that arrives late changes nothing.
 
@@ -41,6 +44,11 @@ logger = logging.getLogger(__name__)
 #: The states a job passes through (ADR-0137 §4, ``GET /chat/call/jobs/{id}``).
 JobState = Literal["waiting_for_turn", "running", "done", "failed", "cancelled"]
 
+#: Why a waiting job's turn is not yet admitted (ADR-0144 §4): behind the same
+#: person's earlier turn, or behind the process-wide ceiling. The turn gate's
+#: reasons, restated so this package stays standard library.
+WaitReason = Literal["own_turn", "capacity"]
+
 _ACTIVE: frozenset[str] = frozenset({"waiting_for_turn", "running"})
 _TERMINAL: frozenset[str] = frozenset({"done", "failed", "cancelled"})
 
@@ -57,6 +65,10 @@ class CallJob:
         created_at: Epoch seconds at creation.
         cancel_requested: Set by :meth:`cancel`; the runner checks it at
             every event of the turn.
+        wait_reason: Why the turn is not yet admitted, from its latest
+            ``turn_waiting`` event (:meth:`note_waiting`); ``None`` before
+            any such event and once the job has started. Reported only
+            while the job is ``waiting_for_turn``.
         speakable: The answer written for the ear (``done`` only).
         prose: Shirley's written answer as appended to the history
             (``done`` only).
@@ -74,6 +86,7 @@ class CallJob:
     state: JobState = "waiting_for_turn"
     created_at: float = field(default_factory=time.time)
     cancel_requested: bool = False
+    wait_reason: WaitReason | None = None
     speakable: str | None = None
     prose: str | None = None
     charts: list[dict[str, Any]] = field(default_factory=list)
@@ -90,8 +103,26 @@ class CallJob:
         if self.state not in _ACTIVE:
             raise CallJobStateError(f"Cannot {transition} a job that is {self.state}.")
 
+    def note_waiting(self, reason: WaitReason) -> None:
+        """Record why the turn waits: a ``turn_waiting`` event has arrived.
+
+        The job stays ``waiting_for_turn``; a later reason replaces an
+        earlier one.
+
+        Args:
+            reason: ``"own_turn"`` or ``"capacity"``.
+
+        Raises:
+            CallJobStateError: If the job is not ``waiting_for_turn``.
+        """
+        if self.state != "waiting_for_turn":
+            raise CallJobStateError(f"Cannot note a wait on a job that is {self.state}.")
+        self.wait_reason = reason
+
     def start(self) -> None:
         """Mark the turn as running: its first event has arrived.
+
+        Clears :attr:`wait_reason`.
 
         Raises:
             CallJobStateError: If the job is not ``waiting_for_turn``.
@@ -99,6 +130,7 @@ class CallJob:
         if self.state != "waiting_for_turn":
             raise CallJobStateError(f"Cannot start a job that is {self.state}.")
         self.state = "running"
+        self.wait_reason = None
 
     def complete(
         self,
@@ -157,12 +189,16 @@ class CallJob:
         """Return the job's wire shape for the poll endpoint.
 
         Returns:
-            Always ``{"job_id", "state"}``; on ``done`` also ``speakable``,
-            ``prose``, ``charts`` and ``message_id``; on ``failed`` also
-            ``error``.
+            Always ``{"job_id", "state"}``; on ``waiting_for_turn`` also
+            ``wait_reason`` once a reason is recorded; on ``done`` also
+            ``speakable``, ``prose``, ``charts`` and ``message_id``; on
+            ``failed`` also ``error``.
         """
         payload: dict[str, Any] = {"job_id": self.job_id, "state": self.state}
-        if self.state == "done":
+        if self.state == "waiting_for_turn":
+            if self.wait_reason is not None:
+                payload["wait_reason"] = self.wait_reason
+        elif self.state == "done":
             payload.update(
                 speakable=self.speakable,
                 prose=self.prose,

@@ -130,6 +130,14 @@
     font-style: italic;
 }
 
+/* The status line of a waiting turn (ADR-0144 §4), placed by chat.js
+ * before the assistant bubble — never inside it, so a voice turn does not
+ * speak it — and removed at the turn's next event. */
+.chat-waiting {
+    margin: 0 0 var(--ui-space-2);
+    color: var(--ui-text-secondary);
+}
+
 .chat-message__meta {
     margin-top: 4px;
     font-size: 0.75rem;

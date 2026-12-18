@@ -4,8 +4,9 @@
 """The ``ask_shirley`` job records and their bounded store (ADR-0137 §3, §4).
 
 Pure: no database, no event loop. What is pinned here is the state machine
-the poll endpoint reports — a job waits for the turn, runs, and ends done,
-failed or cancelled; a cancel that races a completion changes nothing — and
+the poll endpoint reports — a job waits for the turn, recording why while it
+waits, runs, and ends done, failed or cancelled; a cancel that races a
+completion changes nothing — and
 the store's two promises: it stays bounded, and a job id resolves only under
 the session that owns it.
 """
@@ -43,6 +44,76 @@ def test_start_makes_the_job_running() -> None:
 
     assert job.state == "running"
     assert job.is_terminal is False
+
+
+def test_note_waiting_records_the_reason_and_the_result_reports_it() -> None:
+    """A ``turn_waiting`` reason keeps the job waiting; a later one replaces it (ADR-0144 §4)."""
+    job = _job()
+
+    job.note_waiting("own_turn")
+    assert job.state == "waiting_for_turn"
+    assert job.result() == {
+        "job_id": "job000000001",
+        "state": "waiting_for_turn",
+        "wait_reason": "own_turn",
+    }
+
+    job.note_waiting("capacity")
+    assert job.wait_reason == "capacity"
+    assert job.result()["wait_reason"] == "capacity"
+
+
+def test_start_clears_the_reason_and_a_running_result_has_none() -> None:
+    """Admitted: the reason is gone, and ``running`` names only id and state."""
+    job = _job()
+    job.note_waiting("capacity")
+
+    job.start()
+
+    assert job.wait_reason is None
+    assert job.result() == {"job_id": "job000000001", "state": "running"}
+
+
+def test_note_waiting_refuses_a_job_that_is_not_waiting() -> None:
+    """Running, done, failed or cancelled: ``note_waiting`` raises and changes nothing."""
+    for make in (
+        lambda job: (job.start(), job)[1],
+        _done,
+        lambda job: (job.fail("boom"), job)[1],
+        lambda job: (job.cancel(), job)[1],
+    ):
+        job = make(_job())
+        before = job.result()
+
+        with pytest.raises(CallJobStateError):
+            job.note_waiting("own_turn")
+        assert job.wait_reason is None
+        assert job.result() == before
+
+
+def test_a_job_that_never_waited_has_no_wait_reason_key() -> None:
+    """No ``turn_waiting`` event: no state's result carries ``wait_reason``."""
+    waiting = _job()
+    running = _job()
+    running.start()
+    done = _done(_job())
+    failed = _job()
+    failed.fail("boom")
+    cancelled = _job()
+    cancelled.cancel()
+
+    for job in (waiting, running, done, failed, cancelled):
+        assert "wait_reason" not in job.result(), job.state
+
+
+def test_a_cancelled_waiting_job_drops_its_reason_from_the_result() -> None:
+    """The reason is reported only while waiting: cancelled names id and state."""
+    job = _job()
+    job.note_waiting("capacity")
+
+    job.cancel()
+
+    assert job.result() == {"job_id": "job000000001", "state": "cancelled"}
 
 
 def test_complete_from_running_is_done_with_the_answer() -> None:

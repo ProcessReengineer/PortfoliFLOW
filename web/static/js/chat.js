@@ -16,9 +16,11 @@
 //   2. Submit on Enter; insert a newline on Shift+Enter.
 //   3. Open a one-shot ``EventSource`` for each turn-started fragment
 //      that HTMX swaps into ``#chat-history``, dispatching the full
-//      server event vocabulary (message, tool_called, tool_completed,
-//      chart, case_write, done, error) into the assistant bubble. The ``chart``
-//      event carries either an interactive Plotly figure spec
+//      server event vocabulary (waiting, message, tool_called, tool_completed,
+//      chart, case_write, done, error) into the assistant bubble. A
+//      ``waiting`` event names why the turn is not yet admitted (ADR-0144
+//      §4); it shows a status line before the bubble until the next
+//      event. The ``chart`` event carries either an interactive Plotly figure spec
 //      (``chart_format: "plotly"``, the web path — ADR-0048) or a
 //      data: URI (``chart_format: "png"``, from ``generate_chart``);
 //      Plotly figures go through the shared render helper in
@@ -36,6 +38,14 @@
     // Monotonic counter giving every Plotly chart div a unique,
     // deterministic id across the lifetime of the page.
     let chartCounter = 0;
+
+    // The status line of a waiting turn, per reason of the server's
+    // ``waiting`` event (ADR-0144 §4). The call panel's busy line says the
+    // same (call_panel.js).
+    const WAITING_COPY = {
+        own_turn: "Shirley is still on your previous request — this one is next.",
+        capacity: "Shirley is busy with other requests — hold on.",
+    };
 
     function scrollHistoryToBottom() {
         const history = document.getElementById("chat-history");
@@ -227,7 +237,33 @@
         const runningBadges = new Map();
         let serverErrorRendered = false;
 
+        // The waiting turn's status line. It sits before the bubble, never
+        // inside it: a voice turn speaks ``bubble.textContent`` at ``done``,
+        // and the line must not be spoken.
+        let waitingLine = null;
+
+        function clearWaiting() {
+            if (waitingLine) {
+                waitingLine.remove();
+                waitingLine = null;
+            }
+        }
+
         const eventSource = new EventSource(url);
+
+        // A later reason replaces the text; an unknown one shows nothing.
+        eventSource.addEventListener("waiting", function (event) {
+            const reason = (event.data || "").trim();
+            if (!Object.prototype.hasOwnProperty.call(WAITING_COPY, reason)) return;
+            if (!waitingLine) {
+                waitingLine = document.createElement("p");
+                waitingLine.className = "chat-waiting";
+                waitingLine.setAttribute("role", "status");
+                bubble.insertAdjacentElement("beforebegin", waitingLine);
+            }
+            waitingLine.textContent = WAITING_COPY[reason];
+            scrollHistoryToBottom();
+        });
 
         // Server emits chunks already HTML-escaped by ``_html_escape``;
         // we use ``insertAdjacentHTML`` so entities (``&amp;`` etc.) render
@@ -235,11 +271,13 @@
         // the native ``EventSource`` — no leading-space trim like the
         // HTMX SSE extension does.
         eventSource.addEventListener("message", function (event) {
+            clearWaiting();
             bubble.insertAdjacentHTML("beforeend", event.data);
             scrollHistoryToBottom();
         });
 
         eventSource.addEventListener("tool_called", function (event) {
+            clearWaiting();
             const name = event.data || "";
             if (!toolsContainer) return;
             const badge = document.createElement("span");
@@ -250,6 +288,7 @@
         });
 
         eventSource.addEventListener("tool_completed", function (event) {
+            clearWaiting();
             const name = event.data || "";
             const running = runningBadges.get(name);
             if (running) {
@@ -267,6 +306,7 @@
         });
 
         eventSource.addEventListener("chart", function (event) {
+            clearWaiting();
             let payload;
             try {
                 payload = JSON.parse(event.data);
@@ -331,6 +371,7 @@
         });
 
         eventSource.addEventListener("case_write", function (event) {
+            clearWaiting();
             let payload;
             try {
                 payload = JSON.parse(event.data);
@@ -346,6 +387,7 @@
         });
 
         eventSource.addEventListener("error", function (event) {
+            clearWaiting();
             // Server-emitted, named ``error`` event — distinct from
             // the EventSource transport-level ``onerror`` callback.
             const text = (event.data || "An unknown error occurred.").trim();
@@ -360,6 +402,7 @@
         });
 
         eventSource.addEventListener("done", function (event) {
+            clearWaiting();
             eventSource.close();
             if (isVoice) {
                 // ``textContent`` is the decoded prose (the wire is
@@ -388,6 +431,7 @@
         // default reconnect behaviour is exactly what produced the
         // post-completion 404 storm; we explicitly do not retry.
         eventSource.onerror = function () {
+            clearWaiting();
             if (eventSource.readyState === EventSource.CLOSED) return;
             if (!serverErrorRendered) {
                 bubble.insertAdjacentHTML(

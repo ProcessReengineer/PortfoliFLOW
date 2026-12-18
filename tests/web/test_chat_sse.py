@@ -17,6 +17,11 @@ without needing a real LLM endpoint:
 * The case-write path (P-CS-5b) — a ``case_write`` stream event becomes a
   ``case_write`` SSE event carrying the write's fields, the Undo URL and the
   CSRF field name, never the model's acknowledgement (D-CS-B-114).
+* The waiting path (ADR-0144 §4) — a ``turn_waiting`` stream event becomes a
+  ``waiting`` SSE event whose data is the reason as plain text; an unknown
+  reason yields nothing. Against the real core and the real turn gate, a
+  client that disconnects while its turn waits gives up its place in the
+  gate. The served ``chat.js`` carries the status line's listener and copy.
 * The auth gating (a request for someone else's turn returns 404).
 
 The stop-token regression test exercises the ``_StopTokenStripper``
@@ -26,6 +31,7 @@ leak the control token into the rendered SSE chunks.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 from collections.abc import AsyncGenerator, AsyncIterator
@@ -43,8 +49,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.ai_models import Message, MessageRole
-from services.ai_service_core import StreamEvent
-from services.turn_gate import TurnKey
+from services.ai_service_core import AIServiceCore, ResolvedLLM, StreamEvent
+from services.turn_gate import GateStats, TurnKey, get_turn_gate
 from services.password_hashing import hash_password
 from web.main import create_app
 from web.routes.chat import _CHART_SPEC_BYTE_CAP
@@ -343,15 +349,15 @@ async def test_sse_error_event_closes_stream(
     assert "Boom!" in response.text
 
 
-async def test_sse_keys_the_turn_on_the_session_and_ignores_turn_waiting(
+async def test_sse_keys_the_turn_on_the_session_and_shows_turn_waiting(
     web_client_factory: Any,
     seeded_user: tuple[UUID, str, str],
 ) -> None:
-    """The turn is keyed on the session's person; ``turn_waiting`` adds no frame yet.
+    """The turn is keyed on the session's person; ``turn_waiting`` is a ``waiting`` frame.
 
-    ADR-0144 §1: the route passes ``TurnKey(tenant_id, user_id)``. Showing
-    the waiting state is P-HS-3c-2; until then the event produces no output,
-    so the frames equal those of an unobstructed turn.
+    ADR-0144 §1: the route passes ``TurnKey(tenant_id, user_id)``. ADR-0144
+    §4: each ``turn_waiting`` becomes one ``waiting`` frame whose data is the
+    reason as plain text, before the turn's own frames.
     """
     user_id, email, password = seeded_user
     fake_msg = Message(role=MessageRole.ASSISTANT, content="Hi")
@@ -368,9 +374,163 @@ async def test_sse_keys_the_turn_on_the_session_and_ignores_turn_waiting(
 
     assert response.status_code == 200
     frames = _parse_sse_frames(response.text)
-    assert frames == [("message", "Hi"), ("done", fake_msg.id)]
+    assert frames == [
+        ("waiting", "own_turn"),
+        ("waiting", "capacity"),
+        ("message", "Hi"),
+        ("done", fake_msg.id),
+    ]
     fake = client._transport.app.state.ai_core  # type: ignore[attr-defined]
     assert fake.last_turn_key == TurnKey(tenant_id=SENTINEL_TENANT_ID, user_id=user_id)
+
+
+async def test_sse_an_unknown_wait_reason_yields_no_frame(
+    web_client_factory: Any,
+    seeded_user: tuple[UUID, str, str],
+) -> None:
+    """A ``turn_waiting`` reason other than the two is ignored: no frame at all."""
+    _id, email, password = seeded_user
+    fake_msg = Message(role=MessageRole.ASSISTANT, content="Hi")
+    events: list[StreamEvent] = [
+        StreamEvent("turn_waiting", {"reason": "lunch"}),
+        StreamEvent("turn_waiting", {}),
+        StreamEvent("chunk", {"text": "Hi"}),
+        StreamEvent("stream_finished", {"message": fake_msg, "iterations": 0}),
+    ]
+    client = await web_client_factory(events)
+    csrf = await _login_and_get_csrf(client, email, password)
+    turn_id = await _open_turn(client, csrf, "hello")
+    response = await client.get(f"/chat/stream/{turn_id}")
+
+    assert response.status_code == 200
+    assert _parse_sse_frames(response.text) == [("message", "Hi"), ("done", fake_msg.id)]
+
+
+async def test_the_chat_script_shows_the_waiting_line(
+    web_client_factory: Any,
+    seeded_user: tuple[UUID, str, str],
+) -> None:
+    """``chat.js`` is served with the ``waiting`` listener and both sentences (ADR-0144 §4)."""
+    _id, email, password = seeded_user
+    client = await web_client_factory([])
+    await _login_and_get_csrf(client, email, password)
+
+    response = await client.get("/static/js/chat.js")
+
+    assert response.status_code == 200
+    script = response.content.decode("utf-8")
+    assert 'addEventListener("waiting"' in script
+    assert "Shirley is still on your previous request — this one is next." in script
+    assert "Shirley is busy with other requests — hold on." in script
+
+
+async def test_a_waiting_turn_gives_up_its_gate_place_when_the_client_disconnects(
+    seeded_user: tuple[UUID, str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """F-2: the real core, the real gate — a disconnect while waiting releases the place.
+
+    The gate has one slot, and the test holds it with a ticket of its own
+    under another person's key, so the session's turn waits for capacity and
+    the model is never reached (its client factory would fail the test).
+    httpx's ASGI transport cannot disconnect mid-stream, so the stream is
+    driven at the ASGI level with the HTTP spec version uvicorn announces
+    (2.3): Starlette's ``StreamingResponse`` then listens for
+    ``http.disconnect`` in a task group and cancels the body iterator, and
+    the cancellation reaches the core's wait in the gate, whose ``finally``
+    releases the ticket.
+    """
+    _id, email, password = seeded_user
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-env-openrouter")
+    monkeypatch.setenv("SHIRLEY_MODEL", "anthropic/claude-sonnet-4.5")
+    model_calls: list[ResolvedLLM] = []
+
+    def _no_model(self: AIServiceCore, llm: ResolvedLLM) -> Any:
+        model_calls.append(llm)
+        raise AssertionError("the model call was reached")
+
+    monkeypatch.setattr(AIServiceCore, "_make_async_client", _no_model)
+    settings = WebSettings(
+        web_host="127.0.0.1",
+        web_port=8000,
+        session_cookie_name="portfoliflow_session",
+        csrf_cookie_name="portfoliflow_csrf_pre_session",
+        database_url=DATABASE_URL,
+        database_url_superuser=DATABASE_URL_SUPERUSER,
+        session_cookie_secure=False,
+        ai_turn_concurrency_limit=1,
+    )
+    app = create_app(settings)
+
+    async with AsyncExitStack() as stack:
+        await stack.enter_async_context(app.router.lifespan_context(app))
+        assert isinstance(app.state.ai_core, AIServiceCore)  # the real core, no fake
+        client = AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver")
+        await stack.enter_async_context(client)
+        csrf = await _login_and_get_csrf(client, email, password)
+        turn_id = await _open_turn(client, csrf, "hello")
+        cookie = "; ".join(f"{c.name}={c.value}" for c in client.cookies.jar)
+        path = f"/chat/stream/{turn_id}"
+        scope: dict[str, Any] = {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.3"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode(),
+            "root_path": "",
+            "query_string": b"",
+            "headers": [
+                (b"host", b"testserver"),
+                (b"accept", b"text/event-stream"),
+                (b"cookie", cookie.encode()),
+            ],
+            "client": ("127.0.0.1", 50000),
+            "server": ("testserver", 80),
+        }
+        request_sent = False
+        disconnect = asyncio.Event()
+        waiting_sent = asyncio.Event()
+        bodies: list[bytes] = []
+
+        async def receive() -> dict[str, Any]:
+            nonlocal request_sent
+            if not request_sent:
+                request_sent = True
+                return {"type": "http.request", "body": b"", "more_body": False}
+            await disconnect.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message: dict[str, Any]) -> None:
+            if message["type"] == "http.response.body":
+                bodies.append(message.get("body", b""))
+                if b"event: waiting" in message.get("body", b""):
+                    waiting_sent.set()
+
+        gate = get_turn_gate()
+        holder = gate.enqueue(TurnKey(tenant_id=SENTINEL_TENANT_ID, user_id=uuid4()))
+        assert holder.admitted
+        stream = asyncio.create_task(app(scope, receive, send))
+        try:
+            await asyncio.wait_for(waiting_sent.wait(), timeout=5)
+            assert gate.stats() == GateStats(limit=1, running=1, waiting=1, keys=2)
+
+            disconnect.set()
+            for _ in range(250):
+                if gate.stats().waiting == 0:
+                    break
+                await asyncio.sleep(0.02)
+
+            assert gate.stats() == GateStats(limit=1, running=1, waiting=0, keys=1)
+            await asyncio.wait_for(stream, timeout=5)
+            assert model_calls == []
+            assert _parse_sse_frames(b"".join(bodies).decode()) == [("waiting", "capacity")]
+        finally:
+            holder.release()
+            if not stream.done():
+                stream.cancel()
+            await asyncio.gather(stream, return_exceptions=True)
 
 
 async def test_sse_plotly_chart_artifact_yields_chart_event(

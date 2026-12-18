@@ -8,7 +8,8 @@
 //      knows only the adapter interface, never the vendor SDK.
 //   2. The panel (``_partials/call_panel.html``): it replaces .chat-composer
 //      for the call's duration and shows one state at a time — connecting,
-//      listening, speaking, working (busy, overrun), muted, error, ended.
+//      listening, speaking, working (busy, own turn, overrun), muted, error,
+//      ended.
 //   3. The live transcript: every final line is appended to #chat-history as
 //      it arrives and relayed to /chat/call/events in ``seq`` order; the
 //      server ignores a line it already has, so a failed relay is retried.
@@ -32,7 +33,8 @@
         listening: "Listening",
         speaking: "Shirley is speaking",
         working: "Looking that up…",
-        workingBusySub: "Shirley is busy with another request — hold on.",
+        workingBusySub: "Shirley is busy with other requests — hold on.",
+        workingOwnTurnSub: "Shirley is still on your previous request — this one is next.",
         overrun: "This is taking longer",
         overrunSub: "The answer will appear in the chat.",
         muted: "Microphone muted",
@@ -84,6 +86,13 @@
             dot: "work",
             title: COPY.working,
             sub: COPY.workingBusySub,
+            tone: "warn",
+            timer: true,
+        },
+        "working-own-turn": {
+            dot: "work",
+            title: COPY.working,
+            sub: COPY.workingOwnTurnSub,
             tone: "warn",
             timer: true,
         },
@@ -232,7 +241,10 @@
 
     function displayState(c) {
         if (c.phase !== "live") return c.phase;
-        if (c.job) return c.job.busy ? "working-busy" : "working";
+        if (c.job) {
+            if (!c.job.busy) return "working";
+            return c.job.waitReason === "own_turn" ? "working-own-turn" : "working-busy";
+        }
         if (c.overrun) return "working-overrun";
         if (c.muted) return "muted";
         return c.mode === "speaking" ? "speaking" : "listening";
@@ -596,16 +608,26 @@
                     console.debug("call:", "job", state);
                 }
                 if (state === "waiting_for_turn") {
-                    const busy = Date.now() - job.startedAt >= BUSY_AFTER_MS;
-                    if (busy !== job.busy) {
+                    // Busy only with a reason the server reports (ADR-0144
+                    // §4): a job waiting without one was admitted and awaits
+                    // the model's first token, which is not busy.
+                    const reason =
+                        data.wait_reason === "own_turn" || data.wait_reason === "capacity"
+                            ? data.wait_reason
+                            : null;
+                    const busy =
+                        reason !== null && Date.now() - job.startedAt >= BUSY_AFTER_MS;
+                    if (busy !== job.busy || reason !== job.waitReason) {
                         job.busy = busy;
-                        console.debug("call:", "job busy", busy);
+                        job.waitReason = reason;
+                        console.debug("call:", "job busy", busy, reason);
                         render(c);
                     }
                 } else if (state === "running") {
-                    if (job.busy) {
+                    if (job.busy || job.waitReason !== null) {
                         job.busy = false;
-                        console.debug("call:", "job busy", false);
+                        job.waitReason = null;
+                        console.debug("call:", "job busy", false, null);
                         render(c);
                     }
                 } else if (state === "done") {
@@ -651,6 +673,7 @@
             settled: false,
             finished: false,
             busy: false,
+            waitReason: null,
             slow: false,
             state: "",
             resolve: null,

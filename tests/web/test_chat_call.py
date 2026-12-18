@@ -29,9 +29,11 @@ What is pinned here:
   resolution and tool context, appends only what the turn produced — marked
   ``channel="call"``, the question itself never stored — binds its charts,
   rewrites the answer for the ear (falling back to the language's sentence
-  when the rewrite fails) and outlives the poll. A cancel discards the turn
-  and closes its generator; a cancel after the end changes nothing; an error
-  event fails the job with nothing appended.
+  when the rewrite fails) and outlives the poll. While the turn waits, the
+  poll reports why (ADR-0144 §4). A cancel of a waiting job cancels its task
+  at once (D-HS-3-13); a cancel of a running one discards the turn and closes
+  its generator at the next event; a cancel after the end changes nothing;
+  an error event fails the job with nothing appended.
 * **The relay and the end line** (ADR-0137 §5). Transcript lines land in
   ``seq`` order, each once, however often and in whatever order the
   browser sends them; the end line renders in the history fragment and
@@ -394,8 +396,10 @@ class _FakeCallCore:
     ``stream_response`` yields ``events`` in order and, before the event at
     an index in ``gates``, waits for that gate — so a test can hold the turn
     before its first event (still waiting for the lock) or mid-stream. It
-    records what each turn was handed and whether the turn's generator was
-    closed early. ``run_synthesis`` returns ``synthesis`` or raises it.
+    records what each turn was handed, whether the turn's generator was
+    closed early (``closed``: ``aclose()`` at a yield) and whether it ended at
+    all (``ended``: also by a cancellation of the task that drives it).
+    ``run_synthesis`` returns ``synthesis`` or raises it.
     """
 
     def __init__(self) -> None:
@@ -403,6 +407,7 @@ class _FakeCallCore:
         self.gates: dict[int, asyncio.Event] = {}
         self.turns: list[dict[str, Any]] = []
         self.closed = False
+        self.ended = False
         self.synthesis: SynthesisResult | Exception = SynthesisResult(
             tool_calls=[{"name": "speak", "arguments": {"text": _SPOKEN}, "id": "c1"}],
             raw_text="",
@@ -441,6 +446,8 @@ class _FakeCallCore:
         except GeneratorExit:
             self.closed = True
             raise
+        finally:
+            self.ended = True
 
     async def run_synthesis(self, **kwargs: Any) -> SynthesisResult:
         self.synthesis_calls.append(kwargs)
@@ -596,6 +603,22 @@ async def _finish(app: Any, job_id: str) -> None:
     for (_session_id, running_id), task in list(app.state.call_tasks.items()):
         if running_id == job_id:
             await asyncio.wait_for(task, timeout=5)
+
+
+def _task_of(app: Any, job_id: str) -> asyncio.Task[None]:
+    """Return the job's task; the store drops it when it ends, so take it first."""
+    (task,) = [
+        task
+        for (_session_id, running_id), task in app.state.call_tasks.items()
+        if running_id == job_id
+    ]
+    return task
+
+
+async def _settle(task: asyncio.Task[None]) -> None:
+    """Wait for ``task`` to end, however it ends; bounded."""
+    await asyncio.wait({task}, timeout=5)
+    assert task.done()
 
 
 def _history(app: Any) -> Conversation:
@@ -788,13 +811,49 @@ async def test_a_job_stays_waiting_through_turn_waiting_and_runs_on_the_next_eve
     assert fake_core.turns[0]["turn_key"] == TurnKey(tenant_id=SENTINEL_TENANT_ID, user_id=user_id)
 
 
+async def test_a_waiting_job_reports_why_it_waits_until_it_runs(
+    app_client: Any,
+    seeded_user: tuple[UUID, str, str],
+    fake_core: _FakeCallCore,
+    call_on: None,
+) -> None:
+    """ADR-0144 §4: the poll carries ``wait_reason`` while waiting, and only then."""
+    client, _app = app_client
+    _uid, email, password = seeded_user
+    csrf = await _login(client, email, password)
+    after_waiting, before_finish = _Checkpoint(), asyncio.Event()
+    fake_core.gates = {1: after_waiting, 2: before_finish}
+    fake_core.events = [
+        StreamEvent("turn_waiting", {"reason": "capacity"}),
+        StreamEvent("chunk", {"text": "Gut"}),
+        _finished(Message(role=MessageRole.ASSISTANT, content="Gut.")),
+    ]
+
+    job_id = (await _ask(client, csrf)).json()["job_id"]
+    await asyncio.wait_for(after_waiting.reached.wait(), timeout=5)
+    assert await _job_state(client, job_id) == {
+        "job_id": job_id,
+        "state": "waiting_for_turn",
+        "wait_reason": "capacity",
+    }
+
+    after_waiting.set()
+    assert await _poll_until(client, job_id, "running") == {"job_id": job_id, "state": "running"}
+    before_finish.set()
+    await _poll_until(client, job_id, "done")
+
+
 async def test_a_job_cancelled_at_turn_waiting_closes_its_turn(
     app_client: Any,
     seeded_user: tuple[UUID, str, str],
     fake_core: _FakeCallCore,
     call_on: None,
 ) -> None:
-    """Cancelled while the turn waits: the turn is closed and nothing is appended."""
+    """Cancelled while the turn waits: the turn is ended and nothing is appended.
+
+    D-HS-3-13: the job's task is cancelled at once, so the turn ends inside its
+    wait — a later admission finds nothing left to run.
+    """
     client, app = app_client
     _uid, email, password = seeded_user
     csrf = await _login(client, email, password)
@@ -808,15 +867,63 @@ async def test_a_job_cancelled_at_turn_waiting_closes_its_turn(
 
     job_id = (await _ask(client, csrf)).json()["job_id"]
     await asyncio.wait_for(after_waiting.reached.wait(), timeout=5)
+    task = _task_of(app, job_id)
     response = await client.post(f"/chat/call/jobs/{job_id}/cancel", headers={"X-CSRF-Token": csrf})
     assert response.json() == {"job_id": job_id, "state": "cancelled"}
 
     after_waiting.set()
-    await _finish(app, job_id)
+    await _settle(task)
 
-    assert fake_core.closed is True
+    assert task.cancelled() is True
+    assert fake_core.ended is True
     assert _history(app).messages == []
     assert (await _job_state(client, job_id))["state"] == "cancelled"
+
+
+async def test_a_waiting_job_that_is_never_admitted_ends_at_once_on_cancel(
+    app_client: Any,
+    seeded_user: tuple[UUID, str, str],
+    fake_core: _FakeCallCore,
+    call_on: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D-HS-3-13: no admission is needed for the turn to end — the task is cancelled.
+
+    The fake turn reports ``turn_waiting`` and then waits on an event nobody
+    sets, as a turn behind a full gate does. The cancel ends the task inside
+    that wait: the generator has ended, nothing is appended, the job is
+    ``cancelled`` and not failed, and nothing is logged as unexpected.
+    """
+    client, app = app_client
+    _uid, email, password = seeded_user
+    csrf = await _login(client, email, password)
+    never = _Checkpoint()
+    fake_core.gates = {1: never}
+    fake_core.events = [
+        StreamEvent("turn_waiting", {"reason": "capacity"}),
+        _finished(Message(role=MessageRole.ASSISTANT, content="Gut.")),
+    ]
+    unexpected: list[str] = []
+
+    def _record_exception(msg: str, *args: Any, **_kwargs: Any) -> None:
+        unexpected.append(msg % args)
+
+    monkeypatch.setattr(chat_routes.logger, "exception", _record_exception)
+
+    job_id = (await _ask(client, csrf)).json()["job_id"]
+    await asyncio.wait_for(never.reached.wait(), timeout=5)
+    task = _task_of(app, job_id)
+    response = await client.post(f"/chat/call/jobs/{job_id}/cancel", headers={"X-CSRF-Token": csrf})
+    assert response.json() == {"job_id": job_id, "state": "cancelled"}
+    await _settle(task)
+
+    assert task.cancelled() is True
+    assert never.is_set() is False
+    assert fake_core.ended is True
+    assert _history(app).messages == []
+    assert await _job_state(client, job_id) == {"job_id": job_id, "state": "cancelled"}
+    assert unexpected == []
+    assert app.state.call_tasks == {}
 
 
 async def test_a_cancel_discards_the_turn_and_closes_its_generator(
@@ -838,6 +945,7 @@ async def test_a_cancel_discards_the_turn_and_closes_its_generator(
 
     job_id = (await _ask(client, csrf)).json()["job_id"]
     await _poll_until(client, job_id, "running")
+    task = _task_of(app, job_id)
     response = await client.post(f"/chat/call/jobs/{job_id}/cancel", headers={"X-CSRF-Token": csrf})
     assert response.status_code == 200
     assert response.json() == {"job_id": job_id, "state": "cancelled"}
@@ -845,6 +953,9 @@ async def test_a_cancel_discards_the_turn_and_closes_its_generator(
     held.set()
     await _finish(app, job_id)
 
+    # D-HS-3-13: a running job is only flagged; its task ends through the flag.
+    assert task.done() is True
+    assert task.cancelled() is False
     assert _history(app).messages == []
     assert fake_core.closed is True
     assert (await _job_state(client, job_id))["state"] == "cancelled"
@@ -1392,6 +1503,11 @@ async def test_the_call_assets_are_served(
         assert endpoint in panel, endpoint
     assert 'console.error("call: start failed"' in panel
     assert "Ich konnte Shirley gerade nicht erreichen." in panel
+    # The busy line appears only with a reason, worded per reason (ADR-0144 §4).
+    panel_utf8 = responses["/static/js/call_panel.js"].content.decode("utf-8")
+    assert "Shirley is still on your previous request — this one is next." in panel_utf8
+    assert "Shirley is busy with other requests — hold on." in panel_utf8
+    assert "wait_reason" in panel_utf8
     assert 'console.debug("call:", "sdk imported")' in adapter
 
 

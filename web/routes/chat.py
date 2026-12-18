@@ -173,7 +173,7 @@ from services.investments.credential_resolver import (
 )
 from services.irene.briefing_material import MATERIAL_VERSION
 from services.tools._tool_context import ToolExecutionContext
-from services.turn_gate import TurnKey
+from services.turn_gate import TurnKey, WaitReason
 from services.vision_capabilities import (
     ALLOWED_IMAGE_MIME_TYPES,
     MAX_IMAGE_BYTES,
@@ -2309,6 +2309,26 @@ def _turn_key_for(session: SessionDTO) -> TurnKey:
     return TurnKey(tenant_id=session.tenant_id, user_id=session.user_id)
 
 
+def _wait_reason(payload: Mapping[str, Any], *, where: str) -> WaitReason | None:
+    """Return the reason a ``turn_waiting`` event carries, or ``None`` if it is unknown.
+
+    Shared by the typed turn and a voice call's job (ADR-0144 §4). An unknown
+    reason is logged as a warning and shown nowhere.
+
+    Args:
+        payload: The event's payload, ``{"reason": "own_turn" | "capacity"}``.
+        where: The turn or job, for the warning.
+
+    Returns:
+        ``"own_turn"`` or ``"capacity"``; ``None`` for anything else.
+    """
+    reason = payload.get("reason")
+    if reason == "own_turn" or reason == "capacity":
+        return reason
+    logger.warning("%s: turn_waiting with an unknown reason %r ignored.", where, reason)
+    return None
+
+
 @router.get("/chat/stream/{turn_id}")
 async def chat_stream(
     request: Request,
@@ -2320,8 +2340,11 @@ async def chat_stream(
     The endpoint reads the stashed user message, builds a one-shot
     :class:`Conversation`, drives :meth:`AIServiceCore.stream_response`,
     and translates each :class:`StreamEvent` into the matching SSE
-    event (``message`` / ``tool_called`` / ``tool_completed`` /
-    ``chart`` / ``case_write`` / ``done`` / ``error``).
+    event (``waiting`` / ``message`` / ``tool_called`` /
+    ``tool_completed`` / ``chart`` / ``case_write`` / ``done`` /
+    ``error``). ``waiting`` carries, as plain text, why the turn is not yet
+    admitted by the turn gate — ``own_turn`` or ``capacity`` (ADR-0144 §4);
+    the browser shows a status line until the next event.
 
     A request for someone else's turn (or a stale id) returns 404 —
     the store is keyed by ``(session_id, turn_id)``, so the lookup
@@ -2383,7 +2406,13 @@ async def chat_stream(
                         return
                     et = event.event_type
                     payload = event.payload
-                    if et == "chunk":
+                    if et == "turn_waiting":
+                        # The turn waits for the turn gate (ADR-0144 §4):
+                        # behind this person's earlier turn, or for a slot.
+                        reason = _wait_reason(payload, where=f"chat-stream turn {turn_id}")
+                        if reason is not None:
+                            yield _format_sse("waiting", reason)
+                    elif et == "chunk":
                         safe = stripper.process(str(payload.get("text", "")))
                         if safe:
                             yield _format_sse("message", _html_escape(safe))
@@ -2562,10 +2591,11 @@ async def chat_stream(
 # endpoint mints it (a 12-hex UUID slice) and returns it with the vendor
 # credential. Here it is opaque — it keys the relay cursor, and nothing else.
 #
-# A job runs one ordinary Shirley turn under the turn lock, with the tool
-# allowlist, through the typed turn's own machinery — the recorder, the chart
-# binding, the trim, the briefed system prompt, the per-turn LLM resolution
-# and the tool context — and then rewrites the written answer for the ear.
+# A job runs one ordinary Shirley turn, admitted by the turn gate under the
+# session person's key (ADR-0144 §1–§3), with the tool allowlist, through the
+# typed turn's own machinery — the recorder, the chart binding, the trim, the
+# briefed system prompt, the per-turn LLM resolution and the tool context —
+# and then rewrites the written answer for the ear.
 # The job outlives the request that started it; the browser stops polling at
 # 75 s and the job runs to completion, so the answer still lands in the chat.
 #
@@ -2824,8 +2854,9 @@ async def _run_call_job(
 ) -> None:
     """Run one ``ask_shirley`` job to its end (ADR-0137 §3).
 
-    One ordinary Shirley turn on the session's history, under the turn lock
-    and with :data:`CALL_TOOL_ALLOWLIST`, consumed through the typed turn's
+    One ordinary Shirley turn on the session's history, admitted by the turn
+    gate under the session person's key and run with
+    :data:`CALL_TOOL_ALLOWLIST`, consumed through the typed turn's
     recorder, chart binding and trim; then a short non-streaming rewrite of
     the written answer for the ear. The model is handed a transient copy of
     the history that ends on the question — the agent's question is the
@@ -2833,18 +2864,22 @@ async def _run_call_job(
     but the question is never stored: the history receives only what the
     recorder collects, every message marked ``channel="call"``.
 
-    Cancellation is the job's flag and nothing else. This task is never
-    cancelled and its generator is never closed from another coroutine: the
-    turn may be parked in the thread that waits for the turn lock, or inside
-    a thread-bound tool, and cancelling that await would leave a thread that
-    takes the lock with nobody to release it — while ``aclose()`` on a
-    running generator raises. Instead the loop reads the flag at the next
-    event, ``aclosing()`` closes the generator at that yield, and the core's
-    ``finally`` chain (end of turn, client close, tool context cleared, lock
-    released) runs in order; a tool already running completes first. A
-    cancelled turn appends nothing. A cancel that arrives after the answer
-    was appended cannot take it back — the race ADR-0137 accepts — and
-    leaves the job cancelled.
+    Cancellation depends on where the job is (D-HS-3-13). A job still
+    ``waiting_for_turn`` is ended at once: the cancel route cancels this
+    task, whose ``CancelledError`` runs the core's ``finally`` and releases
+    the turn's place in the gate. That is safe because the task holds no
+    thread then — it is before the turn, inside the gate's wait, or awaiting
+    the model's first event, and :meth:`CallJob.start` runs synchronously on
+    the first admitted event, before the core can dispatch a tool. The
+    handler below catches ``Exception`` only, so the cancellation ends the
+    task without failing the job, logging or appending. A ``running`` job
+    is never cancelled from outside, because a tool may be running in a
+    thread: the loop reads the flag at the next event, ``aclosing()`` closes
+    the generator at that yield, and the core's ``finally`` chain (client
+    close, place in the gate released) runs in order; a tool already running
+    completes first. A cancelled turn appends nothing. A cancel that arrives
+    after the answer was appended cannot take it back — the race ADR-0137
+    accepts — and leaves the job cancelled.
 
     The job is ``waiting_for_turn`` until the turn's first event other than
     ``turn_waiting``, which proves the turn was admitted by the turn gate;
@@ -2895,7 +2930,10 @@ async def _run_call_job(
                 if job.cancel_requested:
                     break  # aclosing() closes the generator; nothing is kept
                 if event.event_type == "turn_waiting":
-                    continue  # the job records its reason in P-HS-3c-2
+                    reason = _wait_reason(event.payload, where=f"chat-call job {job.job_id}")
+                    if reason is not None:
+                        job.note_waiting(reason)  # the poll reports it (ADR-0144 §4)
+                    continue
                 if job.state == "waiting_for_turn":
                     job.start()  # the first such event proves the turn was admitted
                 et = event.event_type
@@ -3238,12 +3276,22 @@ async def cancel_call_job(
 ) -> JSONResponse:
     """Cancel a job on barge-in and answer with its state (ADR-0137 §3 step 6).
 
-    Idempotent: a job that already ended keeps its state and says so. The
-    running turn notices the flag at its next event (see
+    Idempotent: a job that already ended keeps its state and says so. A job
+    still ``waiting_for_turn`` ends its turn at once: its task is cancelled,
+    which releases its place in the turn gate (D-HS-3-13). A ``running`` job
+    is only flagged; its turn notices the flag at its next event (see
     :func:`_run_call_job`).
     """
     job = _require_job(request, session, job_id)
-    job.cancel()
+    was_waiting = job.state == "waiting_for_turn"
+    if job.cancel() and was_waiting:
+        task = _call_tasks(request).get((str(session.id), job.job_id))
+        if task is not None and not task.done():
+            # Safe only while waiting: the task holds no thread — it is before
+            # the turn, inside the gate's wait, or awaiting the model's first
+            # event — and ``job.start()`` runs synchronously on the first
+            # admitted event, before the core can dispatch a tool.
+            task.cancel()
     return JSONResponse({"job_id": job.job_id, "state": job.state})
 
 

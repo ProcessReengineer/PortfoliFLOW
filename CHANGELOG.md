@@ -41,6 +41,16 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
   a fail2ban jail for failed logins, an encrypted backup with a restore
   check before encryption and a fourteen-dump retention, and a health
   monitor and backup pull for a second machine, alerting through ntfy.
+- **Turn gate** (ADR-0144, roadmap #071). Shirley's turns are admitted by
+  one in-process gate: turns of one person run one after the other, turns of
+  different people run at the same time. A person is the signed-in user on
+  the web and in the voice call, and the paired user — or, without a
+  pairing, the chat — in Telegram, so a paired user's Telegram turn and web
+  turn still do not overlap.
+- `AI_TURN_CONCURRENCY_LIMIT` sets how many turns may run at once in the
+  process: 1 to 16, default 4, refused at start-up outside that range. `1`
+  runs every turn one after the other, as before. One INFO line per start
+  names the value.
 
 ### Changed
 
@@ -69,6 +79,25 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
   the web process's environment.
 - CI runs the fast test tier on Python 3.14 (Ubuntu) as well. It is not an
   installer reference platform.
+- **Shirley** (ADR-0144, roadmap #071): turns of different users and tenants
+  no longer wait for each other. Until now one turn ran at a time in the
+  whole process, so a long lookup of one user held up everyone else.
+- A turn that has to wait says why. The chat shows a status line above the
+  reply — "Shirley is still on your previous request — this one is next."
+  behind the same person's earlier turn, "Shirley is busy with other
+  requests — hold on." at the ceiling — and removes it when the reply
+  starts. The voice call's panel shows the same sentence under "Looking
+  that up…" once a lookup has waited for eight seconds, and
+  `GET /chat/call/jobs/{id}` carries `wait_reason` while a job waits.
+- **Voice call:** interrupting a lookup that is still waiting for its turn
+  ends it at once and frees its place. A lookup that is already running
+  ends at its next step, as before.
+- A typed turn whose browser tab is closed gives up its place at once,
+  also while it waits; the next waiting turn starts without delay. A tool
+  that is already running finishes, and what it wrote stays.
+- Outside a turn, the tool registry runs read tools only: a write or effect
+  tool called with no turn in progress is refused (ADR-0144 §6). Shirley's
+  turns are not affected.
 
 ### Removed
 
@@ -78,6 +107,11 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
   `set_available_models`, `set_model`, `get_model`), `ConnectionStatus` and
   the `model` argument of the call methods are gone; every call takes a
   required `llm` (`ResolvedLLM`). No runtime code used the removed path.
+- **AI service core** (ADR-0144, roadmap #071): the module-level lock that
+  serialised every turn of the process (ADR-0031, now superseded). The tool
+  registry no longer carries a turn's gating state, and
+  `services/tools/_tool_context.py` no longer holds the tool context and the
+  data cache as module state; all three live in the turn's own state.
 
 ## [2026.11.1] — 2026-11-30
 

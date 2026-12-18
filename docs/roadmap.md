@@ -2,7 +2,7 @@
 
 **Status:** feature-complete since 2026-09-29 — refinement of the existing Areas;
 no new Areas and no wholly new functional areas.
-**Last updated:** 2026-12-07
+**Last updated:** 2026-12-18
 **Owner:** Soenke (ProcessReengineer)
 
 This is the steering document for PortfoliFLOW: what is being worked on, what
@@ -123,8 +123,9 @@ against, and what has shipped. It records no history — that lives in git and i
   and a successor ADR pending), not part of this item; the vendor's
   per-minute price and the EU-residency question before the first tenant.
 - **ADR:** ADR-0137.
-- **Depends on:** #076 (shipped). Not blocked by #071 — a call behind another
-  user's turn waits visibly; #071 removes the wait.
+- **Depends on:** #076 (shipped). #071 (shipped) removed the wait behind
+  another person's turn: a lookup now waits only behind the same person's
+  own turn or the ceiling on concurrent turns, and the panel says which.
 
 ---
 
@@ -133,39 +134,38 @@ against, and what has shipped. It records no history — that lives in git and i
 | Rank | ID | Title | ADR |
 |---|---|---|---|
 | 1 | #065 | openai SDK 3.x migration | — |
-| 2 | #071 | Per-user / per-tenant AI turn lock | — |
-| 3 | #066 | Installer: `--doctor` re-resolves the engine | ADR-0124 §1.1 |
-| 4 | #064 | Provider retry policy in the tick | ADR-0091, ADR-0125 |
-| 5 | #035 | DataStore decommission | ADR-0094 §5 |
-| 6 | #041 | Functional-currency identifier renames (`*_eur`) | ADR-0099, ADR-0101 |
-| 7 | #019 | Limit-set editing | ADR-0055–0057 |
-| 8 | #046 | Portfolio Review restructure (hierarchical tile sets) | — |
-| 9 | #001 | Portfolio Review PDF export and detail areas | ADR-0073 §5, ADR-0020 |
-| 10 | #063 | Market-data trading-hours awareness | ADR-0125 |
-| 11 | #042 | Live FX-rate supply | ADR-0099 §5, ADR-0091 |
-| 12 | #098 | Reading Desk hardening | ADR-0139 |
-| 13 | #025 | Hosted deployment (Hetzner) | ADR-0143 |
-| 14 | #036 | Bloomberg live smoke | ADR-0090 – ADR-0093, ADR-0096 |
-| 15 | #007 | Investment sub-class field | — |
-| 16 | #031 | Sample-data fidelity follow-ups | ADR-0081 |
-| 17 | #073 | Scope the autouse `reset_schema` in `tests/services` | — |
-| 18 | #074 | Register default AI tools from the composition root | — |
-| 19 | #075 | Speed up the example-portfolio roundtrip test | — |
-| 20 | #079 | FX-rate series read tool for Shirley | — |
-| 21 | #080 | Manager view | — |
-| 22 | #081 | `nav_move` watch family for reported investments | ADR-0116 annex |
-| 23 | #082 | Press review per investment or manager | ADR-0022, ADR-0023 |
-| 24 | #083 | Document input for Shirley | ADR-0022, ADR-0023, ADR-0139 |
-| 25 | #084 | Reading room | ADR-0139 §10 |
-| 26 | #085 | Reading Desk: monthly-letter profile | ADR-0139 |
-| 27 | #086 | Stated-vs-book performance reconciliation | — |
-| 28 | #087 | Prospective-commitment impact | ADR-0104 |
-| 29 | #088 | Hedge ratio and currency exposure per fund | — |
-| 30 | #089 | Background Shirley jobs landing in a case | — |
-| 31 | #090 | Generated briefing documents | ADR-0073 §5 |
-| 32 | #091 | Dictated conversation notes | ADR-0136 |
-| 33 | #096 | Reading Desk as a data source for the book | ADR-0139, ADR-0092 |
-| 34 | #100 | Remove the deprecated environment bot-token path | ADR-0112 |
+| 2 | #066 | Installer: `--doctor` re-resolves the engine | ADR-0124 §1.1 |
+| 3 | #064 | Provider retry policy in the tick | ADR-0091, ADR-0125 |
+| 4 | #035 | DataStore decommission | ADR-0094 §5 |
+| 5 | #041 | Functional-currency identifier renames (`*_eur`) | ADR-0099, ADR-0101 |
+| 6 | #019 | Limit-set editing | ADR-0055–0057 |
+| 7 | #046 | Portfolio Review restructure (hierarchical tile sets) | — |
+| 8 | #001 | Portfolio Review PDF export and detail areas | ADR-0073 §5, ADR-0020 |
+| 9 | #063 | Market-data trading-hours awareness | ADR-0125 |
+| 10 | #042 | Live FX-rate supply | ADR-0099 §5, ADR-0091 |
+| 11 | #098 | Reading Desk hardening | ADR-0139 |
+| 12 | #025 | Hosted deployment (Hetzner) | ADR-0143 |
+| 13 | #036 | Bloomberg live smoke | ADR-0090 – ADR-0093, ADR-0096 |
+| 14 | #007 | Investment sub-class field | — |
+| 15 | #031 | Sample-data fidelity follow-ups | ADR-0081 |
+| 16 | #073 | Scope the autouse `reset_schema` in `tests/services` | — |
+| 17 | #074 | Register default AI tools from the composition root | — |
+| 18 | #075 | Speed up the example-portfolio roundtrip test | — |
+| 19 | #079 | FX-rate series read tool for Shirley | — |
+| 20 | #080 | Manager view | — |
+| 21 | #081 | `nav_move` watch family for reported investments | ADR-0116 annex |
+| 22 | #082 | Press review per investment or manager | ADR-0022, ADR-0023 |
+| 23 | #083 | Document input for Shirley | ADR-0022, ADR-0023, ADR-0139 |
+| 24 | #084 | Reading room | ADR-0139 §10 |
+| 25 | #085 | Reading Desk: monthly-letter profile | ADR-0139 |
+| 26 | #086 | Stated-vs-book performance reconciliation | — |
+| 27 | #087 | Prospective-commitment impact | ADR-0104 |
+| 28 | #088 | Hedge ratio and currency exposure per fund | — |
+| 29 | #089 | Background Shirley jobs landing in a case | — |
+| 30 | #090 | Generated briefing documents | ADR-0073 §5 |
+| 31 | #091 | Dictated conversation notes | ADR-0136 |
+| 32 | #096 | Reading Desk as a data source for the book | ADR-0139, ADR-0092 |
+| 33 | #100 | Remove the deprecated environment bot-token path | ADR-0112 |
 
 ### #065 — openai SDK 3.x migration
 
@@ -174,13 +174,6 @@ against, and what has shipped. It records no history — that lives in git and i
   intercept.
 - **Remaining:** move the LLM and voice clients to 3.x and the test doubles off
   transport-level `httpx` mocking; then remove the bound.
-
-### #071 — Per-user / per-tenant AI turn lock
-
-- **Purpose:** `_TURN_LOCK` (ADR-0031) is still process-wide although
-  multi-user has shipped, so turns of different users and tenants serialise.
-- **Remaining:** scope the lock per user and per tenant; needs an ADR.
-- **Needed by:** #089 (background jobs run under the scoped lock).
 
 ### #066 — Installer: `--doctor` re-resolves the engine
 
@@ -464,12 +457,13 @@ against, and what has shipped. It records no history — that lives in git and i
 ### #089 — Background Shirley jobs landing in a case
 
 - **Purpose:** a multi-step ask ("put together everything I need for the AGM")
-  runs longer than a chat turn; every turn blocks behind the turn lock and
+  runs longer than a chat turn; the person's next turn waits behind it, and
   results live only in the ephemeral chat history.
 - **Remaining:** a job runner (the `ask_shirley` job of ADR-0137 is the seed)
   with the case as the inbox — progress line, result as a proposal package
   accepted item by item, system lines on request and landing.
-- **Depends on:** #071 (the lock), #078 (shipped; the landing place).
+- **Depends on:** #071 (shipped; a job runs as a turn under its owner's key),
+  #078 (shipped; the landing place).
 
 ### #090 — Generated briefing documents
 
@@ -705,6 +699,7 @@ testing shows the need.
 | #059 | Per-tenant voice settings | ≤ 2026-08-16 | ADR-0118 |
 | #061 | Transactions | 2026-09-08 | ADR-0128 – ADR-0130 |
 | #069 | Watch Desk refinement: briefing artefact, watch-point scope, presets | 2026-10-12 | ADR-0133 |
+| #071 | Per-user / per-tenant AI turn lock | 2026-12-18 | ADR-0144 |
 | #072 | Tenant and credential resolution in the bot and the AI core | 2026-12-06 | ADR-0142 |
 | #078 | Cases rework: the working file | 2026-11-18 | ADR-0138 |
 | #095 | Reading Desk v1 | 2026-11-30 | ADR-0139 – ADR-0141 |

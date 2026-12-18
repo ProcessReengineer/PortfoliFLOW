@@ -119,7 +119,7 @@ polls, so a second uvicorn worker would start a second copy of *every*
 tenant's bot and each copy would steal roughly half the other's updates.
 
 Run one worker. This was already the assumption for `pending_turns` and
-the process-wide turn lock; with per-tenant bots it now protects every
+the in-process turn gate; with per-tenant bots it now protects every
 tenant at once. If you need more web capacity before multi-worker support
 lands, scale vertically or put the bot in its own single-worker process.
 

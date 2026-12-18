@@ -760,7 +760,11 @@ dashboard first. PortfoliFLOW never deletes at the vendor, so agents carrying an
 tenant's first call at once provision one agent: first starts are serialised per tenant.
 
 **The call in the chat.** The call button replaces the composer with the call panel
-(connecting · listening · Shirley is speaking · looking that up · muted · ended). Every
+(connecting · listening · Shirley is speaking · looking that up · muted · ended). While a
+lookup waits for its turn, a line under "Looking that up…" says why once it has waited eight
+seconds: "Shirley is still on your previous request — this one is next." behind the same
+person's earlier turn, "Shirley is busy with other requests — hold on." when the instance
+already runs as many turns as `AI_TURN_CONCURRENCY_LIMIT` allows (ADR-0144). Every
 spoken line lands live in the chat history with a *Call* chip; an answer that needed a
 lookup appears as the ordinary Shirley bubble with its charts. A "Call started HH:MM" and
 a "Call ended" line frame the call. The lines are part of the in-memory history only — no

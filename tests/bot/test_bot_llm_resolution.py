@@ -161,6 +161,7 @@ def _recording_stream() -> Any:
         temperature: float = 0.7,
         tool_context: Any = None,
         llm: Any = None,
+        turn_key: Any = None,
     ):
         calls.append(llm)
         final = Message(role=MessageRole.ASSISTANT, content="reply")

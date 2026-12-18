@@ -24,6 +24,12 @@ from typing import NamedTuple
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from services.turn_gate import (
+    DEFAULT_TURN_CONCURRENCY_LIMIT,
+    MAX_TURN_CONCURRENCY_LIMIT,
+    MIN_TURN_CONCURRENCY_LIMIT,
+)
+
 # Bounds for ``TICK_SCHEDULER_INTERVAL_SECONDS`` (ADR-0117 §4). Below the
 # floor the two due reads stop being "one cheap SELECT now and then" and
 # become self-inflicted load; above the ceiling the tick is coarser than an
@@ -127,6 +133,13 @@ class WebSettings(BaseSettings):
     # due — only how promptly a due tenant is noticed. Bounds-checked below.
     tick_scheduler_interval_seconds: int = 60
 
+    # How many of Shirley's turns may run at the same time in this process
+    # (``AI_TURN_CONCURRENCY_LIMIT``, ADR-0144 §2). Turns of one person stay
+    # serial whatever the value; this bounds the turns of different people.
+    # 1 restores process-wide serial turns — the operator's fallback.
+    # Bounds-checked below; the bounds live in ``services.turn_gate``.
+    ai_turn_concurrency_limit: int = DEFAULT_TURN_CONCURRENCY_LIMIT
+
     # Upper bound for one Excel workbook on the Data Import section, in
     # megabytes (``WEB_MAX_UPLOAD_SIZE_MB``). ``web/routes/data_import.py``
     # reads it from the app's settings, so it is fixed at startup like every
@@ -192,6 +205,35 @@ class WebSettings(BaseSettings):
                 "TICK_SCHEDULER_INTERVAL_SECONDS must be between "
                 f"{_MIN_TICK_INTERVAL_SECONDS} and {_MAX_TICK_INTERVAL_SECONDS} "
                 f"seconds (got {value})."
+            )
+        return value
+
+    @field_validator("ai_turn_concurrency_limit")
+    @classmethod
+    def _validate_turn_concurrency_limit(cls, value: int) -> int:
+        """Reject an out-of-bounds turn concurrency limit at settings load.
+
+        Fail fast rather than clamp, as for the tick interval: a silently
+        corrected limit would run the deployment at a concurrency nobody
+        configured.
+
+        Args:
+            value: The configured number of turns that may run at once.
+
+        Returns:
+            The value, unchanged, when it is within bounds.
+
+        Raises:
+            ValueError: If the value is outside
+                ``[MIN_TURN_CONCURRENCY_LIMIT, MAX_TURN_CONCURRENCY_LIMIT]``.
+                Pydantic surfaces this as a ``ValidationError`` from
+                ``WebSettings()``, i.e. before the app is built.
+        """
+        if not MIN_TURN_CONCURRENCY_LIMIT <= value <= MAX_TURN_CONCURRENCY_LIMIT:
+            raise ValueError(
+                "AI_TURN_CONCURRENCY_LIMIT must be between "
+                f"{MIN_TURN_CONCURRENCY_LIMIT} and {MAX_TURN_CONCURRENCY_LIMIT} "
+                f"(got {value})."
             )
         return value
 

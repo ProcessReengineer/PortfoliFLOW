@@ -95,6 +95,7 @@ class _FakeCore:
         temperature: float = 0.7,
         tool_context: object = None,
         llm: object = None,
+        turn_key: object = None,
     ) -> AsyncIterator[StreamEvent]:
         # ADR-0112 §4b: the route resolves per turn and hands the
         # resolution in. Captured so tests can assert what drove it.

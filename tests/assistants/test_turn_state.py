@@ -30,11 +30,11 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from services import ai_service_core
 from services.ai_models import Conversation, Message, MessageRole
 from services.ai_service_core import AIServiceCore, ResolvedLLM
 from services.tool_classes import ToolClass
 from services.tool_registry import ToolRegistry
+from services.turn_gate import get_turn_gate
 from services.tools import _tool_context
 from services.tools._async_bridge import run_async_in_fresh_loop
 from services.tools._tool_context import (
@@ -274,7 +274,8 @@ async def test_an_abandoned_turn_leaves_nothing_behind(httpx_mock: Any) -> None:
     assert current_turn_state() is None
     assert get_tool_context() is None
     assert loop_errors == []
-    assert not ai_service_core._TURN_LOCK.locked()
+    gate = get_turn_gate().stats()
+    assert (gate.running, gate.waiting) == (0, 0)
 
 
 # ---------------------------------------------------------------------------
@@ -379,6 +380,6 @@ def test_no_per_turn_state_outside_the_turn_state() -> None:
     registry = ToolRegistry()
     assert not hasattr(registry, "_locked_classes")
     assert not hasattr(registry, "_allowed_tools")
-    source = inspect.getsource(AIServiceCore._stream_response_locked)
+    source = inspect.getsource(AIServiceCore._stream_response_admitted)
     assert "begin_turn" not in source
     assert "set_tool_context" not in source

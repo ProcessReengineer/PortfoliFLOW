@@ -142,6 +142,7 @@ from services.investments.credential_resolver import (
     ProviderCredential,
 )
 from services.tools._tool_context import ToolExecutionContext
+from services.turn_gate import TurnKey
 from services.vision_capabilities import (
     ALLOWED_IMAGE_MIME_TYPES,
     MAX_IMAGE_BYTES,
@@ -1620,10 +1621,10 @@ async def _run_turn(
         )
         conv.add_message(user_msg)
 
-        # Per-turn tool-execution context (ADR-0063). The core sets it under
-        # ``_TURN_LOCK`` and clears it when the turn ends. Built only when the
-        # web lifespan injected both a tenant id and a database URL; without
-        # either the tools degrade gracefully.
+        # Per-turn tool-execution context (ADR-0063). The core keeps it in the
+        # turn's own state, bound only while one of its tools runs (ADR-0144
+        # §5). Built only when the web lifespan injected both a tenant id and
+        # a database URL; without either the tools degrade gracefully.
         # The paired user rides along as the turn's user axis, so the one tool
         # that resolves its own credential per call sees the same user scope
         # this handler already resolves its own LLM through (ADR-0132).
@@ -1636,25 +1637,36 @@ async def _run_turn(
             if (binding.tenant_id is not None and _bot_database_url)
             else None
         )
-        async for event in core.stream_response(
-            conv, system_prompt, tool_context=tool_context, llm=resolved
-        ):
-            etype = event.event_type
-            if etype == "chunk":
-                accumulated_text += event.payload.get("text", "")
-            elif etype == "chart_artifact":
-                charts.append(
-                    _ChartArtifact(
-                        image_base64=event.payload.get("image_base64", ""),
-                        caption=event.payload.get("caption", ""),
+        # The person driving the turn (ADR-0144 §1): the paired user — the
+        # same key as their web turns — or, on the whitelist path, the chat.
+        turn_key = (
+            TurnKey(tenant_id=binding.tenant_id, user_id=paired_user_id)
+            if paired_user_id is not None
+            else TurnKey(tenant_id=binding.tenant_id, chat_id=chat_id)
+        )
+        async with contextlib.aclosing(
+            core.stream_response(
+                conv, system_prompt, tool_context=tool_context, llm=resolved, turn_key=turn_key
+            )
+        ) as events:
+            async for event in events:
+                etype = event.event_type
+                if etype == "chunk":
+                    accumulated_text += event.payload.get("text", "")
+                elif etype == "chart_artifact":
+                    charts.append(
+                        _ChartArtifact(
+                            image_base64=event.payload.get("image_base64", ""),
+                            caption=event.payload.get("caption", ""),
+                        )
                     )
-                )
-            elif etype == "error":
-                error_message = event.payload.get("message", "Unknown error")
-                break
-            # ``tool_called``, ``tool_completed``, ``stream_finished`` carry
-            # no user-visible payload for the bot — text already arrived as
-            # ``chunk`` events; charts already arrived as ``chart_artifact``.
+                elif etype == "error":
+                    error_message = event.payload.get("message", "Unknown error")
+                    break
+                # ``turn_waiting``, ``tool_called``, ``tool_completed``,
+                # ``stream_finished`` carry no user-visible payload for the bot —
+                # text already arrived as ``chunk`` events; charts already
+                # arrived as ``chart_artifact``; the placeholder covers a wait.
     except (CredentialUnavailableError, _BotLLMUnconfiguredError) as exc:
         # Nothing resolved for this tenant. Not a crash: the turn answers
         # through the ordinary polite error path below, naming both scopes

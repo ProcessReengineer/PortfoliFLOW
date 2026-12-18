@@ -145,6 +145,7 @@ class _FakeCore:
         temperature: float = 0.7,
         tool_context: object = None,
         llm: object = None,
+        turn_key: object = None,
     ) -> AsyncIterator[StreamEvent]:
         self.last_system_prompt = system_prompt
         # ADR-0112 §4b: the route resolves per turn and hands the

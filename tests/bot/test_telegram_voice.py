@@ -248,6 +248,7 @@ def _make_recording_stream() -> Any:
         temperature: float = 0.7,
         tool_context: Any = None,
         llm: Any = None,
+        turn_key: Any = None,
     ):
         calls.append(conversation)
         reply = f"reply-{len(calls)}"
@@ -271,6 +272,7 @@ def _make_chart_only_stream() -> Any:
         temperature: float = 0.7,
         tool_context: Any = None,
         llm: Any = None,
+        turn_key: Any = None,
     ):
         calls.append(conversation)
         final_msg = Message(role=MessageRole.ASSISTANT, content="")

@@ -746,6 +746,57 @@ async def test_run_turn_passes_default_persona_prompt_unchanged(
     assert core.received == [AIServiceCore().get_system_prompt("shirley")]
 
 
+@pytest.mark.parametrize("paired", [True, False], ids=["paired", "whitelist"])
+async def test_run_turn_keys_the_turn_on_its_person(
+    monkeypatch: pytest.MonkeyPatch, paired: bool
+) -> None:
+    """ADR-0144 §1.1: a paired chat keys on its user, a whitelist chat on itself.
+
+    The paired key equals the web key of the same user (D-HS-3-2), so that
+    person's Telegram and web turns run one after the other.
+    """
+    from unittest.mock import AsyncMock, MagicMock
+    from uuid import uuid4
+
+    import bot.telegram_bot as tb
+    from services.ai_service_core import StreamEvent
+    from services.turn_gate import TurnKey
+
+    class _RecordingCore:
+        def __init__(self) -> None:
+            self.turn_keys: list[object] = []
+
+        def get_system_prompt(self, *args: Any, **kwargs: Any) -> str:
+            return ""
+
+        async def stream_response(self, *args: Any, turn_key: object = None, **kwargs: Any) -> Any:
+            self.turn_keys.append(turn_key)
+            yield StreamEvent("turn_waiting", {"reason": "own_turn"})
+
+    core = _RecordingCore()
+    monkeypatch.setattr(tb, "_bot_ai_core", lambda: core)
+    tenant_id, user_id, chat_id = uuid4(), uuid4(), 4711
+
+    await tb._run_turn(
+        AsyncMock(),
+        MagicMock(),
+        binding=tb._BotBinding(tenant_id=tenant_id, source="vault", label="test"),
+        chat_id=chat_id,
+        user_id=1,
+        paired_user_id=user_id if paired else None,
+        incoming_text="hi",
+        attachment=None,
+        llm=MagicMock(),
+    )
+
+    expected = (
+        TurnKey(tenant_id=tenant_id, user_id=user_id)
+        if paired
+        else TurnKey(tenant_id=tenant_id, chat_id=chat_id)
+    )
+    assert core.turn_keys == [expected]
+
+
 # ---------------------------------------------------------------------------
 # Long-text splitting helper
 # ---------------------------------------------------------------------------

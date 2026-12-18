@@ -179,6 +179,7 @@ def _make_recording_stream() -> Any:
         temperature: float = 0.7,
         tool_context: Any = None,
         llm: Any = None,
+        turn_key: Any = None,
     ):
         calls.append(conversation)
         reply = f"reply-{len(calls)}"

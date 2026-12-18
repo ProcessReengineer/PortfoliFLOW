@@ -64,7 +64,7 @@ import re
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import AsyncExitStack
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 import pytest
@@ -82,6 +82,7 @@ from services.ai_service_core import StreamEvent, SynthesisResult
 from services.credential_vault import MASTER_KEY_ENV_VAR, VaultCipher
 from services.investments.credential_resolver import CredentialResolver
 from services.password_hashing import hash_password
+from services.turn_gate import TurnKey
 from services.voice_call import (
     CALL_TOOL_ALLOWLIST,
     DEFAULT_BASE_URL,
@@ -420,6 +421,7 @@ class _FakeCallCore:
         *,
         llm: object = None,
         tool_names: frozenset[str] | None = None,
+        turn_key: object = None,
     ) -> AsyncIterator[StreamEvent]:
         self.turns.append(
             {
@@ -427,6 +429,7 @@ class _FakeCallCore:
                 "tool_names": tool_names,
                 "llm": llm,
                 "tool_context": tool_context,
+                "turn_key": turn_key,
             }
         )
         try:
@@ -734,6 +737,86 @@ async def test_a_job_waits_for_the_turn_until_its_first_event(
 
     before_finish.set()
     await _poll_until(client, job_id, "done")
+
+
+class _Checkpoint(asyncio.Event):
+    """A gate that also tells the test when the fake turn reached it.
+
+    The fake awaits a gate only after its consumer has handled the event
+    before it, so ``reached`` proves the job has seen that event.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reached = asyncio.Event()
+
+    async def wait(self) -> Literal[True]:
+        self.reached.set()
+        return await super().wait()
+
+
+async def test_a_job_stays_waiting_through_turn_waiting_and_runs_on_the_next_event(
+    app_client: Any,
+    seeded_user: tuple[UUID, str, str],
+    fake_core: _FakeCallCore,
+    call_on: None,
+) -> None:
+    """``turn_waiting`` is not admission: the job starts on the first other event.
+
+    The job's turn is keyed on the session's person (ADR-0144 §1).
+    """
+    client, _app = app_client
+    user_id, email, password = seeded_user
+    csrf = await _login(client, email, password)
+    after_waiting, before_finish = _Checkpoint(), asyncio.Event()
+    fake_core.gates = {1: after_waiting, 2: before_finish}
+    fake_core.events = [
+        StreamEvent("turn_waiting", {"reason": "capacity"}),
+        StreamEvent("chunk", {"text": "Gut"}),
+        _finished(Message(role=MessageRole.ASSISTANT, content="Gut.")),
+    ]
+
+    job_id = (await _ask(client, csrf)).json()["job_id"]
+    await asyncio.wait_for(after_waiting.reached.wait(), timeout=5)
+    assert (await _job_state(client, job_id))["state"] == "waiting_for_turn"
+
+    after_waiting.set()
+    await _poll_until(client, job_id, "running")
+    before_finish.set()
+    await _poll_until(client, job_id, "done")
+
+    assert fake_core.turns[0]["turn_key"] == TurnKey(tenant_id=SENTINEL_TENANT_ID, user_id=user_id)
+
+
+async def test_a_job_cancelled_at_turn_waiting_closes_its_turn(
+    app_client: Any,
+    seeded_user: tuple[UUID, str, str],
+    fake_core: _FakeCallCore,
+    call_on: None,
+) -> None:
+    """Cancelled while the turn waits: the turn is closed and nothing is appended."""
+    client, app = app_client
+    _uid, email, password = seeded_user
+    csrf = await _login(client, email, password)
+    after_waiting = _Checkpoint()
+    fake_core.gates = {1: after_waiting}
+    fake_core.events = [
+        StreamEvent("turn_waiting", {"reason": "own_turn"}),
+        StreamEvent("chunk", {"text": "Gut"}),
+        _finished(Message(role=MessageRole.ASSISTANT, content="Gut.")),
+    ]
+
+    job_id = (await _ask(client, csrf)).json()["job_id"]
+    await asyncio.wait_for(after_waiting.reached.wait(), timeout=5)
+    response = await client.post(f"/chat/call/jobs/{job_id}/cancel", headers={"X-CSRF-Token": csrf})
+    assert response.json() == {"job_id": job_id, "state": "cancelled"}
+
+    after_waiting.set()
+    await _finish(app, job_id)
+
+    assert fake_core.closed is True
+    assert _history(app).messages == []
+    assert (await _job_state(client, job_id))["state"] == "cancelled"
 
 
 async def test_a_cancel_discards_the_turn_and_closes_its_generator(

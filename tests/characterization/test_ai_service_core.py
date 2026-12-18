@@ -414,29 +414,21 @@ async def test_tool_context_set_during_turn_and_cleared_after(
 # ---------------------------------------------------------------------------
 
 
-def test_C_17a_module_level_turn_lock_in_core() -> None:
-    """``services.ai_service_core`` exposes a module-level ``_TURN_LOCK``.
+def test_C_17a_turn_gate_replaces_the_module_lock() -> None:
+    """``services.ai_service_core`` has no module lock; turns carry a key instead.
 
-    Stream A2 of ADR-0038 consolidated the bot-side ``_TURN_LOCK``
-    (ADR-0031) into the core. Every consumer (the web chat's SSE route,
-    the Telegram bot) routes through
-    :meth:`AIServiceCore.stream_response`, so a lock at this seam
-    closes both the bot-vs-bot race ADR-0031 originally addressed and
-    the cross-consumer race that ADR-0031 named as a known limitation.
-
-    The lock is :class:`threading.Lock` (not :class:`asyncio.Lock`) so
-    it serialises across threads regardless of which event loop holds
-    it — see the module-level "Concurrency" docstring in
-    :mod:`services.ai_service_core` for the full rationale.
+    ADR-0144 superseded ADR-0031's process-wide ``threading.Lock``: every
+    :meth:`AIServiceCore.stream_response` turn is admitted by the turn gate
+    (:mod:`services.turn_gate`) under the key its consumer passes.
     """
+    import inspect
+
     import services.ai_service_core as core_mod
 
-    assert hasattr(core_mod, "_TURN_LOCK"), (
-        "services.ai_service_core must expose a module-level _TURN_LOCK after ADR-0038 stream A2."
-    )
-    assert isinstance(core_mod._TURN_LOCK, type(threading.Lock())), (
-        f"_TURN_LOCK must be a threading.Lock, got {type(core_mod._TURN_LOCK)!r}"
-    )
+    assert not hasattr(core_mod, "_TURN_LOCK")
+    parameter = inspect.signature(AIServiceCore.stream_response).parameters["turn_key"]
+    assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
+    assert parameter.default is None
 
 
 def test_C_17a_lock_serialises_concurrent_turns() -> None:
@@ -444,11 +436,11 @@ def test_C_17a_lock_serialises_concurrent_turns() -> None:
 
     Characterises serialisation by measuring the gap between when each
     thread reaches the mocked ``client.chat.completions.create`` call.
-    With the lock active and a 0.3 s sleep inside each call, the second
-    thread cannot enter the body until the first thread's call has
-    completed and released the lock — so the start-time gap is ≥ 0.3 s.
-    Without the lock the two calls would overlap and the gap would be
-    near zero. Direct measurement of call-start times sidesteps the
+    Both turns pass no key, so the turn gate queues them under the one
+    shared key (ADR-0144 §1.3). With a 0.3 s sleep inside each call, the
+    second thread cannot enter the body until the first thread's turn has
+    ended and its loop has been woken across threads — so the start-time
+    gap is ≥ 0.3 s. Overlapping turns would show a gap near zero. Direct measurement of call-start times sidesteps the
     asyncio-loop and thread-startup overhead that makes pure wall-clock
     bounds flaky on CI.
 

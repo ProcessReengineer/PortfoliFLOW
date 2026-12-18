@@ -26,6 +26,7 @@ import pytest
 from pydantic import ValidationError
 
 import web.tick_scheduler as tick_scheduler
+from services.turn_gate import get_turn_gate
 from web.main import create_app
 from web.settings import WebSettings
 
@@ -259,3 +260,44 @@ def test_the_scheduler_is_enabled_by_default() -> None:
     """
     assert WebSettings.model_fields["tick_scheduler_enabled"].default is True
     assert WebSettings.model_fields["tick_scheduler_interval_seconds"].default == 60
+
+
+# ---------------------------------------------------------------------------
+# The turn gate's ceiling (ADR-0144 §2)
+# ---------------------------------------------------------------------------
+
+
+def test_the_turn_concurrency_limit_defaults_to_four(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``AI_TURN_CONCURRENCY_LIMIT`` unset (and no ``.env``) is 4."""
+    monkeypatch.delenv("AI_TURN_CONCURRENCY_LIMIT", raising=False)
+    assert WebSettings(_env_file=None).ai_turn_concurrency_limit == 4  # type: ignore[call-arg]
+
+
+@pytest.mark.parametrize("limit", ["1", "16"])
+def test_in_bounds_turn_limits_load(monkeypatch: pytest.MonkeyPatch, limit: str) -> None:
+    """The bounds themselves load unchanged from the environment."""
+    monkeypatch.setenv("AI_TURN_CONCURRENCY_LIMIT", limit)
+    assert WebSettings(_env_file=None).ai_turn_concurrency_limit == int(limit)  # type: ignore[call-arg]
+
+
+@pytest.mark.parametrize("limit", ["0", "17"])
+def test_out_of_bounds_turn_limits_are_refused_at_settings_load(
+    monkeypatch: pytest.MonkeyPatch, limit: str
+) -> None:
+    """Rejected, never clamped; the message names the variable and the bounds."""
+    monkeypatch.setenv("AI_TURN_CONCURRENCY_LIMIT", limit)
+    with pytest.raises(ValidationError) as excinfo:
+        WebSettings(_env_file=None)  # type: ignore[call-arg]
+
+    message = str(excinfo.value)
+    assert "AI_TURN_CONCURRENCY_LIMIT" in message
+    assert "between 1 and 16" in message
+    assert f"(got {limit})" in message
+
+
+async def test_the_lifespan_configures_the_turn_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The app built with ``AI_TURN_CONCURRENCY_LIMIT=2`` runs a gate of two slots."""
+    monkeypatch.setenv("AI_TURN_CONCURRENCY_LIMIT", "2")
+    app = create_app(_settings())
+    async with app.router.lifespan_context(app):
+        assert get_turn_gate().stats().limit == 2

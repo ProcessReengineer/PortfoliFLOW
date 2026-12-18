@@ -97,6 +97,7 @@ class _FakeCore:
         temperature: float = 0.7,
         tool_context: object = None,
         llm: object = None,
+        turn_key: object = None,
     ) -> AsyncIterator[StreamEvent]:
         self.last_llm = llm
         self.last_tool_context = tool_context

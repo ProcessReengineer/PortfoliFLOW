@@ -173,6 +173,7 @@ from services.investments.credential_resolver import (
 )
 from services.irene.briefing_material import MATERIAL_VERSION
 from services.tools._tool_context import ToolExecutionContext
+from services.turn_gate import TurnKey
 from services.vision_capabilities import (
     ALLOWED_IMAGE_MIME_TYPES,
     MAX_IMAGE_BYTES,
@@ -2264,11 +2265,11 @@ def _tool_context_for(request: Request, session: SessionDTO) -> ToolExecutionCon
     """
     # Build the per-turn tool-execution context from the
     # authenticated session and hand it to the core. The core
-    # sets it under ``_TURN_LOCK`` and clears it — together with
-    # the turn-scoped data cache — in a ``finally`` when the turn
-    # ends, so the web chat surface and the in-process Telegram
-    # bot can never race on the shared module-level context
-    # (ADR-0063). Two distinct seams: the tenant comes from the
+    # keeps it — together with the turn-scoped data cache — in the
+    # turn's own state, a local of the turn bound only while one of
+    # its tools runs (ADR-0144 §5), so concurrent turns of the web
+    # chat and the in-process Telegram bot never see each other's
+    # context (ADR-0063). Two distinct seams: the tenant comes from the
     # authenticated session's ``tenant_id`` (the chat route is
     # the *producer* of the context), while the database URL is
     # ordinary request-scoped plumbing from settings. The tools
@@ -2291,6 +2292,21 @@ def _tool_context_for(request: Request, session: SessionDTO) -> ToolExecutionCon
         if database_url
         else None
     )
+
+
+def _turn_key_for(session: SessionDTO) -> TurnKey:
+    """Return the turn-gate key of ``session``'s person (ADR-0144 §1).
+
+    Shared by the typed turn and a voice call's job, so one person's turns
+    run one after the other — and a paired Telegram chat keys the same way.
+
+    Args:
+        session: The authenticated session, supplying tenant and user.
+
+    Returns:
+        The key ``(tenant_id, user_id)``.
+    """
+    return TurnKey(tenant_id=session.tenant_id, user_id=session.user_id)
 
 
 @router.get("/chat/stream/{turn_id}")
@@ -2352,148 +2368,153 @@ async def chat_stream(
             # for this turn only — no ``ai_service_core`` change, no persistence
             # (ADR-0107 C6, binding decision 1). A stale stash clears here.
             system_prompt = await _briefed_system_prompt(request, session, core.get_system_prompt())
-            async for event in core.stream_response(
-                conversation,
-                system_prompt=system_prompt,
-                tool_context=tool_context,
-                llm=llm,
-            ):
-                if await request.is_disconnected():
-                    logger.info("chat-stream: client disconnected for turn %s", turn_id)
-                    return
-                et = event.event_type
-                payload = event.payload
-                if et == "chunk":
-                    safe = stripper.process(str(payload.get("text", "")))
-                    if safe:
-                        yield _format_sse("message", _html_escape(safe))
-                elif et == "tool_called":
-                    recorder.observe(et, payload)
-                    yield _format_sse("tool_called", str(payload.get("name", "")))
-                elif et == "tool_completed":
-                    recorder.observe(et, payload)
-                    yield _format_sse("tool_completed", str(payload.get("name", "")))
-                elif et == "chart_artifact":
-                    # Two artefact formats reach here. ``render_chart``
-                    # (ADR-0048) emits a Plotly ``spec``;
-                    # ``generate_chart`` emits a PNG. Both tools are
-                    # registered for every consumer, so the PNG branch
-                    # runs whenever the model picks ``generate_chart``.
-                    chart_format = str(payload.get("chart_format", "png"))
-                    if chart_format == "plotly":
-                        spec = payload.get("spec") or {}
-                        caption = str(payload.get("caption", ""))
-                        # ADR-0114: this is the one place the spec is at hand,
-                        # so it is also the one capture point. The record is
-                        # anchored to the turn's assistant message below; the
-                        # browser is handed its ``artifact_id`` so the live
-                        # figure can carry Keep's gestures. An
-                        # oversized spec streams unchanged but is not archived
-                        # and gets no id — hence no Keep for it. The
-                        # SSE event vocabulary is untouched: same ``chart``
-                        # event, one additive key in the plotly payload.
-                        record = _new_chart_record(spec, caption)
-                        pending_charts.append(record)
-                        chart_data = json.dumps(
-                            {
-                                "chart_format": "plotly",
-                                "spec": spec,
-                                "caption": caption,
-                                "artifact_id": (
-                                    "" if record["oversized"] else record["artifact_id"]
-                                ),
-                            }
+            async with aclosing(
+                core.stream_response(
+                    conversation,
+                    system_prompt=system_prompt,
+                    tool_context=tool_context,
+                    llm=llm,
+                    turn_key=_turn_key_for(session),
+                )
+            ) as events:
+                async for event in events:
+                    if await request.is_disconnected():
+                        logger.info("chat-stream: client disconnected for turn %s", turn_id)
+                        return
+                    et = event.event_type
+                    payload = event.payload
+                    if et == "chunk":
+                        safe = stripper.process(str(payload.get("text", "")))
+                        if safe:
+                            yield _format_sse("message", _html_escape(safe))
+                    elif et == "tool_called":
+                        recorder.observe(et, payload)
+                        yield _format_sse("tool_called", str(payload.get("name", "")))
+                    elif et == "tool_completed":
+                        recorder.observe(et, payload)
+                        yield _format_sse("tool_completed", str(payload.get("name", "")))
+                    elif et == "chart_artifact":
+                        # Two artefact formats reach here. ``render_chart``
+                        # (ADR-0048) emits a Plotly ``spec``;
+                        # ``generate_chart`` emits a PNG. Both tools are
+                        # registered for every consumer, so the PNG branch
+                        # runs whenever the model picks ``generate_chart``.
+                        chart_format = str(payload.get("chart_format", "png"))
+                        if chart_format == "plotly":
+                            spec = payload.get("spec") or {}
+                            caption = str(payload.get("caption", ""))
+                            # ADR-0114: this is the one place the spec is at hand,
+                            # so it is also the one capture point. The record is
+                            # anchored to the turn's assistant message below; the
+                            # browser is handed its ``artifact_id`` so the live
+                            # figure can carry Keep's gestures. An
+                            # oversized spec streams unchanged but is not archived
+                            # and gets no id — hence no Keep for it. The
+                            # SSE event vocabulary is untouched: same ``chart``
+                            # event, one additive key in the plotly payload.
+                            record = _new_chart_record(spec, caption)
+                            pending_charts.append(record)
+                            chart_data = json.dumps(
+                                {
+                                    "chart_format": "plotly",
+                                    "spec": spec,
+                                    "caption": caption,
+                                    "artifact_id": (
+                                        "" if record["oversized"] else record["artifact_id"]
+                                    ),
+                                }
+                            )
+                        else:
+                            chart_data = json.dumps(
+                                {
+                                    "chart_format": "png",
+                                    "src": (
+                                        "data:image/png;base64,"
+                                        + str(payload.get("image_base64", ""))
+                                    ),
+                                    "caption": str(payload.get("caption", "")),
+                                }
+                            )
+                        yield _format_sse("chart", chart_data)
+                    elif et == "case_write":
+                        # A write Shirley made through ``case_add`` (D-CS-B-114):
+                        # the browser renders it as a dock line with Undo
+                        # (D-CS-B-115). The model's acknowledgement never rides
+                        # here — the core kept only it for the model.
+                        yield _format_sse(
+                            "case_write",
+                            json.dumps(
+                                {
+                                    **payload,
+                                    "undo_url": CASE_WRITE_UNDO_URL,
+                                    "csrf_field": _CSRF_FIELD,
+                                }
+                            ),
                         )
-                    else:
-                        chart_data = json.dumps(
-                            {
-                                "chart_format": "png",
-                                "src": (
-                                    "data:image/png;base64," + str(payload.get("image_base64", ""))
-                                ),
-                                "caption": str(payload.get("caption", "")),
-                            }
+                    elif et == "stream_finished":
+                        tail = stripper.flush()
+                        if tail:
+                            yield _format_sse("message", _html_escape(tail))
+                        # Flush the recorder, append the reconstructed
+                        # messages to the session's history, and trim. The
+                        # user message is already in ``conversation`` (added
+                        # by POST /chat/messages); the recorder only adds
+                        # the assistant + tool messages produced this turn.
+                        recorder.observe(et, payload)
+                        for collected in recorder.collected():
+                            conversation.messages.append(collected)
+                        # ADR-0075 single-turn vision contract: drop the image
+                        # bytes from this turn's user message so they never
+                        # replay on later turns. The trim math counts only
+                        # ``m.content``, so dropping attachments is independent
+                        # of trimming.
+                        for m in reversed(conversation.messages):
+                            if m.role == MessageRole.USER and m.attachments:
+                                m.attachments = []
+                                break
+                        # Carry the final assistant message's stable id on the
+                        # ``done`` frame so the client can offer Keep for exactly
+                        # this message (ADR-0138 §8). The id is the one the
+                        # recorder just appended to history, so Keep resolves its
+                        # text server-side. Empty when no
+                        # assistant message was produced (a bare error), in which
+                        # case the client renders no affordance.
+                        final_message = payload.get("message")
+                        done_data = final_message.id if isinstance(final_message, Message) else ""
+                        # Anchor this turn's charts to that same message, then trim
+                        # both stores in one operation (ADR-0114): an evicted
+                        # turn-group takes its archived specs with it.
+                        artifacts = _bind_chart_artifacts(
+                            request, str(session.id), pending_charts, done_data
                         )
-                    yield _format_sse("chart", chart_data)
-                elif et == "case_write":
-                    # A write Shirley made through ``case_add`` (D-CS-B-114):
-                    # the browser renders it as a dock line with Undo
-                    # (D-CS-B-115). The model's acknowledgement never rides
-                    # here — the core kept only it for the model.
-                    yield _format_sse(
-                        "case_write",
-                        json.dumps(
-                            {
-                                **payload,
-                                "undo_url": CASE_WRITE_UNDO_URL,
-                                "csrf_field": _CSRF_FIELD,
-                            }
-                        ),
-                    )
-                elif et == "stream_finished":
-                    tail = stripper.flush()
-                    if tail:
-                        yield _format_sse("message", _html_escape(tail))
-                    # Flush the recorder, append the reconstructed
-                    # messages to the session's history, and trim. The
-                    # user message is already in ``conversation`` (added
-                    # by POST /chat/messages); the recorder only adds
-                    # the assistant + tool messages produced this turn.
-                    recorder.observe(et, payload)
-                    for collected in recorder.collected():
-                        conversation.messages.append(collected)
-                    # ADR-0075 single-turn vision contract: drop the image
-                    # bytes from this turn's user message so they never
-                    # replay on later turns. The trim math counts only
-                    # ``m.content``, so dropping attachments is independent
-                    # of trimming.
-                    for m in reversed(conversation.messages):
-                        if m.role == MessageRole.USER and m.attachments:
-                            m.attachments = []
-                            break
-                    # Carry the final assistant message's stable id on the
-                    # ``done`` frame so the client can offer Keep for exactly
-                    # this message (ADR-0138 §8). The id is the one the
-                    # recorder just appended to history, so Keep resolves its
-                    # text server-side. Empty when no
-                    # assistant message was produced (a bare error), in which
-                    # case the client renders no affordance.
-                    final_message = payload.get("message")
-                    done_data = final_message.id if isinstance(final_message, Message) else ""
-                    # Anchor this turn's charts to that same message, then trim
-                    # both stores in one operation (ADR-0114): an evicted
-                    # turn-group takes its archived specs with it.
-                    artifacts = _bind_chart_artifacts(
-                        request, str(session.id), pending_charts, done_data
-                    )
-                    _trim_history(
-                        conversation, artifacts, _stored_call_lines(request, str(session.id))
-                    )
-                    yield _format_sse("done", done_data)
-                    return
-                elif et == "error":
-                    # Partial assistant content is intentionally not
-                    # appended to the history on error (ADR-0050). The
-                    # user message stays in place so a retry re-asks the
-                    # same question; nothing pollutes the assistant
-                    # side. The trim runs in case the user message alone
-                    # changed the bounds.
-                    logger.info(
-                        "chat-stream: error path for turn %s — assistant "
-                        "content dropped from history.",
-                        turn_id,
-                    )
-                    # The turn's charts are dropped with the assistant content
-                    # they belong to: there is no message to anchor them to
-                    # (ADR-0114, following ADR-0050's error-path rule).
-                    _trim_history(
-                        conversation,
-                        _stored_chart_artifacts(request, str(session.id)),
-                        _stored_call_lines(request, str(session.id)),
-                    )
-                    yield _format_sse("error", str(payload.get("message", "Unknown error.")))
-                    yield _format_sse("done", "")
-                    return
+                        _trim_history(
+                            conversation, artifacts, _stored_call_lines(request, str(session.id))
+                        )
+                        yield _format_sse("done", done_data)
+                        return
+                    elif et == "error":
+                        # Partial assistant content is intentionally not
+                        # appended to the history on error (ADR-0050). The
+                        # user message stays in place so a retry re-asks the
+                        # same question; nothing pollutes the assistant
+                        # side. The trim runs in case the user message alone
+                        # changed the bounds.
+                        logger.info(
+                            "chat-stream: error path for turn %s — assistant "
+                            "content dropped from history.",
+                            turn_id,
+                        )
+                        # The turn's charts are dropped with the assistant content
+                        # they belong to: there is no message to anchor them to
+                        # (ADR-0114, following ADR-0050's error-path rule).
+                        _trim_history(
+                            conversation,
+                            _stored_chart_artifacts(request, str(session.id)),
+                            _stored_call_lines(request, str(session.id)),
+                        )
+                        yield _format_sse("error", str(payload.get("message", "Unknown error.")))
+                        yield _format_sse("done", "")
+                        return
         except asyncio.CancelledError:
             # Client closed the connection. Re-raise so Starlette
             # terminates the task cleanly.
@@ -2825,8 +2846,9 @@ async def _run_call_job(
     was appended cannot take it back — the race ADR-0137 accepts — and
     leaves the job cancelled.
 
-    The job is ``waiting_for_turn`` until the turn's first event, which
-    proves the lock is held; nothing peeks at the lock. There is no
+    The job is ``waiting_for_turn`` until the turn's first event other than
+    ``turn_waiting``, which proves the turn was admitted by the turn gate;
+    nothing peeks at the gate. There is no
     server-side timeout. A failed rewrite never fails the job: the answer is
     in the history, and the fallback sentence says so.
 
@@ -2866,13 +2888,16 @@ async def _run_call_job(
                 tool_context=tool_context,
                 llm=llm,
                 tool_names=CALL_TOOL_ALLOWLIST,
+                turn_key=_turn_key_for(session),
             )
         ) as events:
             async for event in events:
                 if job.cancel_requested:
                     break  # aclosing() closes the generator; nothing is kept
+                if event.event_type == "turn_waiting":
+                    continue  # the job records its reason in P-HS-3c-2
                 if job.state == "waiting_for_turn":
-                    job.start()  # the first event proves the lock is ours
+                    job.start()  # the first such event proves the turn was admitted
                 et = event.event_type
                 payload = event.payload
                 if et in ("tool_called", "tool_completed"):

@@ -80,6 +80,7 @@ from services.tenant_resolution import (
     TenantResolutionError,
     TenantResolver,
 )
+from services.turn_gate import configure_turn_gate
 from web.icons import pf_icon
 from web.routes.areas import router as areas_router
 from web.routes.benchmarks_attribution import (
@@ -237,6 +238,11 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # The turn gate's ceiling (ADR-0144 §2), set before any engine, the
+        # bot or the tick scheduler exists and so before any turn can start.
+        configure_turn_gate(resolved_settings.ai_turn_concurrency_limit)
+        _LOG.info("AI turn concurrency limit: %d", resolved_settings.ai_turn_concurrency_limit)
+
         # Start-up schema check (#099, D-HS-1-4): first, before any engine,
         # the bot or the tick scheduler exists, so a refusal leaves nothing
         # behind. Behind refuses; ahead and unknown serve (D-HS-1-5, -6).
@@ -343,7 +349,7 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
         # would start a second copy of *every* tenant's bot and each one
         # would steal half the other's updates. This is the same
         # single-worker assumption already made by ``pending_turns`` and the
-        # process-wide ``_TURN_LOCK`` — see docs/deploy/telegram-multi-bot.md.
+        # in-process turn gate (ADR-0144) — see docs/deploy/telegram-multi-bot.md.
         try:
             bot_cfg = get_bot_config()
             if bot_cfg.enabled:

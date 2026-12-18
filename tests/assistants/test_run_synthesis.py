@@ -194,20 +194,21 @@ async def test_run_synthesis_parses_tool_calls_with_decoded_arguments(
     assert result.raw_text == ""
 
 
-def test_run_synthesis_does_not_reference_turn_lock() -> None:
-    """Structural guard: run_synthesis never touches ``_TURN_LOCK``.
+def test_run_synthesis_is_not_admitted_by_the_turn_gate() -> None:
+    """Structural guard: run_synthesis never enters the turn gate.
 
-    The beat runs in a separate process, so the process-wide turn lock is
-    irrelevant by construction (ADR-0086). Asserting the method *code*
-    (docstring stripped — it legitimately explains the absence) contains no
-    reference to it keeps Shirley's streaming path unaffected.
+    The beat is not a turn: it executes no tools and does not count against
+    the ceiling (ADR-0144 §2.3). Asserting the method *code* (docstring
+    stripped — it legitimately explains the absence) names neither the gate
+    nor its admission keeps the beat out of Shirley's turn accounting.
     """
     source = textwrap.dedent(inspect.getsource(AIServiceCore.run_synthesis))
     func = ast.parse(source).body[0]
     # Drop the leading docstring statement so the explanatory prose (which
-    # names _TURN_LOCK) does not trip the guard; check only the real code.
+    # names the turn gate) does not trip the guard; check only the real code.
     body = func.body
     if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
         body = body[1:]
     code = "\n".join(ast.unparse(node) for node in body)
-    assert "_TURN_LOCK" not in code
+    assert "get_turn_gate" not in code
+    assert "enqueue" not in code

@@ -44,6 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.ai_models import Message, MessageRole
 from services.ai_service_core import StreamEvent
+from services.turn_gate import TurnKey
 from services.password_hashing import hash_password
 from web.main import create_app
 from web.routes.chat import _CHART_SPEC_BYTE_CAP
@@ -88,7 +89,10 @@ class _FakeCore:
         temperature: float = 0.7,
         tool_context: object = None,
         llm: object = None,
+        turn_key: object = None,
     ) -> AsyncIterator[StreamEvent]:
+        # The person the route keys the turn on (ADR-0144 §1).
+        self.last_turn_key = turn_key
         # Mirror the real signature: the chat route now hands the
         # per-turn context to the core (ADR-0063). Record it so a test
         # can assert the route built it from the session.
@@ -337,6 +341,36 @@ async def test_sse_error_event_closes_stream(
     assert "error" in events_seen
     assert events_seen[-1] == "done"
     assert "Boom!" in response.text
+
+
+async def test_sse_keys_the_turn_on_the_session_and_ignores_turn_waiting(
+    web_client_factory: Any,
+    seeded_user: tuple[UUID, str, str],
+) -> None:
+    """The turn is keyed on the session's person; ``turn_waiting`` adds no frame yet.
+
+    ADR-0144 §1: the route passes ``TurnKey(tenant_id, user_id)``. Showing
+    the waiting state is P-HS-3c-2; until then the event produces no output,
+    so the frames equal those of an unobstructed turn.
+    """
+    user_id, email, password = seeded_user
+    fake_msg = Message(role=MessageRole.ASSISTANT, content="Hi")
+    events: list[StreamEvent] = [
+        StreamEvent("turn_waiting", {"reason": "own_turn"}),
+        StreamEvent("turn_waiting", {"reason": "capacity"}),
+        StreamEvent("chunk", {"text": "Hi"}),
+        StreamEvent("stream_finished", {"message": fake_msg, "iterations": 0}),
+    ]
+    client = await web_client_factory(events)
+    csrf = await _login_and_get_csrf(client, email, password)
+    turn_id = await _open_turn(client, csrf, "hello")
+    response = await client.get(f"/chat/stream/{turn_id}")
+
+    assert response.status_code == 200
+    frames = _parse_sse_frames(response.text)
+    assert frames == [("message", "Hi"), ("done", fake_msg.id)]
+    fake = client._transport.app.state.ai_core  # type: ignore[attr-defined]
+    assert fake.last_turn_key == TurnKey(tenant_id=SENTINEL_TENANT_ID, user_id=user_id)
 
 
 async def test_sse_plotly_chart_artifact_yields_chart_event(

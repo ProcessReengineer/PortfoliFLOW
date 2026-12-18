@@ -34,6 +34,7 @@ import pytest
 from sqlalchemy import event
 from sqlalchemy.pool import Pool
 
+from services.turn_gate import reset_turn_gate
 from services.turn_state import unbind_turn_state
 from tests._run_lock import RunLock, RunLockRefused, database_url
 from tests._test_database import HeadMigration, TestDatabaseError, select_test_database
@@ -84,7 +85,9 @@ def pytest_unconfigure(config: pytest.Config) -> None:
 
 @pytest.fixture(autouse=True)
 def _unbind_turn_state() -> Generator[None, None, None]:
-    """Unbind the AI turn state before and after each test (ADR-0144 §5)."""
+    """Unbind the AI turn state and reset the turn gate before and after each test (ADR-0144)."""
     unbind_turn_state()
+    reset_turn_gate()
     yield
     unbind_turn_state()
+    reset_turn_gate()

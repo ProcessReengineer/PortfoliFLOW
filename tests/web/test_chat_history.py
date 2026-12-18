@@ -348,6 +348,7 @@ class _FakeCore:
         temperature: float = 0.7,
         tool_context: ToolExecutionContext | None = None,
         llm: object = None,
+        turn_key: object = None,
     ) -> AsyncIterator[StreamEvent]:
         # Snapshot the conversation messages at call time; the SSE
         # handler mutates the live conversation after this generator

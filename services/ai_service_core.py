@@ -5,8 +5,9 @@
 
 This module owns the OpenAI / OpenRouter client construction, the
 tool-execution loop, soul-identity injection, and the
-:class:`~services.tool_registry.ToolRegistry` integration with
-ADR-0022's per-turn ``begin_turn`` / ``end_turn`` brackets.
+:class:`~services.tool_registry.ToolRegistry` integration: the core keeps
+one turn-state object per turn, which carries ADR-0022's per-turn gating
+state (ADR-0144 §5).
 It must not import from :mod:`PyQt6` in any form. It stores no endpoint,
 credential, model or connection state: every call carries its own
 :class:`ResolvedLLM` (ADR-0112 §4b, ADR-0142).
@@ -28,48 +29,30 @@ consumers, the web chat route's SSE handler and the Telegram bot,
 translate those events into their respective wire shapes.
 
 Concurrency:
-    A module-level :class:`threading.Lock` (``_TURN_LOCK``) serialises
-    every call to :meth:`AIServiceCore.stream_response` against every
-    other call, regardless of which event loop or thread the call was
-    issued from. This is the consolidated home for the interim
-    concurrency control originally introduced by ADR-0031 in
-    :mod:`services.headless_shirley`; stream A2 of ADR-0038 relocated
-    it to the core because every streaming consumer (Telegram bot,
-    FastAPI SSE handler) routes through this seam, so a lock here
-    closes the cross-channel race characterised in ADR-0031.
+    Every :meth:`AIServiceCore.stream_response` turn is admitted by the
+    turn gate (:mod:`services.turn_gate`, ADR-0144 §1–§3) before it runs.
+    A turn carries a key naming the person driving it
+    (:class:`~services.turn_gate.TurnKey`); turns of one key run one after
+    the other in arrival order, turns of different keys run at the same
+    time, and a turn that passes no key runs under the one shared key, so
+    keyless turns serialise with each other. At most *N* turns run at once
+    in the process — ``AI_TURN_CONCURRENCY_LIMIT``, configured once by the
+    web lifespan; 1 is the operator's fallback to serial turns.
 
-    The lock is :class:`threading.Lock`, not :class:`asyncio.Lock`,
-    because consumers dispatch from different event loops: the
-    Telegram bot runs on its own daemon-thread asyncio loop; the
-    FastAPI handler runs many SSE turns as
-    concurrent tasks on one uvicorn loop. A :class:`threading.Lock` is
-    loop-agnostic and works across threads without binding to any one
-    loop.
+    The gate works across event loops (the uvicorn loop and the Telegram
+    bot's daemon-thread loop). A waiting turn awaits a future on its own
+    loop: it holds no executor thread, so waiting turns cannot starve the
+    running turn's tool calls, and the wait can be cancelled. A turn that
+    cannot start at once yields a ``turn_waiting`` event first, once per
+    reason; an unobstructed turn's events are unchanged. The turn leaves
+    the gate in a ``finally`` — at its end, on error, when it is closed or
+    cancelled, or when its generator is finalised.
 
-    The lock is *acquired* via ``asyncio.to_thread(_TURN_LOCK.acquire)``
-    — not a synchronous ``with _TURN_LOCK:``. Under FastAPI the earlier
-    assumption that "no other task on the same loop wants the lock" is
-    false: concurrent SSE turns are tasks on the *same* uvicorn loop
-    and all contend for it, so a turn that synchronously blocked on
-    ``acquire()`` would freeze the whole loop — every request, and
-    signal handling — until the lock came free. Parking the *wait* on
-    a worker thread keeps the loop responsive. Once acquired, the lock
-    is still *held* across this coroutine's ``await`` points; holding
-    it is fine — it was the blocking *wait* that was the bug. For the
-    same reason :meth:`_stream_response_locked` dispatches each
-    synchronous ``ToolRegistry.execute_tool`` call via
+    The turn's gating state, tool context and data cache live in its own
+    :class:`~services.turn_state.TurnState`, bound only inside each tool
+    dispatch (ADR-0144 §5), so concurrent turns cannot see each other's.
+    Each synchronous ``ToolRegistry.execute_tool`` call is dispatched via
     ``asyncio.to_thread`` (a tool may block on a DB workflow).
-
-    The lock is **process-global**: it serialises every turn across
-    *all* users, not just the per-turn gating state of one user. That
-    is acceptable for the current single-tenant phase but is
-    inadequate for multi-tenant — the multi-tenant conversion must
-    replace it with per-tenant (or finer) turn isolation, bundled with
-    the ``ToolRegistry`` thread-safety work (ADR-0018). This is the
-    same "minimal now, real fix in the multi-tenant run" stance as
-    ``services.tools._tool_context.resolve_tenant_id``. Until then this
-    lock remains the deliberately narrow interim measure that protects
-    the per-turn gating state defined by ADR-0022.
 
 Singleton:
     :func:`get_ai_service_core` returns the application-wide instance,
@@ -100,6 +83,7 @@ from services.ai_models import (
     MessageRole,
     ToolCall,
 )
+from services.turn_gate import SHARED_KEY, TurnKey, get_turn_gate
 from services.turn_state import TurnState, run_in_turn
 
 if TYPE_CHECKING:
@@ -131,19 +115,6 @@ _H2_LINE_RE = re.compile(r"^## ", re.MULTILINE)
 # Maximum number of tool-call iterations per user message. Mirrored
 # verbatim from the legacy _MAX_TOOL_ITERATIONS in services/ai_service.py.
 _MAX_TOOL_ITERATIONS = 10
-
-# Process-wide turn lock. Acquired in :meth:`AIServiceCore.stream_response`
-# around the entire turn so concurrent turns from any consumer
-# (Telegram bot, FastAPI SSE handler) cannot race the
-# :class:`~services.tool_registry.ToolRegistry` per-turn gating state
-# (ADR-0022). Acquired via ``asyncio.to_thread`` so a waiting turn never
-# freezes the uvicorn event loop, and process-global — it serialises
-# every user's turns, which is adequate for the single-tenant phase but
-# is replaced by per-tenant turn isolation in the multi-tenant
-# conversion. See the module docstring "Concurrency" section for the
-# full rationale and why this is :class:`threading.Lock` rather than
-# :class:`asyncio.Lock`.
-_TURN_LOCK = threading.Lock()
 
 
 class OutputBudgetExceeded(PortfoliFlowError, RuntimeError):
@@ -247,6 +218,7 @@ class _StopTokenStripper:
 
 
 EventType = Literal[
+    "turn_waiting",
     "chunk",
     "tool_called",
     "tool_completed",
@@ -269,6 +241,11 @@ class StreamEvent:
         event_type: The discrete kind of event. See :data:`EventType`.
         payload: Event-specific data. Keys depend on ``event_type``:
 
+            * ``turn_waiting`` — ``{"reason": "own_turn" | "capacity"}``:
+              the turn cannot start yet, behind the same person's turn or
+              behind the process-wide ceiling (ADR-0144 §4). Yielded before
+              any other event, at most once per reason, and never by a turn
+              that is admitted at once.
             * ``chunk`` — ``{"text": str}``.
             * ``tool_called`` — ``{"name": str, "arguments": str,
               "tool_call_id": str}``. ``arguments`` is the raw JSON
@@ -390,8 +367,8 @@ class AIServiceCore:
       the web chat's SSE route and the Telegram bot's message handler.
     * Soul-identity injection from ``prompts/Soul_Shirley.md`` (see
       :meth:`get_system_prompt`).
-    * ``ToolRegistry`` integration with the ADR-0022 ``begin_turn`` /
-      ``end_turn`` brackets.
+    * ``ToolRegistry`` integration: one turn-state object per turn carries
+      the ADR-0022 gating state (ADR-0144 §5).
     * Synchronous one-shot extraction (:meth:`send_one_shot_extraction`)
       for callers that want a complete response without streaming, on
       the caller's per-tenant :class:`ResolvedLLM` (the Report Scraper
@@ -472,11 +449,16 @@ class AIServiceCore:
         *,
         llm: ResolvedLLM,
         tool_names: frozenset[str] | None = None,
+        turn_key: TurnKey | None = None,
     ) -> AsyncGenerator[StreamEvent, None]:
         """Drive one Shirley turn end-to-end, yielding :class:`StreamEvent`.
 
         The control flow (ADR-0038):
 
+        * Wait for admission by the turn gate (ADR-0144 §1–§3): behind
+          earlier turns of ``turn_key``, then for a process-wide slot. While
+          the turn waits it yields ``turn_waiting`` with the reason, at most
+          once per reason; a turn admitted at once yields none.
         * Keep the turn's gating state, tool context and data cache in a
           turn-state object bound per tool dispatch (ADR-0022, ADR-0144 §5).
         * Stream a chat completion; accumulate text deltas and tool
@@ -518,7 +500,14 @@ class AIServiceCore:
                 refuse every other name in ``execute_tool`` (ADR-0137 §3.1).
                 ``None`` offers the whole registry. An unknown name raises
                 :class:`~services.tool_registry.ToolRegistryError` before the
-                turn lock is taken.
+                turn enters the turn gate.
+            turn_key: The person driving the turn (ADR-0144 §1): the
+                session's user on the web, the paired user — or, on the
+                whitelist path, the chat — in Telegram. Turns of one key run
+                one after the other; turns of different keys run at the same
+                time, up to ``AI_TURN_CONCURRENCY_LIMIT``. ``None`` runs the
+                turn under :data:`~services.turn_gate.SHARED_KEY`, serial with
+                every other keyless turn. Every runtime consumer passes one.
 
         Yields:
             :class:`StreamEvent` records describing the turn.
@@ -534,16 +523,6 @@ class AIServiceCore:
             )
             return
 
-        # Acquire the process-wide turn lock before any ToolRegistry
-        # mutation, and hold it across every yield until the generator
-        # finishes or is closed. The acquire runs via
-        # ``asyncio.to_thread`` so a turn that has to *wait* for the
-        # lock parks that wait on a worker thread instead of freezing
-        # the uvicorn event loop — see the module docstring
-        # "Concurrency" section. ``release()`` is non-blocking and runs
-        # directly; the ``try/finally`` guarantees the lock is freed
-        # even if ``_stream_response_locked`` raises or the generator
-        # is closed mid-stream.
         if tool_names is not None:
             registry = tool_registry.get_tool_registry()
             unknown = tool_names - set(registry.list_tools())
@@ -551,9 +530,21 @@ class AIServiceCore:
                 raise tool_registry.ToolRegistryError(
                     f"tool_names names unregistered tools: {sorted(unknown)}"
                 )
-        await asyncio.to_thread(_TURN_LOCK.acquire)
+        # Admission by the turn gate (ADR-0144 §1–§3). Waiting awaits a
+        # future on this loop and holds no thread; ``release()`` is
+        # synchronous and idempotent, so the ``finally`` frees the place on a
+        # normal end, on error, on ``aclose()``, on cancellation of the wait
+        # and from the generator finaliser alike.
+        ticket = get_turn_gate().enqueue(turn_key or SHARED_KEY)
         try:
-            async for event in self._stream_response_locked(
+            reported: set[str] = set()
+            while not ticket.admitted:
+                reason = ticket.reason
+                if reason is not None and reason not in reported:
+                    reported.add(reason)
+                    yield StreamEvent("turn_waiting", {"reason": reason})
+                await ticket.wait_for_change()
+            async for event in self._stream_response_admitted(
                 conversation,
                 system_prompt,
                 temperature,
@@ -564,9 +555,9 @@ class AIServiceCore:
             ):
                 yield event
         finally:
-            _TURN_LOCK.release()
+            ticket.release()
 
-    async def _stream_response_locked(
+    async def _stream_response_admitted(
         self,
         conversation: Conversation,
         system_prompt: str,
@@ -577,9 +568,9 @@ class AIServiceCore:
         llm: ResolvedLLM,
         tool_names: frozenset[str] | None = None,
     ) -> AsyncGenerator[StreamEvent, None]:
-        """Body of :meth:`stream_response` assuming the turn lock is held.
+        """Body of :meth:`stream_response` assuming the turn has been admitted by the turn gate.
 
-        Split out so the lock-acquisition site stays small and easy to
+        Split out so the admission site stays small and easy to
         audit, mirroring the ``_run_turn_locked`` shape from the
         retired ``services.headless_shirley.run_turn``.
 
@@ -1073,16 +1064,15 @@ class AIServiceCore:
 
         It deliberately does **not** reuse :meth:`stream_response`:
 
-        * **No** ``_TURN_LOCK``. The beat runs in a separate process (the
-          tick CLI), so the process-wide turn lock is irrelevant by
-          construction — this method never touches it, and Shirley's
-          streaming path is entirely unaffected.
+        * **Not admitted by the turn gate.** The beat is not a turn: it
+          executes no tools and does not count against the ceiling
+          (ADR-0144 §2.3).
         * **No** iteration loop and **no** tool *execution*. The parsed
           ``surface_finding`` invocations are returned to the caller; the
           Irene beat persists findings itself (they are not a tool
           side-effect).
 
-        Message assembly mirrors :meth:`_stream_response_locked`: the
+        Message assembly mirrors :meth:`_stream_response_admitted`: the
         system prompt (when non-empty) is prepended to the context turns.
 
         Args:

@@ -1,6 +1,6 @@
 # ADR-0031: Module-Level Threading Lock as Interim Concurrency Control for Bot-Side Turns
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0144
 - **Date:** 2026-04-29
 - **Deciders:** PortfoliFLOW project owner
 - **Tags:** architecture, security, integration
@@ -240,6 +240,8 @@ be revisited.
 - ADR-0029 (Headless Shirley — the module that owns the lock)
 - ADR-0030 (Telegram bot — the consumer that introduced the
   concurrency question this ADR answers)
+- [ADR-0144](./0144-ai-turns-serial-per-person-with-a-process-wide-ceiling.md)
+  (AI turns serial per person under a process-wide ceiling — supersedes this ADR)
 
 ---
 
@@ -251,3 +253,4 @@ be revisited.
 | 2026-05-03 | PortfoliFLOW project owner   | Phase 1 / Strang A1 (ADR-0038): the GUI-side tool-execution loop has moved from `services/ai_service.py::_StreamWorker.run` to `services.ai_service_core.AIServiceCore.stream_response` (asyncio). The bot-side `_TURN_LOCK` continues to live in `services/headless_shirley.py` unchanged — Strang A1 deliberately did *not* migrate it because that would require revisiting the `ToolRegistry` per-turn state's thread-safety strategy, and the ADR's reasons for deferral remain valid. The cross-channel race characterised in *Negative — A bot turn concurrent with a GUI turn …* is unchanged in scope but now sits between two asyncio loops (the bot's own loop running `headless_shirley.run_turn` and the per-call asyncio loop the Qt adapter spawns inside its `QThread`). The full thread-safety fix remains bundled with ADR-0018. The headless-shirley deletion / lock relocation question is owned by Strang A2 (ADR-0038 §5). |
 | 2026-05-03 | PortfoliFLOW project owner   | Phase 1 / Strang A2 (ADR-0038): the lock has been relocated from `services/headless_shirley.py` to `services.ai_service_core` (still a module-level `threading.Lock`, kept thread-based rather than `asyncio.Lock` because consumers dispatch from different event loops — the bot's daemon-thread loop, the Qt adapter's per-call `asyncio.run` inside a `QThread`, and any future FastAPI worker — and a `threading.Lock` is loop-agnostic). `services/headless_shirley.py` was removed in this strang. Because every consumer (Qt adapter, Telegram bot, future FastAPI handler) now routes through `AIServiceCore.stream_response`, the lock additionally closes the bot-vs-GUI cross-channel race that this ADR previously named as a known limitation. The full `ToolRegistry` thread-safety fix bundled with ADR-0018 remains the long-term target; this lock is still the deliberately narrow interim measure, just with a wider serialisation footprint than at the time of the original decision. The retired `services.headless_shirley` lock-serialisation test was ported to `tests/characterization/test_ai_service_core.py::test_C_17a_lock_serialises_concurrent_turns`. Decider: PortfoliFLOW project owner. |
 | 2026-05-14 | maintainer + AI              | The `_TURN_LOCK` *acquisition* in `services.ai_service_core` was moved off the event loop — `stream_response` now does `await asyncio.to_thread(_TURN_LOCK.acquire)` inside a `try/finally` instead of `with _TURN_LOCK:`. Under the FastAPI SSE variant, concurrent turns are tasks on the *same* uvicorn loop and all contend for the lock; a synchronous `acquire()` froze the whole loop (every request, plus `SIGINT`) until the lock came free. The lock stays a process-global `threading.Lock`, still held across the turn's `await` points and released in the `finally`. Its process-global scope — it serialises *all* users' turns — is flagged as multi-tenant-conversion work, to be replaced by per-tenant turn isolation bundled with the ADR-0018 `ToolRegistry` thread-safety fix. The same change dispatches each synchronous `ToolRegistry.execute_tool` call via `asyncio.to_thread` (a tool may block on a DB workflow's `Thread.join`). No new ADR — this is interim concurrency control already owned by this ADR; see the `services.ai_service_core` module docstring "Concurrency" section. |
+| 2026-12-18 | PortfoliFLOW project owner   | Superseded by ADR-0144 (AI Turns — Serial per Person, a Process-Wide Ceiling, and Turn State That Lives with the Turn). `_TURN_LOCK` is removed: the per-turn state it protected moves into a turn-state object bound per tool dispatch, and turns are ordered per person under a process-wide ceiling. |

@@ -32,9 +32,10 @@ Architecture notes
   as a :class:`~services.ai_service_core.ResolvedLLM`. A key written in
   Admin → Providers & Credentials is therefore live on the next message,
   with no restart. The :class:`~services.tool_registry.ToolRegistry` and the
-  process-wide ``_TURN_LOCK`` in :mod:`services.ai_service_core` remain
-  shared across cores, so trust-class gating (ADR-0022) and turn
-  serialisation (ADR-0031) still work correctly.
+  turn gate (:mod:`services.turn_gate`) are one per process, shared with the
+  web surface's core: a tool has the same trust class on both surfaces
+  (ADR-0022), and a paired user's Telegram turn and web turn run one after
+  the other (ADR-0144 §1).
 * :meth:`AIServiceCore.stream_response` is an asyncio async generator. The
   handler awaits events directly — no ``run_in_executor`` bridge, no
   separate sync surface. aiogram v3 is asyncio-native, so the two halves
@@ -2174,10 +2175,10 @@ def _bot_ai_core() -> AIServiceCore:
 
     Cached at module level for the lifetime of the bot worker thread;
     cleared by :func:`stop_bot`. The
-    :class:`~services.tool_registry.ToolRegistry` and the module-level
-    ``_TURN_LOCK`` in :mod:`services.ai_service_core` remain process-wide,
-    so trust-class gating (ADR-0022) and turn serialisation (ADR-0031) are
-    unaffected.
+    :class:`~services.tool_registry.ToolRegistry` and the turn gate
+    (:mod:`services.turn_gate`) are per process, not per core, so trust
+    classes (ADR-0022) and the order of a person's turns (ADR-0144 §1) do
+    not depend on which core drives a turn.
 
     Returns:
         The cached :class:`AIServiceCore` the bot keeps for the turn

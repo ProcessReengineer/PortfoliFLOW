@@ -571,8 +571,9 @@ class AIServiceCore:
         """Body of :meth:`stream_response` assuming the turn has been admitted by the turn gate.
 
         Split out so the admission site stays small and easy to
-        audit, mirroring the ``_run_turn_locked`` shape from the
-        retired ``services.headless_shirley.run_turn``.
+        audit: :meth:`stream_response` holds the turn's place in the gate
+        and releases it in its ``finally``; everything the turn does
+        happens here.
 
         Owns the turn's state (ADR-0144 §5): a
         :class:`~services.turn_state.TurnState` created as a local at the

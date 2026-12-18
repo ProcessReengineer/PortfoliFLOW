@@ -5,8 +5,8 @@
 
 With ``tool_names`` the turn's request offers only those tools, in registry
 order; an empty allowlist offers none and the request carries no ``tools``
-key; an unknown name raises before the turn lock is taken, so no request
-reaches the vendor. Without it the whole registry is offered — pinned by
+key; an unknown name raises before the turn enters the turn gate, so no
+request reaches the vendor. Without it the whole registry is offered — pinned by
 ``test_shirley_stream_offers_full_registry`` in ``test_prompt_composition.py``.
 """
 

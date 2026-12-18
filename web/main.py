@@ -3,8 +3,9 @@
 
 """FastAPI app factory and ``portfoliflow-web`` runner.
 
-The app factory runs the start-up schema check first in its lifespan
-context (#099, :mod:`services.schema_revision`): it compares the
+The app factory's lifespan first sets the turn gate's ceiling
+(ADR-0144 §2) and then runs the start-up schema check
+(#099, :mod:`services.schema_revision`): it compares the
 Alembic ``alembic_version`` table with the shipped migration head,
 refuses to start on a schema that is behind, and otherwise populates
 ``app.state.schema_revision``, ``schema_head`` and ``schema_state``.
@@ -243,9 +244,10 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
         configure_turn_gate(resolved_settings.ai_turn_concurrency_limit)
         _LOG.info("AI turn concurrency limit: %d", resolved_settings.ai_turn_concurrency_limit)
 
-        # Start-up schema check (#099, D-HS-1-4): first, before any engine,
-        # the bot or the tick scheduler exists, so a refusal leaves nothing
-        # behind. Behind refuses; ahead and unknown serve (D-HS-1-5, -6).
+        # Start-up schema check (#099, D-HS-1-4): before any engine, the bot
+        # or the tick scheduler exists, so a refusal leaves nothing behind
+        # (the gate's ceiling above is a number in memory). Behind refuses;
+        # ahead and unknown serve (D-HS-1-5, -6).
         try:
             check = await _read_schema_revision(resolved_settings.database_url)
         except schema_revision.SchemaBehindError as exc:

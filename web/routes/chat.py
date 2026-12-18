@@ -3005,9 +3005,12 @@ async def _run_call_job(
 
     The job is ``waiting_for_turn`` until the turn's first event other than
     ``turn_waiting``, which proves the turn was admitted by the turn gate;
-    nothing peeks at the gate. There is no
-    server-side timeout. A failed rewrite never fails the job: the answer is
-    in the history, and the fallback sentence says so.
+    nothing peeks at the gate. The reason of each ``turn_waiting`` event is
+    validated and recorded on the job (:meth:`CallJob.note_waiting`), and
+    the poll endpoint reports it as ``wait_reason`` while the job waits
+    (ADR-0144 §4). There is no server-side timeout. A failed rewrite never
+    fails the job: the answer is in the history, and the fallback sentence
+    says so.
 
     Any unexpected exception fails the job with a user-safe message and is
     logged — a background task must never die silently.

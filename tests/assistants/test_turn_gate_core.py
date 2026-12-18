@@ -7,7 +7,8 @@ Drives real turns of the core against a scripted completion client — the
 characterization harness's pattern of patching ``_make_async_client`` — so
 each turn can be held inside its completion call while others start. Pins
 the ``turn_waiting`` event, per-key order, the ceiling, thread-free waiting
-(no executor starvation) and abandonment.
+(no executor starvation), abandonment, and isolation at the tool boundary:
+two tenants' turns interleaved inside their tools.
 
 No database and no network.
 """
@@ -23,7 +24,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -31,8 +32,14 @@ from services.ai_models import Conversation, Message, MessageRole
 from services.ai_service_core import AIServiceCore, ResolvedLLM, StreamEvent
 from services.tool_classes import ToolClass
 from services.tool_registry import ToolRegistry
+from services.tools._tool_context import (
+    ToolExecutionContext,
+    get_tool_data,
+    resolve_tenant_id,
+    store_tool_data,
+)
 from services.turn_gate import GateStats, TurnKey, configure_turn_gate, get_turn_gate
-from services.turn_state import current_turn_state
+from services.turn_state import TurnState, current_turn_state
 
 _NO_PARAMS: dict[str, Any] = {"type": "object", "properties": {}, "required": []}
 _TENANT = uuid4()
@@ -408,4 +415,154 @@ async def test_a_dropped_waiting_turn_leaves_the_gate(core: AIServiceCore) -> No
     assert get_turn_gate().stats() == GateStats(limit=4, running=1, waiting=0, keys=1)
     holder.release()
     assert not script.started.is_set()
+    _assert_gate_empty()
+
+
+# ---------------------------------------------------------------------------
+# Isolation at the tool boundary (ADR-0144 §9, first bullet)
+# ---------------------------------------------------------------------------
+
+
+async def test_two_tenants_turns_interleaved_inside_tools_stay_isolated(
+    core: AIServiceCore,
+) -> None:
+    """Two tenants' turns, each inside a tool while the other runs, share nothing.
+
+    Turn A has no allowlist and calls ``probe``, ``fetch_untrusted``,
+    ``write_internal``. Turn B is limited to ``probe`` and ``write_internal``
+    and calls ``probe``, ``write_internal``, ``fetch_untrusted``. Both sit in
+    ``probe`` at the same time; B's ``write_internal`` then stays inside the
+    tool until A's untrusted fetch has run and locked A's turn. Neither turn
+    resolves the other's tenant, sees the other's data handle, or inherits the
+    other's locked classes or allowlist.
+    """
+    tenant_a, tenant_b = uuid4(), uuid4()
+    other = {tenant_a: tenant_b, tenant_b: tenant_a}
+    entered = {tenant_a: threading.Event(), tenant_b: threading.Event()}
+    go = threading.Event()
+    fetched = threading.Event()
+    record_lock = threading.Lock()
+    handles: dict[UUID, str] = {}
+    states: dict[UUID, TurnState | None] = {}
+    seen: dict[UUID, dict[str, Any]] = {}
+    fetch_tenants: list[UUID] = []
+    write_tenants: list[UUID] = []
+
+    def probe() -> str:
+        tenant = resolve_tenant_id()
+        handle = store_tool_data({"tenant": str(tenant)})
+        with record_lock:
+            handles[tenant] = handle
+            states[tenant] = current_turn_state()
+        entered[tenant].set()
+        if not go.wait(timeout=10):
+            raise TimeoutError("probe was never released")
+        with record_lock:
+            other_handle = handles[other[tenant]]
+        seen[tenant] = {
+            "tenant_after_wait": resolve_tenant_id(),
+            "own": get_tool_data(handle),
+            "other": get_tool_data(other_handle),
+        }
+        return f"probe-{tenant}"
+
+    def fetch_untrusted() -> str:
+        fetch_tenants.append(resolve_tenant_id())
+        fetched.set()
+        return "fetched-content"
+
+    def write_internal() -> str:
+        if not fetched.wait(timeout=10):
+            raise TimeoutError("the untrusted fetch never ran")
+        write_tenants.append(resolve_tenant_id())
+        return "write-ok"
+
+    registry = ToolRegistry()
+    for name, function, tool_class in (
+        ("probe", probe, ToolClass.READ_INTERNAL),
+        ("fetch_untrusted", fetch_untrusted, ToolClass.READ_EXTERNAL_UNTRUSTED),
+        ("write_internal", write_internal, ToolClass.WRITE_INTERNAL),
+    ):
+        registry.register_tool(
+            name=name,
+            function=function,
+            description=name,
+            parameters=_NO_PARAMS,
+            tool_class=tool_class,
+            wraps_result_as_untrusted=tool_class is ToolClass.READ_EXTERNAL_UNTRUSTED,
+        )
+
+    scripts = {
+        "a": _Script(
+            _tool_call("probe"),
+            _tool_call("fetch_untrusted"),
+            _tool_call("write_internal"),
+            _text("a"),
+        ),
+        "b": _Script(
+            _tool_call("probe"),
+            _tool_call("write_internal"),
+            _tool_call("fetch_untrusted"),
+            _text("b"),
+        ),
+    }
+    allowlists: dict[str, frozenset[str] | None] = {
+        "a": None,
+        "b": frozenset({"probe", "write_internal"}),
+    }
+    tenants = {"a": tenant_a, "b": tenant_b}
+    sinks: dict[str, list[StreamEvent]] = {"a": [], "b": []}
+
+    async def _turn(name: str) -> None:
+        tenant = tenants[name]
+        async for event in core.stream_response(
+            _conv(),
+            "",
+            tool_context=ToolExecutionContext(
+                tenant_id=tenant, database_url="postgresql+asyncpg://localhost/unused"
+            ),
+            llm=_llm(name),
+            tool_names=allowlists[name],
+            turn_key=TurnKey(tenant_id=tenant, user_id=uuid4()),
+        ):
+            sinks[name].append(event)
+
+    with _scripted(core, scripts, registry):
+        tasks = [asyncio.create_task(_turn(name)) for name in ("a", "b")]
+        try:
+            for tenant in (tenant_a, tenant_b):
+                assert await asyncio.to_thread(entered[tenant].wait, 5)
+            # Both turns are inside ``probe`` now, each with its own state bound.
+            assert get_turn_gate().stats() == GateStats(limit=4, running=2, waiting=0, keys=2)
+        finally:
+            go.set()
+        await asyncio.wait_for(asyncio.gather(*tasks), timeout=10)
+
+    def _results(name: str) -> list[str]:
+        return [e.payload["result"] for e in sinks[name] if e.event_type == "tool_completed"]
+
+    for name in ("a", "b"):
+        assert "turn_waiting" not in _types(sinks[name])
+        assert _types(sinks[name])[-1] == "stream_finished"
+
+    # Tenant and data handles: each turn's own, before and after the other ran.
+    assert states[tenant_a] is not None
+    assert states[tenant_a] is not states[tenant_b]
+    for tenant in (tenant_a, tenant_b):
+        assert seen[tenant]["tenant_after_wait"] == tenant
+        assert seen[tenant]["own"] == {"tenant": str(tenant)}
+        assert seen[tenant]["other"] is None
+
+    # Locked classes: A's fetch locks A's write and leaves B's write alone.
+    results_a, results_b = _results("a"), _results("b")
+    assert results_a[0] == f"probe-{tenant_a}"
+    assert results_a[1].startswith("<external_content ")
+    assert "locked for the remainder of this turn" in results_a[2]
+    assert results_b[0] == f"probe-{tenant_b}"
+    assert results_b[1] == "write-ok"
+    assert write_tenants == [tenant_b]
+
+    # Allowlist: B's refuses the fetch that A, with none, ran.
+    assert results_b[2].startswith("Tool 'fetch_untrusted' is not offered on this turn")
+    assert fetch_tenants == [tenant_a]
     _assert_gate_empty()

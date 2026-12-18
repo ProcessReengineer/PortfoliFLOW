@@ -1402,8 +1402,8 @@ async def scraper_run_stream(
     """SSE stream for a scraper run.
 
     Drives ``ScraperService.scrape_reports`` via ``asyncio.to_thread``
-    so the uvicorn loop stays responsive (same hazard the chat
-    surface's ``_TURN_LOCK`` work navigated — ADR-0031). The stream
+    so the uvicorn loop stays responsive (the same hazard the chat
+    surface avoids by dispatching its tools off the loop). The stream
     closes after the ``result`` / ``error`` / ``cancelled`` event. While a
     file is read, :func:`_drive_run` sends a ``: keep-alive`` comment every
     ``_KEEPALIVE_S`` seconds, so the disconnect check below also runs during

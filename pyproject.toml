@@ -137,6 +137,9 @@ include = [
     # Stage B islands (ADR-0129): each entered at 0 errors from its build prompt.
     "services/provider_channel",
     "services/provider_directory",
+    # The turn gate and the turn state (ADR-0144): entered at 0 errors by P-HS-3d-1.
+    "services/turn_gate.py",
+    "services/turn_state.py",
 ]
 
 [tool.pytest.ini_options]

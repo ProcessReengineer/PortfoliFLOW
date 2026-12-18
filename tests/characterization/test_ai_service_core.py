@@ -23,7 +23,8 @@ Allocation in this file:
 * C-15 — conversation history (user → assistant → tool) is preserved
   in the next request body.
 * C-16 — non-empty ``system_prompt`` is prepended to outgoing messages.
-* C-17a — module-level absence-of-lock characterisation (static check).
+* C-17a — no module lock; ``stream_response`` takes a keyword-only
+  ``turn_key`` (static check).
 * C-18-core — :func:`get_ai_service_core` returns the same instance.
 
 C-12 (cancel) is omitted: :meth:`AIServiceCore.stream_response` has no
@@ -367,14 +368,14 @@ async def test_tool_context_set_during_turn_and_cleared_after(
 ) -> None:
     """A passed ``tool_context`` is visible to tools mid-turn, gone after.
 
-    The core owns the tool-execution context lifecycle (ADR-0063):
-    :meth:`stream_response` sets the passed context under ``_TURN_LOCK``
-    before the turn runs and clears it — together with the turn-scoped
-    data cache — in a ``finally`` when the turn ends. This drives a real
-    turn whose tool records what :func:`get_tool_context` returns at
-    execution time and asserts (a) the tool observed exactly the passed
-    context, and (b) the context is ``None`` once the generator is
-    exhausted.
+    The core owns the tool-execution context lifecycle (ADR-0063,
+    ADR-0144 §5): :meth:`stream_response` carries the passed context —
+    together with the turn-scoped data cache — in the turn's own state,
+    which is bound only while one of the turn's tools runs and ends with
+    the turn. This drives a real turn whose tool records what
+    :func:`get_tool_context` returns at execution time and asserts (a) the
+    tool observed exactly the passed context, and (b) the context is
+    ``None`` once the generator is exhausted.
     """
     from uuid import uuid4
 
@@ -405,12 +406,12 @@ async def test_tool_context_set_during_turn_and_cleared_after(
     # (a) The tool ran and saw exactly the context that was passed in.
     assert any(e.event_type == "stream_finished" for e in events)
     assert observed == [ctx]
-    # (b) The context is cleared once the generator is exhausted.
+    # (b) Nothing is bound once the generator is exhausted.
     assert get_tool_context() is None
 
 
 # ---------------------------------------------------------------------------
-# C-17a — module-level turn lock characterisation for the core
+# C-17a — the turn gate replaces the module lock
 # ---------------------------------------------------------------------------
 
 

@@ -11,9 +11,9 @@ single ``surface_finding`` tool. ``"auto"`` is the default the finding call
 relies on; a forced choice a caller passes is forwarded verbatim.
 
 They also guard the concurrency invariant: ``run_synthesis`` must not
-touch the process-wide ``_TURN_LOCK`` that serialises Shirley's streaming
-turns — the beat runs in a separate process, so the lock is irrelevant by
-construction and Shirley's path stays unaffected.
+enter the turn gate that admits Shirley's streaming turns — the beat is not
+a turn, executes no tools and does not count against the ceiling
+(ADR-0144 §2.3), so Shirley's path stays unaffected.
 """
 
 from __future__ import annotations

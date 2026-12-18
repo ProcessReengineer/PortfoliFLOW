@@ -19,9 +19,13 @@ without needing a real LLM endpoint:
   CSRF field name, never the model's acknowledgement (D-CS-B-114).
 * The waiting path (ADR-0144 §4) — a ``turn_waiting`` stream event becomes a
   ``waiting`` SSE event whose data is the reason as plain text; an unknown
-  reason yields nothing. Against the real core and the real turn gate, a
-  client that disconnects while its turn waits gives up its place in the
-  gate. The served ``chat.js`` carries the status line's listener and copy.
+  reason yields nothing. The served ``chat.js`` carries the status line's
+  listener and copy.
+* The disconnect path (D-HS-3-14) — under HTTP spec versions 2.3 and 2.4, a
+  client that disconnects stops the turn at its current ``await``: while it
+  waits in the real turn gate (the place is given up), while the core streams,
+  and before the turn starts. One receiver of the disconnect suffices, and a
+  complete turn leaves no task behind.
 * The auth gating (a request for someone else's turn returns 404).
 
 The stop-token regression test exercises the ``_StopTokenStripper``
@@ -52,6 +56,7 @@ from services.ai_models import Message, MessageRole
 from services.ai_service_core import AIServiceCore, ResolvedLLM, StreamEvent
 from services.turn_gate import GateStats, TurnKey, get_turn_gate
 from services.password_hashing import hash_password
+import web.routes.chat as chat_routes
 from web.main import create_app
 from web.routes.chat import _CHART_SPEC_BYTE_CAP
 from web.settings import WebSettings
@@ -424,32 +429,89 @@ async def test_the_chat_script_shows_the_waiting_line(
     assert "Shirley is busy with other requests — hold on." in script
 
 
-async def test_a_waiting_turn_gives_up_its_gate_place_when_the_client_disconnects(
-    seeded_user: tuple[UUID, str, str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """F-2: the real core, the real gate — a disconnect while waiting releases the place.
+# ---------------------------------------------------------------------------
+# The disconnect path (D-HS-3-14) — driven at the ASGI level, because httpx's
+# ASGI transport cannot disconnect mid-stream.
+# ---------------------------------------------------------------------------
 
-    The gate has one slot, and the test holds it with a ticket of its own
-    under another person's key, so the session's turn waits for capacity and
-    the model is never reached (its client factory would fail the test).
-    httpx's ASGI transport cannot disconnect mid-stream, so the stream is
-    driven at the ASGI level with the HTTP spec version uvicorn announces
-    (2.3): Starlette's ``StreamingResponse`` then listens for
-    ``http.disconnect`` in a task group and cancels the body iterator, and
-    the cancellation reaches the core's wait in the gate, whose ``finally``
-    releases the ticket.
+
+class _Wire:
+    """The ASGI ``receive``/``send`` pair of one streamed GET whose client disconnects on demand.
+
+    ``receive`` hands out the empty request body first. After
+    :meth:`disconnect` every pending and every later call returns
+    ``http.disconnect``, as uvicorn's does; with ``one_receiver`` the
+    message goes to one caller only and every other call waits for good.
     """
-    _id, email, password = seeded_user
-    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-env-openrouter")
-    monkeypatch.setenv("SHIRLEY_MODEL", "anthropic/claude-sonnet-4.5")
-    model_calls: list[ResolvedLLM] = []
 
-    def _no_model(self: AIServiceCore, llm: ResolvedLLM) -> Any:
-        model_calls.append(llm)
-        raise AssertionError("the model call was reached")
+    def __init__(self, *, one_receiver: bool = False) -> None:
+        self._one_receiver = one_receiver
+        self._inbox: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self._inbox.put_nowait({"type": "http.request", "body": b"", "more_body": False})
+        self._gone = asyncio.Event()
+        self.disconnects_delivered = 0
+        self.bodies: list[bytes] = []
+        self.frame_sent = asyncio.Event()
 
-    monkeypatch.setattr(AIServiceCore, "_make_async_client", _no_model)
+    async def receive(self) -> dict[str, Any]:
+        if self._one_receiver or not self._inbox.empty():
+            message = await self._inbox.get()
+        else:
+            await self._gone.wait()
+            message = {"type": "http.disconnect"}
+        if message["type"] == "http.disconnect":
+            self.disconnects_delivered += 1
+        return message
+
+    async def send(self, message: dict[str, Any]) -> None:
+        if message["type"] == "http.response.body":
+            body = message.get("body", b"")
+            self.bodies.append(body)
+            if body:
+                self.frame_sent.set()
+
+    def disconnect(self) -> None:
+        if self._one_receiver:
+            self._inbox.put_nowait({"type": "http.disconnect"})
+        else:
+            self._gone.set()
+
+    def frames(self) -> list[tuple[str, str]]:
+        return _parse_sse_frames(b"".join(self.bodies).decode())
+
+
+def _stream_scope(client: AsyncClient, turn_id: str, spec_version: str) -> dict[str, Any]:
+    """The ASGI scope of ``GET /chat/stream/<turn_id>`` under ``spec_version``."""
+    cookie = "; ".join(f"{c.name}={c.value}" for c in client.cookies.jar)
+    path = f"/chat/stream/{turn_id}"
+    return {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": spec_version},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "root_path": "",
+        "query_string": b"",
+        "headers": [
+            (b"host", b"testserver"),
+            (b"accept", b"text/event-stream"),
+            (b"cookie", cookie.encode()),
+        ],
+        "client": ("127.0.0.1", 50000),
+        "server": ("testserver", 80),
+    }
+
+
+async def _open_streamed_turn(
+    stack: AsyncExitStack,
+    email: str,
+    password: str,
+    *,
+    core: object = None,
+) -> tuple[Any, AsyncClient, str]:
+    """Start the app on a one-slot gate, sign in, open a turn; ``core`` replaces the real core."""
     settings = WebSettings(
         web_host="127.0.0.1",
         web_port=8000,
@@ -461,62 +523,83 @@ async def test_a_waiting_turn_gives_up_its_gate_place_when_the_client_disconnect
         ai_turn_concurrency_limit=1,
     )
     app = create_app(settings)
+    await stack.enter_async_context(app.router.lifespan_context(app))
+    if core is not None:
+        app.state.ai_core = core
+    client = AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver")
+    await stack.enter_async_context(client)
+    csrf = await _login_and_get_csrf(client, email, password)
+    turn_id = await _open_turn(client, csrf, "hello")
+    return app, client, turn_id
+
+
+async def _finish(stream: asyncio.Task[None]) -> None:
+    """Cancel ``stream`` if it still runs and wait for it."""
+    if not stream.done():
+        stream.cancel()
+    await asyncio.gather(stream, return_exceptions=True)
+
+
+class _BlockingCore:
+    """A core stand-in whose turn streams ``first`` and then waits for good.
+
+    Records whether its generator has ended.
+    """
+
+    def __init__(self) -> None:
+        self.ended = asyncio.Event()
+
+    def get_system_prompt(self, prompt_name: str = "shirley") -> str:
+        return ""
+
+    async def stream_response(
+        self,
+        conversation: object,
+        system_prompt: str = "",
+        temperature: float = 0.7,
+        tool_context: object = None,
+        llm: object = None,
+        turn_key: object = None,
+    ) -> AsyncIterator[StreamEvent]:
+        try:
+            yield StreamEvent("chunk", {"text": "first"})
+            await asyncio.Event().wait()
+            yield StreamEvent("chunk", {"text": "never"})
+        finally:
+            self.ended.set()
+
+
+async def _assert_a_waiting_turn_is_released(
+    email: str,
+    password: str,
+    monkeypatch: pytest.MonkeyPatch,
+    spec_version: str,
+    wire: _Wire,
+) -> None:
+    """Hold the one-slot gate, let the session's turn wait, disconnect, assert the release."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-env-openrouter")
+    monkeypatch.setenv("SHIRLEY_MODEL", "anthropic/claude-sonnet-4.5")
+    model_calls: list[ResolvedLLM] = []
+
+    def _no_model(self: AIServiceCore, llm: ResolvedLLM) -> Any:
+        model_calls.append(llm)
+        raise AssertionError("the model call was reached")
+
+    monkeypatch.setattr(AIServiceCore, "_make_async_client", _no_model)
 
     async with AsyncExitStack() as stack:
-        await stack.enter_async_context(app.router.lifespan_context(app))
+        app, client, turn_id = await _open_streamed_turn(stack, email, password)
         assert isinstance(app.state.ai_core, AIServiceCore)  # the real core, no fake
-        client = AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver")
-        await stack.enter_async_context(client)
-        csrf = await _login_and_get_csrf(client, email, password)
-        turn_id = await _open_turn(client, csrf, "hello")
-        cookie = "; ".join(f"{c.name}={c.value}" for c in client.cookies.jar)
-        path = f"/chat/stream/{turn_id}"
-        scope: dict[str, Any] = {
-            "type": "http",
-            "asgi": {"version": "3.0", "spec_version": "2.3"},
-            "http_version": "1.1",
-            "method": "GET",
-            "scheme": "http",
-            "path": path,
-            "raw_path": path.encode(),
-            "root_path": "",
-            "query_string": b"",
-            "headers": [
-                (b"host", b"testserver"),
-                (b"accept", b"text/event-stream"),
-                (b"cookie", cookie.encode()),
-            ],
-            "client": ("127.0.0.1", 50000),
-            "server": ("testserver", 80),
-        }
-        request_sent = False
-        disconnect = asyncio.Event()
-        waiting_sent = asyncio.Event()
-        bodies: list[bytes] = []
-
-        async def receive() -> dict[str, Any]:
-            nonlocal request_sent
-            if not request_sent:
-                request_sent = True
-                return {"type": "http.request", "body": b"", "more_body": False}
-            await disconnect.wait()
-            return {"type": "http.disconnect"}
-
-        async def send(message: dict[str, Any]) -> None:
-            if message["type"] == "http.response.body":
-                bodies.append(message.get("body", b""))
-                if b"event: waiting" in message.get("body", b""):
-                    waiting_sent.set()
-
         gate = get_turn_gate()
         holder = gate.enqueue(TurnKey(tenant_id=SENTINEL_TENANT_ID, user_id=uuid4()))
         assert holder.admitted
-        stream = asyncio.create_task(app(scope, receive, send))
+        scope = _stream_scope(client, turn_id, spec_version)
+        stream = asyncio.create_task(app(scope, wire.receive, wire.send))
         try:
-            await asyncio.wait_for(waiting_sent.wait(), timeout=5)
+            await asyncio.wait_for(wire.frame_sent.wait(), timeout=5)
             assert gate.stats() == GateStats(limit=1, running=1, waiting=1, keys=2)
 
-            disconnect.set()
+            wire.disconnect()
             for _ in range(250):
                 if gate.stats().waiting == 0:
                     break
@@ -525,12 +608,181 @@ async def test_a_waiting_turn_gives_up_its_gate_place_when_the_client_disconnect
             assert gate.stats() == GateStats(limit=1, running=1, waiting=0, keys=1)
             await asyncio.wait_for(stream, timeout=5)
             assert model_calls == []
-            assert _parse_sse_frames(b"".join(bodies).decode()) == [("waiting", "capacity")]
+            assert wire.frames() == [("waiting", "capacity")]
         finally:
             holder.release()
-            if not stream.done():
-                stream.cancel()
-            await asyncio.gather(stream, return_exceptions=True)
+            await _finish(stream)
+
+
+@pytest.mark.parametrize("spec_version", ["2.3", "2.4"])
+async def test_a_waiting_turn_gives_up_its_gate_place_when_the_client_disconnects(
+    seeded_user: tuple[UUID, str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    spec_version: str,
+) -> None:
+    """F-2, D-HS-3-14: the real core, the real gate — a disconnect while waiting releases the place.
+
+    The gate has one slot, and the test holds it with a ticket of its own
+    under another person's key, so the session's turn waits for capacity and
+    the model is never reached (its client factory would fail the test).
+    The route's own disconnect waiter cancels the turn's step, and the
+    cancellation reaches the core's wait in the gate, whose ``finally``
+    releases the ticket. Under 2.4 that waiter is the only listener; under
+    2.3 Starlette's ``StreamingResponse`` listens too, and either suffices.
+    """
+    _id, email, password = seeded_user
+    await _assert_a_waiting_turn_is_released(email, password, monkeypatch, spec_version, _Wire())
+
+
+async def test_one_receiver_of_the_disconnect_suffices(
+    seeded_user: tuple[UUID, str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D-HS-3-14: the disconnect handed to one ``receive`` caller only still releases the place.
+
+    Under 2.3 Starlette's listener and the route's waiter both await
+    ``receive``; the message reaches exactly one of them, and the turn stops
+    either way — the route's comment at ``_watch_disconnect`` claims it.
+    """
+    _id, email, password = seeded_user
+    wire = _Wire(one_receiver=True)
+    await _assert_a_waiting_turn_is_released(email, password, monkeypatch, "2.3", wire)
+    assert wire.disconnects_delivered == 1
+
+
+@pytest.mark.parametrize("spec_version", ["2.3", "2.4"])
+async def test_a_running_turn_stops_when_the_client_disconnects(
+    seeded_user: tuple[UUID, str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    spec_version: str,
+) -> None:
+    """D-HS-3-14: a disconnect while the core streams ends its generator, sends nothing more.
+
+    No assistant or tool message of the turn reaches the session's history;
+    the user message the POST appended stays.
+    """
+    _id, email, password = seeded_user
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-env-openrouter")
+    monkeypatch.setenv("SHIRLEY_MODEL", "anthropic/claude-sonnet-4.5")
+    core = _BlockingCore()
+    wire = _Wire()
+
+    async with AsyncExitStack() as stack:
+        app, client, turn_id = await _open_streamed_turn(stack, email, password, core=core)
+        stream = asyncio.create_task(
+            app(_stream_scope(client, turn_id, spec_version), wire.receive, wire.send)
+        )
+        try:
+            await asyncio.wait_for(wire.frame_sent.wait(), timeout=5)
+            assert not core.ended.is_set()
+
+            wire.disconnect()
+            await asyncio.wait_for(stream, timeout=5)
+
+            assert core.ended.is_set()
+            assert wire.frames() == [("message", "first")]
+            (conversation,) = app.state.chat_histories.values()
+            assert [(m.role, m.content) for m in conversation.messages] == [
+                (MessageRole.USER, "hello")
+            ]
+        finally:
+            await _finish(stream)
+
+
+@pytest.mark.parametrize("spec_version", ["2.3", "2.4"])
+async def test_a_disconnect_before_the_turn_starts_never_reaches_the_core(
+    seeded_user: tuple[UUID, str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    spec_version: str,
+) -> None:
+    """D-HS-3-14: a disconnect while the brief is composed cancels it; no turn is enqueued.
+
+    The real core: its ``stream_response`` is spied on, so a call would be
+    recorded and a ticket would show in the gate's stats.
+    """
+    _id, email, password = seeded_user
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-env-openrouter")
+    monkeypatch.setenv("SHIRLEY_MODEL", "anthropic/claude-sonnet-4.5")
+    stream_calls: list[object] = []
+    stream_response = AIServiceCore.stream_response
+
+    def _spy(self: AIServiceCore, *args: Any, **kwargs: Any) -> Any:
+        stream_calls.append(kwargs.get("turn_key"))
+        return stream_response(self, *args, **kwargs)
+
+    monkeypatch.setattr(AIServiceCore, "stream_response", _spy)
+    reached = asyncio.Event()
+    brief_cancelled: list[bool] = []
+
+    async def _blocking_brief(request: object, session: object, base_prompt: str) -> str:
+        reached.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            brief_cancelled.append(True)
+            raise
+        return base_prompt
+
+    monkeypatch.setattr(chat_routes, "_briefed_system_prompt", _blocking_brief)
+    wire = _Wire()
+
+    async with AsyncExitStack() as stack:
+        app, client, turn_id = await _open_streamed_turn(stack, email, password)
+        assert isinstance(app.state.ai_core, AIServiceCore)  # the real core, no fake
+        before = get_turn_gate().stats()
+        stream = asyncio.create_task(
+            app(_stream_scope(client, turn_id, spec_version), wire.receive, wire.send)
+        )
+        try:
+            await asyncio.wait_for(reached.wait(), timeout=5)
+
+            wire.disconnect()
+            await asyncio.wait_for(stream, timeout=5)
+
+            assert brief_cancelled == [True]
+            assert stream_calls == []
+            assert get_turn_gate().stats() == before
+            assert wire.frames() == []
+        finally:
+            await _finish(stream)
+
+
+async def test_a_complete_turn_leaves_no_task_behind(
+    web_client_factory: Any,
+    seeded_user: tuple[UUID, str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D-HS-3-14: the disconnect waiter and every step task end with the response."""
+    _id, email, password = seeded_user
+    waiters: list[str] = []
+    watch = chat_routes._watch_disconnect
+
+    async def _spy(request: Any) -> None:
+        waiters.append("started")
+        try:
+            await watch(request)
+        except asyncio.CancelledError:
+            waiters.append("cancelled")
+            raise
+
+    monkeypatch.setattr(chat_routes, "_watch_disconnect", _spy)
+    fake_msg = Message(role=MessageRole.ASSISTANT, content="Hi there")
+    events: list[StreamEvent] = [
+        StreamEvent("chunk", {"text": "Hi "}),
+        StreamEvent("chunk", {"text": "there"}),
+        StreamEvent("stream_finished", {"message": fake_msg, "iterations": 0}),
+    ]
+    client = await web_client_factory(events)
+    csrf = await _login_and_get_csrf(client, email, password)
+    turn_id = await _open_turn(client, csrf, "hello")
+    before = asyncio.all_tasks()
+
+    response = await client.get(f"/chat/stream/{turn_id}")
+
+    assert response.status_code == 200
+    assert _parse_sse_frames(response.text)[-1] == ("done", fake_msg.id)
+    assert waiters == ["started", "cancelled"]
+    assert asyncio.all_tasks() - before - {asyncio.current_task()} == set()
 
 
 async def test_sse_plotly_chart_artifact_yields_chart_event(

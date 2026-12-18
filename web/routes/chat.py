@@ -98,11 +98,11 @@ import logging
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Coroutine, Mapping, Sequence
 from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Literal, cast
+from typing import Any, Literal, TypeVar, cast
 from urllib.parse import urlencode
 from uuid import UUID
 
@@ -117,7 +117,12 @@ from fastapi.responses import (
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from core.exceptions import CaseClosedError, CaseStateInvalid, CaseWorkingFileInvalid
+from core.exceptions import (
+    CaseClosedError,
+    CaseStateInvalid,
+    CaseWorkingFileInvalid,
+    PortfoliFlowError,
+)
 from core.models.watchpoint import WATCHPOINT_FAMILIES
 from core.repositories import ScopedSettingRepository
 from core.repositories._case_common import _MUTABLE_STATES
@@ -147,6 +152,7 @@ from services.ai_models import (
 from services.ai_service_core import (
     AIServiceCore,
     ResolvedLLM,
+    StreamEvent,
     SynthesisResult,
     _StopTokenStripper,
     get_ai_service_core,
@@ -2329,6 +2335,110 @@ def _wait_reason(payload: Mapping[str, Any], *, where: str) -> WaitReason | None
     return None
 
 
+_T = TypeVar("_T")
+
+
+class _ClientDisconnectedError(PortfoliFlowError):
+    """The client of a typed turn's stream has gone; raised and caught inside :func:`chat_stream`."""
+
+
+async def _watch_disconnect(request: Request) -> None:
+    """Return once the client of ``request`` has disconnected.
+
+    D-HS-3-14: the typed turn watches for the disconnect itself. Until then a
+    turn whose browser went away gave up its place in the turn gate only
+    because Starlette's ``StreamingResponse`` listens for ``http.disconnect``
+    when the server announces an HTTP spec version below 2.4 (uvicorn 0.46
+    announces 2.3); under 2.4 nothing listened, and a waiting turn kept its
+    place until admitted and then called the model. :func:`chat_stream`
+    races every await of the turn against this waiter, so the turn stops at
+    its current ``await`` under every spec version.
+
+    Under a spec version below 2.4 two consumers await ``receive`` at once —
+    this waiter and Starlette's listener — and either one suffices. uvicorn
+    (h11 and httptools alike) keeps the disconnect as a sticky flag and wakes
+    every pending ``receive``, so both see it. Were the message handed to one
+    caller only, the turn would still stop: if this waiter takes it, the
+    turn's step is cancelled here; if Starlette's listener takes it, Starlette
+    cancels the body iterator and :func:`_unless_disconnected` passes that
+    cancellation on to the step.
+
+    Args:
+        request: The streaming request.
+    """
+    while True:
+        message = await request.receive()
+        if message["type"] == "http.disconnect":
+            return
+
+
+async def _settle(task: asyncio.Task[Any]) -> None:
+    """Cancel ``task`` and wait until it has finished, even while this wait is cancelled.
+
+    Starlette's listener cancels the body iterator through an anyio cancel
+    scope, which cancels again at every later ``await`` inside it; a plain
+    ``await task`` could return while the task still runs the core's
+    generator, which then could not be closed. A cancellation of this wait is
+    re-raised once the task has finished.
+
+    Args:
+        task: The task to cancel — a step of the turn or the disconnect waiter.
+    """
+    task.cancel()
+    cancelled: asyncio.CancelledError | None = None
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError as exc:
+            cancelled = exc
+    if not task.cancelled() and task.exception() is not None:
+        logger.warning(
+            "chat-stream: an abandoned task ended with an error.", exc_info=task.exception()
+        )
+    if cancelled is not None:
+        raise cancelled
+
+
+async def _unless_disconnected(step: Coroutine[Any, Any, _T], watcher: asyncio.Task[None]) -> _T:
+    """Await ``step`` in a task of its own unless the client goes first (D-HS-3-14).
+
+    Args:
+        step: One await of the turn — a resolution, the brief, the core's next
+            event.
+        watcher: The turn's :func:`_watch_disconnect` task.
+
+    Returns:
+        The step's result.
+
+    Raises:
+        _ClientDisconnectedError: The client went first. The step was
+            cancelled — a ``CancelledError`` reached it at its current
+            ``await`` — and has finished.
+        asyncio.CancelledError: This await was cancelled, by Starlette's
+            listener. The step was cancelled the same way and has finished.
+    """
+    if watcher.done():
+        step.close()
+        watcher.result()  # a waiter that failed surfaces as an unexpected error
+        raise _ClientDisconnectedError
+    task = asyncio.create_task(step)
+    try:
+        await asyncio.wait({task, watcher}, return_when=asyncio.FIRST_COMPLETED)
+    except asyncio.CancelledError:
+        await _settle(task)
+        raise
+    if task.done():
+        return task.result()
+    await _settle(task)
+    watcher.result()  # a waiter that failed surfaces as an unexpected error
+    raise _ClientDisconnectedError
+
+
+async def _next_event(events: AsyncIterator[StreamEvent]) -> StreamEvent | None:
+    """Return the next event of ``events``, or ``None`` once it is exhausted."""
+    return await anext(events, None)
+
+
 @router.get("/chat/stream/{turn_id}")
 async def chat_stream(
     request: Request,
@@ -2344,7 +2454,10 @@ async def chat_stream(
     ``tool_completed`` / ``chart`` / ``case_write`` / ``done`` /
     ``error``). ``waiting`` carries, as plain text, why the turn is not yet
     admitted by the turn gate — ``own_turn`` or ``capacity`` (ADR-0144 §4);
-    the browser shows a status line until the next event.
+    the browser shows a status line until the next event. A client that
+    disconnects stops the turn at its current ``await`` — before the turn, in
+    the turn gate, awaiting the model or between events — whatever HTTP spec
+    version the server announces (D-HS-3-14).
 
     A request for someone else's turn (or a stale id) returns 404 —
     the store is keyed by ``(session_id, turn_id)``, so the lookup
@@ -2377,7 +2490,9 @@ async def chat_stream(
         # core is bypassed (test rigs, future direct-injection paths)
         # and isolates the SSE adapter from upstream changes.
         stripper = _StopTokenStripper()
+        watcher: asyncio.Task[None] | None = None
         try:
+            watcher = asyncio.create_task(_watch_disconnect(request))
             # The authoritative resolution for this turn (ADR-0112 §4b,
             # binding decision D3). The POST already resolved once to fail
             # fast; this one feeds the turn, so a key never has to survive
@@ -2385,12 +2500,14 @@ async def chat_stream(
             # VaultDecryptError is not caught here — it falls to the
             # generic handler below and reads as the operator emergency it
             # is, never as "configure me".
-            llm = await _resolve_llm(request, session)
+            llm = await _unless_disconnected(_resolve_llm(request, session), watcher)
             tool_context = _tool_context_for(request, session)
             # Append the active case brief (if any) to Shirley's system prompt
             # for this turn only — no ``ai_service_core`` change, no persistence
             # (ADR-0107 C6, binding decision 1). A stale stash clears here.
-            system_prompt = await _briefed_system_prompt(request, session, core.get_system_prompt())
+            system_prompt = await _unless_disconnected(
+                _briefed_system_prompt(request, session, core.get_system_prompt()), watcher
+            )
             async with aclosing(
                 core.stream_response(
                     conversation,
@@ -2400,10 +2517,9 @@ async def chat_stream(
                     turn_key=_turn_key_for(session),
                 )
             ) as events:
-                async for event in events:
-                    if await request.is_disconnected():
-                        logger.info("chat-stream: client disconnected for turn %s", turn_id)
-                        return
+                while (
+                    event := await _unless_disconnected(_next_event(events), watcher)
+                ) is not None:
                     et = event.event_type
                     payload = event.payload
                     if et == "turn_waiting":
@@ -2548,6 +2664,9 @@ async def chat_stream(
             # Client closed the connection. Re-raise so Starlette
             # terminates the task cleanly.
             raise
+        except _ClientDisconnectedError:
+            logger.info("chat-stream: client disconnected for turn %s", turn_id)
+            return
         except _LLMUnconfiguredError as exc:
             # No credential or no model for this tenant/user. The message
             # names both scopes an operator can fix it in and does not
@@ -2561,6 +2680,9 @@ async def chat_stream(
             user_msg, _error_id = user_safe_error(exc)
             yield _format_sse("error", f"Unexpected error: {user_msg}")
             yield _format_sse("done", "")
+        finally:
+            if watcher is not None:
+                await _settle(watcher)
 
     return StreamingResponse(
         event_stream(),

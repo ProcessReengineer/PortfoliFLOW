@@ -37,9 +37,12 @@ Per-turn gating (ADR-0022)
 --------------------------
 
 A "user turn" is scoped to a single ``AIServiceCore.stream_response()`` invocation
-together with its complete tool-execution loop. The registry exposes
-:meth:`ToolRegistry.begin_turn` and :meth:`ToolRegistry.end_turn` which
-``stream_response`` calls at the boundaries of a turn.
+together with its complete tool-execution loop. The turn's gating state — its
+tool allowlist and its locked classes — is not held by the registry: it lives
+in the turn's :class:`~services.turn_state.TurnState`, which the core binds for
+the duration of each tool dispatch (ADR-0144 §5). :meth:`ToolRegistry.execute_tool`
+reads the bound state; the registry itself holds only the registrations, which
+are process-wide.
 
 Once any tool of class :attr:`~services.tool_classes.ToolClass.READ_EXTERNAL_UNTRUSTED`
 executes within a turn, subsequent attempts to call a tool of class
@@ -48,6 +51,16 @@ executes within a turn, subsequent attempts to call a tool of class
 :meth:`ToolRegistry.execute_tool`. The refusal is returned as an error string,
 not raised, so the tool-calling loop can surface it to the model; the tool
 function itself is never invoked.
+
+Outside a turn — nothing bound, or a bound state whose turn is not open —
+:meth:`ToolRegistry.execute_tool` fails closed for writes (ADR-0144 §6):
+``WRITE_INTERNAL`` and ``EXTERNAL_EFFECT`` tools are refused with a refusal
+string, the two read classes run, and nothing is locked.
+
+:meth:`ToolRegistry.begin_turn` and :meth:`ToolRegistry.end_turn` remain as
+synchronous wrappers for callers outside the core, such as the test suites:
+they open and close the gating of the state bound in the calling context. The
+core calls neither.
 
 Trust delimiters (ADR-0022)
 ---------------------------
@@ -82,6 +95,7 @@ from collections.abc import Callable
 
 from core.exceptions import PortfoliFlowError
 from services.tool_classes import ToolClass
+from services.turn_state import current_turn_state, ensure_turn_state
 
 logger = logging.getLogger(__name__)
 
@@ -156,24 +170,20 @@ class ToolRegistryError(PortfoliFlowError):
 class ToolRegistry:
     """Registry mapping tool names to callables and their API schemas.
 
+    The per-turn gating state — the tool allowlist (ADR-0137 §3.1) and the
+    classes locked for the rest of a turn (ADR-0022) — is not an attribute of
+    the registry: it lives in the turn's :class:`~services.turn_state.TurnState`
+    and is read through :func:`~services.turn_state.current_turn_state`
+    (ADR-0144 §5).
+
     Attributes:
         _tools: Internal dict mapping tool name to a dict with keys
             ``'function'``, ``'description'``, ``'parameters'``,
             ``'tool_class'``.
-        _locked_classes: Set of :class:`~services.tool_classes.ToolClass`
-            members whose tools are currently locked for the remainder of the
-            turn. Populated by :meth:`execute_tool` when a
-            :attr:`~services.tool_classes.ToolClass.READ_EXTERNAL_UNTRUSTED`
-            tool runs; cleared by :meth:`begin_turn`.
-        _allowed_tools: The per-turn tool allowlist set by :meth:`begin_turn`
-            (ADR-0137 §3.1), or ``None`` when every registered tool may run.
-            Cleared by :meth:`end_turn`.
     """
 
     def __init__(self) -> None:
         self._tools: dict[str, dict[str, Any]] = {}
-        self._locked_classes: set[ToolClass] = set()
-        self._allowed_tools: frozenset[str] | None = None
 
     def register_tool(
         self,
@@ -299,11 +309,15 @@ class ToolRegistry:
         return self._tools[name]["tool_class"]
 
     def begin_turn(self, allowed_tools: frozenset[str] | None = None) -> None:
-        """Reset the per-turn gating state at the start of a user turn.
+        """Open the gating of a turn in the calling context.
 
-        Called at the start of every streaming turn by
-        :meth:`services.ai_service_core.AIServiceCore.stream_response`
-        (ADR-0022).
+        A synchronous wrapper for callers outside the core, such as the test
+        suites: it takes the turn state bound in the calling context, or binds
+        a new one, clears its locked classes, sets its allowlist and marks its
+        turn open. The core does not call it — it keeps its turn state as a
+        local and binds it per tool dispatch (ADR-0144 §5). It must not be
+        called from inside an async generator, whose teardown may run in
+        another context.
 
         Args:
             allowed_tools: The tool allowlist for this turn (ADR-0137 §3.1):
@@ -319,8 +333,10 @@ class ToolRegistry:
             unknown = allowed_tools - set(self._tools)
             if unknown:
                 raise ToolRegistryError(f"Allowlist names unregistered tools: {sorted(unknown)}")
-        self._locked_classes = set()
-        self._allowed_tools = allowed_tools
+        state = ensure_turn_state()
+        state.locked_classes = set()
+        state.allowed_tools = allowed_tools
+        state.turn_open = True
         if allowed_tools is None:
             logger.debug("ToolRegistry.begin_turn: per-turn lock state cleared.")
         else:
@@ -330,25 +346,34 @@ class ToolRegistry:
             )
 
     def end_turn(self) -> None:
-        """Release the per-turn gating state at the end of a user turn.
+        """Close the gating of the turn bound in the calling context.
 
-        Called from the ``finally`` block of
-        :meth:`services.ai_service_core.AIServiceCore.stream_response` when
-        its tool-execution loop exits, whether normally or via an error path
-        (ADR-0022).
+        A synchronous wrapper for callers outside the core, such as the test
+        suites: if a turn state is bound, its locked classes and allowlist are
+        cleared and its turn is marked closed; the state stays bound, its tool
+        context and data cache untouched. The core does not call it
+        (ADR-0144 §5), and it must not be called from inside an async
+        generator.
         """
-        self._locked_classes = set()
-        self._allowed_tools = None
+        state = current_turn_state()
+        if state is not None:
+            state.locked_classes = set()
+            state.allowed_tools = None
+            state.turn_open = False
         logger.debug("ToolRegistry.end_turn: per-turn lock state cleared.")
 
     def execute_tool(self, name: str, arguments: dict[str, Any]) -> str:
         """Execute a registered tool with the given arguments.
 
         Tool failures are caught and returned as error strings — they never
-        crash the tool-execution loop. If the turn runs under a tool allowlist
-        that does not name the tool (ADR-0137 §3.1), or the tool's class is
-        currently locked by per-turn gating (ADR-0022), the call is refused and
-        a refusal string is returned; the tool function is not invoked.
+        crash the tool-execution loop. The gating state is read from the turn
+        state bound in the calling context (ADR-0144 §5). Inside an open turn,
+        if the turn's tool allowlist does not name the tool (ADR-0137 §3.1),
+        or the tool's class is currently locked by per-turn gating (ADR-0022),
+        the call is refused and a refusal string is returned; the tool
+        function is not invoked. Outside an open turn, ``WRITE_INTERNAL`` and
+        ``EXTERNAL_EFFECT`` tools are refused the same way, the read classes
+        run, and nothing is locked (ADR-0144 §6).
 
         Args:
             name: The tool name (must be registered).
@@ -357,15 +382,19 @@ class ToolRegistry:
         Returns:
             The tool's string result, an allowlist-refusal string if the turn's
             allowlist does not name the tool, a gated-refusal string if the
-            tool's class is locked for this turn, or an error description if the
-            tool is unknown or raises an exception.
+            tool's class is locked for this turn, an outside-a-turn refusal
+            string for a write or effect tool with no open turn, or an error
+            description if the tool is unknown or raises an exception.
         """
         if name not in self._tools:
             error_msg = f"Unknown tool '{name}'. Available: {sorted(self._tools.keys())}"
             logger.error(error_msg)
             return error_msg
 
-        if self._allowed_tools is not None and name not in self._allowed_tools:
+        bound = current_turn_state()
+        turn = bound if bound is not None and bound.turn_open else None
+
+        if turn is not None and turn.allowed_tools is not None and name not in turn.allowed_tools:
             refusal = (
                 f"Tool '{name}' is not offered on this turn: the turn runs under a "
                 "tool allowlist and the tool was not in it. It was not executed."
@@ -379,7 +408,16 @@ class ToolRegistry:
         tool = self._tools[name]
         tool_class: ToolClass = tool["tool_class"]
 
-        if tool_class in self._locked_classes:
+        if turn is None and tool_class in _LOCKED_AFTER_UNTRUSTED_FETCH:
+            refusal = (
+                f"Tool '{name}' (class={tool_class.value}) was not executed: "
+                "WRITE_INTERNAL / EXTERNAL_EFFECT tools run only inside a turn "
+                "(ADR-0144)."
+            )
+            logger.warning("ToolRegistry.execute_tool: %s", refusal)
+            return refusal
+
+        if turn is not None and tool_class in turn.locked_classes:
             refusal = (
                 f"Tool '{name}' (class={tool_class.value}) is locked for the "
                 "remainder of this turn: a READ_EXTERNAL_UNTRUSTED tool has "
@@ -403,11 +441,12 @@ class ToolRegistry:
             return error_msg
 
         # Successful execution of an untrusted fetch locks the dangerous
-        # classes for the remainder of this turn (ADR-0022).
-        if tool_class is ToolClass.READ_EXTERNAL_UNTRUSTED:
-            newly_locked = _LOCKED_AFTER_UNTRUSTED_FETCH - self._locked_classes
+        # classes for the remainder of this turn (ADR-0022). Outside an
+        # open turn there is nothing to lock (ADR-0144 §6).
+        if turn is not None and tool_class is ToolClass.READ_EXTERNAL_UNTRUSTED:
+            newly_locked = _LOCKED_AFTER_UNTRUSTED_FETCH - turn.locked_classes
             if newly_locked:
-                self._locked_classes |= _LOCKED_AFTER_UNTRUSTED_FETCH
+                turn.locked_classes |= _LOCKED_AFTER_UNTRUSTED_FETCH
                 logger.info(
                     "ToolRegistry.execute_tool: '%s' executed; locking %s "
                     "for remainder of turn (ADR-0022).",

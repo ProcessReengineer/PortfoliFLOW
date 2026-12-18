@@ -25,6 +25,7 @@ copy of the pattern and ADR-0038 / ADR-0047 for the rationale.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import threading
 from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar
@@ -40,7 +41,9 @@ def run_async_in_fresh_loop(coro_factory: Callable[[], Awaitable[T]]) -> T:
     tool-execution loop, a FastAPI handler), the coroutine is
     dispatched to a fresh daemon thread with its own loop and the
     caller blocks on the join; when no loop is live, it runs directly
-    via :func:`asyncio.run`.
+    via :func:`asyncio.run`. The fresh thread runs in a copy of the
+    caller's context, so a tool workflow started on that path sees the
+    turn state bound for the tool's dispatch (ADR-0144 §5.5).
 
     Mirrors the dispatch logic in
     :meth:`services.ai_service_core.AIServiceCore.send_one_shot_extraction`
@@ -75,6 +78,7 @@ def run_async_in_fresh_loop(coro_factory: Callable[[], Awaitable[T]]) -> T:
     # daemon thread that owns its own loop, capture the result or any
     # raised exception, and re-raise on the caller's thread.
     container: dict[str, Any] = {}
+    ctx = contextvars.copy_context()
 
     def _runner() -> None:
         try:
@@ -83,7 +87,8 @@ def run_async_in_fresh_loop(coro_factory: Callable[[], Awaitable[T]]) -> T:
             container["error"] = exc
 
     worker = threading.Thread(
-        target=_runner,
+        target=ctx.run,
+        args=(_runner,),
         name="tool-async-bridge",
         daemon=True,
     )

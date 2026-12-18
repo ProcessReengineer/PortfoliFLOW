@@ -15,14 +15,18 @@ and pytest stops after the current test with the refusal as its last line.
 Once the lock is held, the same listener migrates the test database to
 Alembic ``head`` (once per run); a failed migration stops the run the same way.
 
-Hooks only, no fixtures: a database-free run never opens a connection, so it
-never takes the lock and pays nothing for it. Rationale and scope:
-``tests/_run_lock.py`` and ``docs/testing.md`` ("The database").
+The database needs hooks only, no fixtures: a database-free run never opens a
+connection, so it never takes the lock and pays nothing for it. Rationale and
+scope: ``tests/_run_lock.py`` and ``docs/testing.md`` ("The database").
+
+One autouse fixture unbinds the AI turn state (ADR-0144 §5) before and after
+every test, so a state bound by one test's ``begin_turn()`` or
+``set_tool_context()`` never reaches the next.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +34,7 @@ import pytest
 from sqlalchemy import event
 from sqlalchemy.pool import Pool
 
+from services.turn_state import unbind_turn_state
 from tests._run_lock import RunLock, RunLockRefused, database_url
 from tests._test_database import HeadMigration, TestDatabaseError, select_test_database
 
@@ -75,3 +80,11 @@ def pytest_unconfigure(config: pytest.Config) -> None:
     lock = config.stash.get(_LOCK, None)
     if lock is not None:
         lock.release()
+
+
+@pytest.fixture(autouse=True)
+def _unbind_turn_state() -> Generator[None, None, None]:
+    """Unbind the AI turn state before and after each test (ADR-0144 §5)."""
+    unbind_turn_state()
+    yield
+    unbind_turn_state()

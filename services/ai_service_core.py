@@ -100,11 +100,7 @@ from services.ai_models import (
     MessageRole,
     ToolCall,
 )
-from services.tools._tool_context import (
-    clear_tool_context,
-    clear_tool_data,
-    set_tool_context,
-)
+from services.turn_state import TurnState, run_in_turn
 
 if TYPE_CHECKING:
     from services.tools._tool_context import ToolExecutionContext
@@ -481,8 +477,8 @@ class AIServiceCore:
 
         The control flow (ADR-0038):
 
-        * Bracket the turn in ``ToolRegistry.begin_turn()`` /
-          ``end_turn()`` (ADR-0022).
+        * Keep the turn's gating state, tool context and data cache in a
+          turn-state object bound per tool dispatch (ADR-0022, ADR-0144 §5).
         * Stream a chat completion; accumulate text deltas and tool
           calls indexed by ``tc_delta.index``.
         * On ``finish_reason == "tool_calls"``, dispatch each tool
@@ -495,7 +491,7 @@ class AIServiceCore:
 
         Errors are surfaced as ``error`` events; the generator returns
         without yielding ``stream_finished`` when an error path is
-        taken. ``end_turn`` always runs via the ``finally`` block.
+        taken.
 
         Args:
             conversation: The full conversation, serialised through
@@ -504,13 +500,13 @@ class AIServiceCore:
                 outgoing message list. Empty string means no system
                 message is added.
             temperature: Sampling temperature.
-            tool_context: Optional per-turn tool-execution context. When
-                provided it is set under ``_TURN_LOCK`` at the start of
-                the turn and cleared (along with the turn-scoped data
-                cache) in a ``finally`` when the turn ends — so the
-                Postgres-native tools resolve the right tenant and no
-                surface can race another on the shared module-level
-                context. ``None`` (the web chat route when
+            tool_context: Optional per-turn tool-execution context. It is
+                carried in the turn's own
+                :class:`~services.turn_state.TurnState` together with the
+                turn-scoped data cache and bound only while a tool of this
+                turn runs (ADR-0144 §5) — so the Postgres-native tools
+                resolve this turn's tenant and no other turn can see it.
+                ``None`` (the web chat route when
                 ``DATABASE_URL`` is unset; the Telegram bot when the chat
                 has no tenant binding or no database URL) leaves the
                 context unset and the tools degrade gracefully.
@@ -587,302 +583,300 @@ class AIServiceCore:
         audit, mirroring the ``_run_turn_locked`` shape from the
         retired ``services.headless_shirley.run_turn``.
 
-        Owns the tool-execution context lifecycle: when ``tool_context``
-        is provided it is set here — under ``_TURN_LOCK``, where exactly
-        one turn is ever active — before the turn begins, and the
-        context and the turn-scoped data cache are cleared in a
-        ``finally`` when the turn ends. Setting and clearing here (rather
-        than having the chat route bracket it outside the lock) is what
-        lets the web chat surface and the Telegram bot share this
-        process-wide context without racing on it.
+        Owns the turn's state (ADR-0144 §5): a
+        :class:`~services.turn_state.TurnState` created as a local at the
+        start of the turn, carrying the tool allowlist, the classes
+        locked for the rest of the turn, ``tool_context`` and the
+        turn-scoped data cache. It is bound only inside each tool
+        dispatch, through :func:`~services.turn_state.run_in_turn` in the
+        worker thread, never across a ``yield``; it ends with the turn
+        and needs no teardown, so a turn that is abandoned or finalised
+        in another context leaves nothing behind.
 
         ``llm`` is this turn's resolution (ADR-0112 §4b, ADR-0142): it
         supplies both the client and the model.
 
         ``tool_names`` is this turn's tool allowlist (ADR-0137 §3.1): only
         those definitions are offered, and the registry refuses every other
-        name until ``end_turn``. ``None`` offers the whole registry.
+        name for the rest of the turn. ``None`` offers the whole registry.
         """
-        if tool_context is not None:
-            set_tool_context(tool_context)
+        # The turn's state is a local of the turn (ADR-0144 §5): it is
+        # bound only for the duration of each tool dispatch below, never
+        # across a ``yield``, and ends with the turn without teardown.
+        turn_state = TurnState(
+            allowed_tools=tool_names,
+            tool_context=tool_context,
+            turn_open=True,
+        )
         active_model = llm.model
+        client = self._make_async_client(llm)
         try:
-            tool_reg.begin_turn(allowed_tools=tool_names)
-            client = self._make_async_client(llm)
-            try:
-                tool_defs = tool_reg.get_tool_definitions(names=tool_names) or None
-                messages: list[dict[str, Any]] = conversation.to_openai_messages()
-                if system_prompt:
-                    messages = [{"role": "system", "content": system_prompt}, *messages]
-                iteration = 0
+            tool_defs = tool_reg.get_tool_definitions(names=tool_names) or None
+            messages: list[dict[str, Any]] = conversation.to_openai_messages()
+            if system_prompt:
+                messages = [{"role": "system", "content": system_prompt}, *messages]
+            iteration = 0
+            accumulated = ""
+
+            while iteration < _MAX_TOOL_ITERATIONS:
                 accumulated = ""
+                tool_calls_raw: list[dict[str, Any]] = []
+                finish_reason: str | None = None
+                stripper = _StopTokenStripper()
 
-                while iteration < _MAX_TOOL_ITERATIONS:
-                    accumulated = ""
-                    tool_calls_raw: list[dict[str, Any]] = []
-                    finish_reason: str | None = None
-                    stripper = _StopTokenStripper()
+                try:
+                    kwargs: dict[str, Any] = {
+                        "model": active_model,
+                        "messages": messages,
+                        "temperature": temperature,
+                        "stream": True,
+                    }
+                    if tool_defs:
+                        kwargs["tools"] = tool_defs
 
-                    try:
-                        kwargs: dict[str, Any] = {
-                            "model": active_model,
-                            "messages": messages,
-                            "temperature": temperature,
-                            "stream": True,
-                        }
-                        if tool_defs:
-                            kwargs["tools"] = tool_defs
-
-                        stream = await client.chat.completions.create(**kwargs)
-                        async for delta_chunk in stream:
-                            choice = delta_chunk.choices[0] if delta_chunk.choices else None
-                            if choice is None:
-                                continue
-                            delta = choice.delta
-
-                            if delta.content:
-                                safe = stripper.process(delta.content)
-                                if safe:
-                                    accumulated += safe
-                                    yield StreamEvent("chunk", {"text": safe})
-
-                            if delta.tool_calls:
-                                for tc_delta in delta.tool_calls:
-                                    idx = tc_delta.index
-                                    while len(tool_calls_raw) <= idx:
-                                        tool_calls_raw.append(
-                                            {"id": "", "name": "", "arguments": ""}
-                                        )
-                                    if tc_delta.id:
-                                        tool_calls_raw[idx]["id"] += tc_delta.id
-                                    if tc_delta.function and tc_delta.function.name:
-                                        tool_calls_raw[idx]["name"] += tc_delta.function.name
-                                    if tc_delta.function and tc_delta.function.arguments:
-                                        tool_calls_raw[idx]["arguments"] += (
-                                            tc_delta.function.arguments
-                                        )
-
-                            if choice.finish_reason:
-                                finish_reason = choice.finish_reason
-
-                    except openai.AuthenticationError as exc:
-                        yield StreamEvent(
-                            "error",
-                            {"message": (f"Authentication failed — check your API key. ({exc})")},
-                        )
-                        return
-                    except openai.RateLimitError as exc:
-                        detail = getattr(exc, "message", str(exc))
-                        yield StreamEvent(
-                            "error",
-                            {
-                                "message": (
-                                    "Rate limit exceeded — try a different model or "
-                                    f"wait a moment. ({detail})"
-                                )
-                            },
-                        )
-                        return
-                    except openai.APIConnectionError as exc:
-                        yield StreamEvent(
-                            "error",
-                            {"message": f"Connection lost during streaming: {exc}"},
-                        )
-                        return
-                    except openai.APIStatusError as exc:
-                        detail = getattr(exc, "message", str(exc))
-                        yield StreamEvent(
-                            "error",
-                            {"message": f"API error {exc.status_code}: {detail}"},
-                        )
-                        return
-                    except Exception as exc:  # noqa: BLE001 — surface unexpected errors
-                        yield StreamEvent(
-                            "error",
-                            {"message": f"Unexpected error during streaming: {exc}"},
-                        )
-                        return
-
-                    # Flush any pending stop-token tail. If a partial token
-                    # was being held back at end-of-stream, the buffered
-                    # tail turned out to be benign tail-text — release it
-                    # so the consumer sees the full final word.
-                    tail = stripper.flush()
-                    if tail:
-                        accumulated += tail
-                        yield StreamEvent("chunk", {"text": tail})
-
-                    # --- Tool-call branch ---------------------------------
-                    if finish_reason == "tool_calls" and tool_calls_raw:
-                        assistant_msg: dict[str, Any] = {
-                            "role": "assistant",
-                            "content": accumulated or None,
-                            "tool_calls": [
-                                {
-                                    "id": tc["id"],
-                                    "type": "function",
-                                    "function": {
-                                        "name": tc["name"],
-                                        "arguments": tc["arguments"],
-                                    },
-                                }
-                                for tc in tool_calls_raw
-                            ],
-                        }
-                        messages.append(assistant_msg)
-
-                        for tc in tool_calls_raw:
-                            yield StreamEvent(
-                                "tool_called",
-                                {
-                                    "name": tc["name"],
-                                    "arguments": tc["arguments"],
-                                    "tool_call_id": tc["id"],
-                                },
-                            )
-                            try:
-                                args = json.loads(tc["arguments"]) if tc["arguments"] else {}
-                            except json.JSONDecodeError:
-                                args = {}
-
-                            # Run the tool off the event loop.
-                            # ``execute_tool`` is synchronous and may block:
-                            # the Postgres-native tools drive a DB workflow
-                            # via ``run_async_in_fresh_loop``, whose
-                            # internal ``Thread.join`` would otherwise
-                            # freeze the uvicorn loop for the workflow's
-                            # whole duration. ``asyncio.to_thread`` keeps
-                            # the loop free to service other SSE turns (and
-                            # signal handling) while the tool runs.
-                            result = await asyncio.to_thread(
-                                tool_reg.execute_tool, tc["name"], args
-                            )
-
-                            # Chart-artefact detection — envelope shape
-                            # produced by ``services.tools.chart_tools``.
-                            # Two formats coexist: ``generate_chart`` emits
-                            # ``chart_format="png"`` with ``image_base64``;
-                            # ``render_chart`` emits ``chart_format="plotly"``
-                            # with ``spec`` (ADR-0048) plus a best-effort
-                            # ``image_base64`` for Telegram. Both keys are always
-                            # forwarded so every adapter can branch cleanly;
-                            # a missing ``chart_format`` is treated as png.
-                            # The large payload (image or spec) is stripped
-                            # here — the LLM only ever sees ``llm_response``.
-                            llm_text = result
-                            try:
-                                parsed = json.loads(result)
-                                if (
-                                    isinstance(parsed, dict)
-                                    and parsed.get("__artifact__") == "chart"
-                                ):
-                                    yield StreamEvent(
-                                        "chart_artifact",
-                                        {
-                                            "chart_format": parsed.get("chart_format", "png"),
-                                            "image_base64": parsed.get("image_base64", ""),
-                                            "spec": parsed.get("spec"),
-                                            "caption": parsed.get("caption", ""),
-                                        },
-                                    )
-                                    llm_text = parsed.get("llm_response", "Chart generated.")
-                                elif (
-                                    isinstance(parsed, dict)
-                                    and parsed.get("__artifact__") == "case_write"
-                                ):
-                                    # A case_add write (ADR-0138 §10, D-CS-B-114):
-                                    # the web chat renders it as a dock line with
-                                    # Undo; the model sees only the fixed
-                                    # acknowledgement it repeats to the PM.
-                                    yield StreamEvent(
-                                        "case_write",
-                                        {
-                                            key: value
-                                            for key, value in parsed.items()
-                                            if key not in ("__artifact__", "llm_response")
-                                        },
-                                    )
-                                    llm_text = parsed.get("llm_response", "Added to the case.")
-                            except (json.JSONDecodeError, KeyError, TypeError):
-                                pass
-
-                            yield StreamEvent(
-                                "tool_completed",
-                                {
-                                    "name": tc["name"],
-                                    "result": llm_text,
-                                    "tool_call_id": tc["id"],
-                                },
-                            )
-                            messages.append(
-                                {
-                                    "role": "tool",
-                                    "tool_call_id": tc["id"],
-                                    "content": llm_text,
-                                }
-                            )
-
-                        iteration += 1
-                        if iteration >= _MAX_TOOL_ITERATIONS:
-                            yield StreamEvent(
-                                "chunk",
-                                {
-                                    "text": (
-                                        "\n\n[Tool call limit reached. Please rephrase "
-                                        "or break into smaller steps.]"
-                                    )
-                                },
-                            )
-                            # fall through to emit final stream_finished
-                        else:
+                    stream = await client.chat.completions.create(**kwargs)
+                    async for delta_chunk in stream:
+                        choice = delta_chunk.choices[0] if delta_chunk.choices else None
+                        if choice is None:
                             continue
+                        delta = choice.delta
 
-                    # --- Final response -----------------------------------
-                    tool_calls: list[ToolCall] = []
-                    for raw in tool_calls_raw:
-                        try:
-                            args = json.loads(raw["arguments"]) if raw["arguments"] else {}
-                        except json.JSONDecodeError:
-                            args = {"_raw": raw["arguments"]}
-                        tool_calls.append(ToolCall(id=raw["id"], name=raw["name"], arguments=args))
+                        if delta.content:
+                            safe = stripper.process(delta.content)
+                            if safe:
+                                accumulated += safe
+                                yield StreamEvent("chunk", {"text": safe})
 
-                    msg = Message(
-                        role=MessageRole.ASSISTANT,
-                        content=accumulated,
-                        model=active_model,
-                        tool_calls=tool_calls,
-                    )
-                    logger.debug(
-                        "AIServiceCore.stream_response: complete — %d chars, "
-                        "%d tool calls, %d iterations.",
-                        len(accumulated),
-                        len(tool_calls),
-                        iteration,
-                    )
+                        if delta.tool_calls:
+                            for tc_delta in delta.tool_calls:
+                                idx = tc_delta.index
+                                while len(tool_calls_raw) <= idx:
+                                    tool_calls_raw.append({"id": "", "name": "", "arguments": ""})
+                                if tc_delta.id:
+                                    tool_calls_raw[idx]["id"] += tc_delta.id
+                                if tc_delta.function and tc_delta.function.name:
+                                    tool_calls_raw[idx]["name"] += tc_delta.function.name
+                                if tc_delta.function and tc_delta.function.arguments:
+                                    tool_calls_raw[idx]["arguments"] += tc_delta.function.arguments
+
+                        if choice.finish_reason:
+                            finish_reason = choice.finish_reason
+
+                except openai.AuthenticationError as exc:
                     yield StreamEvent(
-                        "stream_finished",
-                        {"message": msg, "iterations": iteration},
+                        "error",
+                        {"message": (f"Authentication failed — check your API key. ({exc})")},
+                    )
+                    return
+                except openai.RateLimitError as exc:
+                    detail = getattr(exc, "message", str(exc))
+                    yield StreamEvent(
+                        "error",
+                        {
+                            "message": (
+                                "Rate limit exceeded — try a different model or "
+                                f"wait a moment. ({detail})"
+                            )
+                        },
+                    )
+                    return
+                except openai.APIConnectionError as exc:
+                    yield StreamEvent(
+                        "error",
+                        {"message": f"Connection lost during streaming: {exc}"},
+                    )
+                    return
+                except openai.APIStatusError as exc:
+                    detail = getattr(exc, "message", str(exc))
+                    yield StreamEvent(
+                        "error",
+                        {"message": f"API error {exc.status_code}: {detail}"},
+                    )
+                    return
+                except Exception as exc:  # noqa: BLE001 — surface unexpected errors
+                    yield StreamEvent(
+                        "error",
+                        {"message": f"Unexpected error during streaming: {exc}"},
                     )
                     return
 
-                # Safety net — only reachable if the iteration cap is the
-                # exit path *and* the loop hits the while-condition check
-                # before yielding the final message above.
+                # Flush any pending stop-token tail. If a partial token
+                # was being held back at end-of-stream, the buffered
+                # tail turned out to be benign tail-text — release it
+                # so the consumer sees the full final word.
+                tail = stripper.flush()
+                if tail:
+                    accumulated += tail
+                    yield StreamEvent("chunk", {"text": tail})
+
+                # --- Tool-call branch ---------------------------------
+                if finish_reason == "tool_calls" and tool_calls_raw:
+                    assistant_msg: dict[str, Any] = {
+                        "role": "assistant",
+                        "content": accumulated or None,
+                        "tool_calls": [
+                            {
+                                "id": tc["id"],
+                                "type": "function",
+                                "function": {
+                                    "name": tc["name"],
+                                    "arguments": tc["arguments"],
+                                },
+                            }
+                            for tc in tool_calls_raw
+                        ],
+                    }
+                    messages.append(assistant_msg)
+
+                    for tc in tool_calls_raw:
+                        yield StreamEvent(
+                            "tool_called",
+                            {
+                                "name": tc["name"],
+                                "arguments": tc["arguments"],
+                                "tool_call_id": tc["id"],
+                            },
+                        )
+                        try:
+                            args = json.loads(tc["arguments"]) if tc["arguments"] else {}
+                        except json.JSONDecodeError:
+                            args = {}
+
+                        # Run the tool off the event loop.
+                        # ``execute_tool`` is synchronous and may block:
+                        # the Postgres-native tools drive a DB workflow
+                        # via ``run_async_in_fresh_loop``, whose
+                        # internal ``Thread.join`` would otherwise
+                        # freeze the uvicorn loop for the workflow's
+                        # whole duration. ``asyncio.to_thread`` keeps
+                        # the loop free to service other SSE turns (and
+                        # signal handling) while the tool runs.
+                        # ``run_in_turn`` binds this turn's state inside
+                        # the worker thread for the call alone, so the
+                        # registry's gating and the tools' context and
+                        # data cache are this turn's (ADR-0144 §5).
+                        result = await asyncio.to_thread(
+                            run_in_turn, turn_state, tool_reg.execute_tool, tc["name"], args
+                        )
+
+                        # Chart-artefact detection — envelope shape
+                        # produced by ``services.tools.chart_tools``.
+                        # Two formats coexist: ``generate_chart`` emits
+                        # ``chart_format="png"`` with ``image_base64``;
+                        # ``render_chart`` emits ``chart_format="plotly"``
+                        # with ``spec`` (ADR-0048) plus a best-effort
+                        # ``image_base64`` for Telegram. Both keys are always
+                        # forwarded so every adapter can branch cleanly;
+                        # a missing ``chart_format`` is treated as png.
+                        # The large payload (image or spec) is stripped
+                        # here — the LLM only ever sees ``llm_response``.
+                        llm_text = result
+                        try:
+                            parsed = json.loads(result)
+                            if isinstance(parsed, dict) and parsed.get("__artifact__") == "chart":
+                                yield StreamEvent(
+                                    "chart_artifact",
+                                    {
+                                        "chart_format": parsed.get("chart_format", "png"),
+                                        "image_base64": parsed.get("image_base64", ""),
+                                        "spec": parsed.get("spec"),
+                                        "caption": parsed.get("caption", ""),
+                                    },
+                                )
+                                llm_text = parsed.get("llm_response", "Chart generated.")
+                            elif (
+                                isinstance(parsed, dict)
+                                and parsed.get("__artifact__") == "case_write"
+                            ):
+                                # A case_add write (ADR-0138 §10, D-CS-B-114):
+                                # the web chat renders it as a dock line with
+                                # Undo; the model sees only the fixed
+                                # acknowledgement it repeats to the PM.
+                                yield StreamEvent(
+                                    "case_write",
+                                    {
+                                        key: value
+                                        for key, value in parsed.items()
+                                        if key not in ("__artifact__", "llm_response")
+                                    },
+                                )
+                                llm_text = parsed.get("llm_response", "Added to the case.")
+                        except (json.JSONDecodeError, KeyError, TypeError):
+                            pass
+
+                        yield StreamEvent(
+                            "tool_completed",
+                            {
+                                "name": tc["name"],
+                                "result": llm_text,
+                                "tool_call_id": tc["id"],
+                            },
+                        )
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc["id"],
+                                "content": llm_text,
+                            }
+                        )
+
+                    iteration += 1
+                    if iteration >= _MAX_TOOL_ITERATIONS:
+                        yield StreamEvent(
+                            "chunk",
+                            {
+                                "text": (
+                                    "\n\n[Tool call limit reached. Please rephrase "
+                                    "or break into smaller steps.]"
+                                )
+                            },
+                        )
+                        # fall through to emit final stream_finished
+                    else:
+                        continue
+
+                # --- Final response -----------------------------------
+                tool_calls: list[ToolCall] = []
+                for raw in tool_calls_raw:
+                    try:
+                        args = json.loads(raw["arguments"]) if raw["arguments"] else {}
+                    except json.JSONDecodeError:
+                        args = {"_raw": raw["arguments"]}
+                    tool_calls.append(ToolCall(id=raw["id"], name=raw["name"], arguments=args))
+
                 msg = Message(
                     role=MessageRole.ASSISTANT,
                     content=accumulated,
                     model=active_model,
+                    tool_calls=tool_calls,
+                )
+                logger.debug(
+                    "AIServiceCore.stream_response: complete — %d chars, "
+                    "%d tool calls, %d iterations.",
+                    len(accumulated),
+                    len(tool_calls),
+                    iteration,
                 )
                 yield StreamEvent(
                     "stream_finished",
                     {"message": msg, "iterations": iteration},
                 )
-            finally:
-                tool_reg.end_turn()
-                await client.close()
+                return
+
+            # Safety net — only reachable if the iteration cap is the
+            # exit path *and* the loop hits the while-condition check
+            # before yielding the final message above.
+            msg = Message(
+                role=MessageRole.ASSISTANT,
+                content=accumulated,
+                model=active_model,
+            )
+            yield StreamEvent(
+                "stream_finished",
+                {"message": msg, "iterations": iteration},
+            )
         finally:
-            clear_tool_context()
-            clear_tool_data()
+            await client.close()
 
     # ------------------------------------------------------------------
     # Synchronous one-shot extraction

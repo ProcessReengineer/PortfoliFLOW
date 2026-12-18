@@ -11,10 +11,12 @@ carry: the request's tenant identity and a way to reach the database.
 call; the tool functions are plain ``Callable[..., str]`` with no
 access to the FastAPI request.
 
-This module is that missing channel, in its minimal form. The chat
-route (:func:`web.routes.chat.chat_stream`) populates a module-level
-:class:`ToolExecutionContext` before driving a turn and clears it in a
-``finally`` afterwards; the Postgres-native tools read it.
+This module is that missing channel, in its minimal form. The consumer
+that drives a turn (the chat route, the call job, the Telegram bot) hands
+a :class:`ToolExecutionContext` to
+:meth:`~services.ai_service_core.AIServiceCore.stream_response`; the core
+carries it in the turn's :class:`~services.turn_state.TurnState`, and the
+Postgres-native tools read it from the state bound during their dispatch.
 
 Why the context carries a URL string, not an ``AsyncEngine``
 ------------------------------------------------------------
@@ -40,16 +42,21 @@ safely; a live engine does not. This is the same hazard class as the
 per-job-engine pattern as :func:`web.main._read_schema_revision`. See
 ADR-0047 (amended) for the decision record.
 
-Why module-level state is acceptable here
-------------------------------------------
-:meth:`services.ai_service_core.AIServiceCore._stream_response_locked`
-runs under the process-wide ``_TURN_LOCK`` (ADR-0031), so at most one
-turn is ever populating this context at a time in a single-worker
-deployment — there is never concurrent context population to race on.
-A multi-worker deployment (flagged as a Phase-5 follow-up that also
-needs Redis for ``pending_turns``), or any future concurrent-turn
-design, requires this context to become :mod:`contextvars`-based;
-that is the known migration trigger.
+Why the state is per turn
+-------------------------
+This module holds no per-turn state of its own. The tool-execution
+context and the data cache below belong to the turn: they are fields
+of its :class:`~services.turn_state.TurnState`, which the core creates
+for each turn and binds through a :mod:`contextvars` variable only for
+the duration of a tool dispatch (ADR-0144 §5). Two concurrent turns
+therefore never see each other's tenant or data handles, and the
+``contextvars`` migration trigger of ADR-0047 is discharged for
+concurrent turns. With nothing bound — outside a turn — a context read
+returns ``None`` and a handle lookup misses (ADR-0144 §6).
+
+:func:`set_tool_context`, :func:`clear_tool_context` and
+:func:`clear_tool_data` survive as synchronous wrappers for callers
+outside the core, such as the test suites; the core calls none of them.
 
 The turn-scoped data cache
 --------------------------
@@ -69,12 +76,10 @@ data — the model
 decides *which* data and *how* to chart it, but never transports the
 data. See ADR-0048 (amended).
 
-The cache shares the per-turn lifecycle of ``_context`` above (the
-chat route clears both in the same ``finally``) and the same
-module-level-state justification — the process-wide ``_TURN_LOCK``
-means at most one turn populates it at a time in a single-worker
-deployment — and the same multi-worker / :mod:`contextvars` migration
-trigger.
+The cache shares the per-turn lifetime of the tool-execution context:
+both are fields of the turn's :class:`~services.turn_state.TurnState`,
+so the cache starts empty with each turn and ends with it. Nothing
+clears it, and no envelope of one turn is visible to another.
 
 The single multi-tenant seam
 ----------------------------
@@ -95,19 +100,20 @@ credential chain, which the tenant alone cannot express. It is
 what a query can read: tenant isolation binds on ``tenant_id`` alone.
 
 Layering: this module sits under ``services/`` (ADR-0038 — no PyQt6),
-imports only the stdlib and :mod:`core.exceptions`, and must not
-import from ``web/`` — the chat route imports *from* here, not the
-other way round. See ADR-0047 and ADR-0063 §3.
+imports only the stdlib, :mod:`core.exceptions` and
+:mod:`services.turn_state`, and must not import from ``web/`` — the
+chat route imports *from* here, not the other way round. See ADR-0047
+and ADR-0063 §3.
 """
 
 from __future__ import annotations
 
 import secrets
-from collections import OrderedDict
 from dataclasses import dataclass
 from uuid import UUID
 
 from core.exceptions import PortfoliFlowError
+from services.turn_state import current_turn_state, ensure_turn_state
 
 
 class ToolContextNotSetError(PortfoliFlowError):
@@ -151,20 +157,19 @@ class ToolExecutionContext:
     user_id: UUID | None = None
 
 
-_context: ToolExecutionContext | None = None
-
-
 def set_tool_context(ctx: ToolExecutionContext) -> None:
-    """Store the per-turn tool-execution context.
+    """Store a tool-execution context on the turn state bound in the calling context.
 
-    Called by the chat route immediately before it drives
-    :meth:`AIServiceCore.stream_response`.
+    A synchronous wrapper for callers outside the core, such as the
+    test suites: it takes the state bound in the calling context, or
+    binds a new one (with no open turn). The core does not call it —
+    it carries the context in the turn's state (ADR-0144 §5). It must
+    not be called from inside an async generator.
 
     Args:
-        ctx: The context for the turn about to start.
+        ctx: The context to store.
     """
-    global _context
-    _context = ctx
+    ensure_turn_state().tool_context = ctx
 
 
 def get_tool_context() -> ToolExecutionContext | None:
@@ -177,22 +182,24 @@ def get_tool_context() -> ToolExecutionContext | None:
     unavailable rather than raising).
 
     Returns:
-        The context set for the current turn, or ``None`` when no turn
-        has populated it (no context for this turn, or between turns).
+        The context of the turn state bound in the calling context, or
+        ``None`` when nothing is bound or the bound state carries none.
     """
-    return _context
+    state = current_turn_state()
+    return state.tool_context if state is not None else None
 
 
 def clear_tool_context() -> None:
-    """Reset the tool-execution context to ``None``.
+    """Reset the tool-execution context of the bound turn state to ``None``.
 
-    Called by the chat route in a ``finally`` after a turn ends —
-    whether it completed, errored, or the client disconnected — so the
-    next turn starts with a clean context and a failed turn cannot leak
-    its context forward.
+    A synchronous wrapper for callers outside the core, such as the
+    test suites: it acts on the state bound in the calling context, if
+    there is one, and never binds. The core does not call it — a
+    turn's context ends with the turn (ADR-0144 §5).
     """
-    global _context
-    _context = None
+    state = current_turn_state()
+    if state is not None:
+        state.tool_context = None
 
 
 def resolve_tenant_id() -> UUID:
@@ -232,8 +239,6 @@ def resolve_tenant_id() -> UUID:
 # order). See the module docstring "The turn-scoped data cache".
 _DATA_CACHE_LIMIT = 32
 
-_data_cache: OrderedDict[str, dict] = OrderedDict()
-
 
 def store_tool_data(envelope: dict) -> str:
     """Store a structured-data envelope and return an opaque handle.
@@ -245,6 +250,11 @@ def store_tool_data(envelope: dict) -> str:
     chart it, but never transports the data itself. See the module
     docstring "The turn-scoped data cache" and ADR-0048 (amended).
 
+    The envelope goes into the cache of the turn state bound in the
+    calling context. Inside a tool dispatch that is the turn's state;
+    a synchronous caller outside the core with nothing bound gets a new
+    state bound (with no open turn).
+
     Args:
         envelope: The structured-data envelope to cache, verbatim.
 
@@ -253,10 +263,11 @@ def store_tool_data(envelope: dict) -> str:
         to the model; ``render_chart`` later resolves it via
         :func:`get_tool_data`.
     """
+    cache = ensure_turn_state().data_cache
     handle = secrets.token_hex(6)
-    _data_cache[handle] = envelope
-    while len(_data_cache) > _DATA_CACHE_LIMIT:
-        _data_cache.popitem(last=False)
+    cache[handle] = envelope
+    while len(cache) > _DATA_CACHE_LIMIT:
+        cache.popitem(last=False)
     return handle
 
 
@@ -273,16 +284,22 @@ def get_tool_data(handle: str) -> dict | None:
     Returns:
         The cached envelope, or ``None`` when no entry matches (a
         stale handle, a handle from a previous turn, an evicted entry,
-        or a typo).
+        or a typo) or nothing is bound.
     """
-    return _data_cache.get(handle)
+    state = current_turn_state()
+    if state is None:
+        return None
+    return state.data_cache.get(handle)
 
 
 def clear_tool_data() -> None:
-    """Empty the turn-scoped data cache.
+    """Empty the data cache of the bound turn state.
 
-    Called by the chat route in the same ``finally`` as
-    :func:`clear_tool_context` — a turn that completes, errors, or is
-    abandoned must leave no cached envelope visible to the next turn.
+    A synchronous wrapper for callers outside the core, such as the
+    test suites: it acts on the state bound in the calling context, if
+    there is one, and never binds. The core does not call it — a
+    turn's cache ends with the turn (ADR-0144 §5).
     """
-    _data_cache.clear()
+    state = current_turn_state()
+    if state is not None:
+        state.data_cache.clear()

@@ -44,6 +44,11 @@ Coverage:
 12. Keep (P-RD-3b2, S-01): a result block shares the reading's findings
     table and note but sets no ``keep`` — no Keep gesture, no slot, four
     columns — while the reading's own page carries them.
+13. Shutdown (D-HS-4-2): the drain waits for a run in flight and its
+    reading is written, stops a run before its next file, cancels a run
+    that outlasts the grace with one WARNING and nothing written, is
+    silent with nothing in flight, and runs in the lifespan before the app
+    engine is disposed.
 
 The :class:`ScraperService` is mocked at the boundary so no real
 PDFs or LLM endpoints are involved.
@@ -54,6 +59,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import re
 import threading
@@ -71,6 +77,7 @@ from dotenv import load_dotenv
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from starlette.datastructures import State
 from starlette.requests import Request
 
 from core.repositories import (
@@ -106,6 +113,9 @@ from web.routes.scraper import (
     _drive_run,
     _PendingRun,
     _scraper_runs,
+    _scraper_workers,
+    drain_scraper_workers,
+    readings_in_flight,
 )
 from web.settings import WebSettings
 
@@ -2143,3 +2153,293 @@ async def test_stream_sends_keep_alive_while_a_file_is_read(
     assert events[-1] == "result"
     readings = await _readings(app)
     assert [reading.filename for reading in readings] == ["a.pdf"]
+
+
+# ---------------------------------------------------------------------------
+# Shutdown (P-HS-4a-1, D-HS-4-2): the drain of the reading runs in flight
+# ---------------------------------------------------------------------------
+
+_SCRAPER_LOGGER = "web.routes.scraper"
+
+
+def _add_file(run: _PendingRun, filename: str, content: bytes) -> None:
+    """Append one more file to a run built by :func:`_direct_run`."""
+    run.attachments.append(Attachment(filename=filename, mime_type="application/pdf", data=content))
+    run.documents.append(describe_upload(filename, content))
+
+
+def _install_gated_reader(
+    monkeypatch: pytest.MonkeyPatch,
+    started: threading.Event,
+    release: threading.Event,
+    reads: list[str],
+    finished: threading.Event,
+) -> None:
+    """A fake that blocks inside each file until ``release`` is set.
+
+    Unlike :func:`_install_blocking_reader` it blocks *before* it reports
+    the file, as the extraction call does, and honours ``cancel_check``
+    before each file. ``reads`` receives the name of every file it began to
+    read; ``finished`` is set when it returns.
+    """
+
+    def fake_scrape(
+        self: Any,
+        *,
+        attachments: list[Attachment],
+        keywords: list[Keyword],
+        llm: Any,
+        progress_callback: Any = None,
+        cancel_check: Any = None,
+        profile_id: str | None = None,
+    ) -> ScraperResult:
+        result = ScraperResult(prompt_version="0f1e2d3c")
+        try:
+            for idx, att in enumerate(attachments):
+                if cancel_check and cancel_check():
+                    result.cancelled = True
+                    return result
+                reads.append(att.filename)
+                started.set()
+                release.wait(timeout=10)
+                result.extractions.append(_read_extraction(att.filename))
+                if progress_callback:
+                    progress_callback(idx + 1, len(attachments), att.filename)
+            return result
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(ScraperService, "scrape_reports", fake_scrape)
+
+
+async def _close_the_stream_while_reading(
+    request: Request, run: _PendingRun, started: threading.Event
+) -> None:
+    """Drive a run's stream until its reader has started, then close it.
+
+    Cancelled twice, as in ``test_cancelled_stream_does_not_cancel_the_writer``:
+    the stream is gone, the shielded worker is still in flight — the state
+    uvicorn leaves behind when it runs the lifespan's shutdown.
+    """
+
+    async def consume() -> None:
+        async for _frame in _drive_run(request, run, "csrf", _LLM):
+            pass
+
+    consumer = asyncio.create_task(consume())
+    assert await asyncio.to_thread(started.wait, 10)
+    await asyncio.sleep(0.05)
+    consumer.cancel()
+    await asyncio.sleep(0.05)
+    consumer.cancel()
+    with suppress(asyncio.CancelledError):
+        await consumer
+    assert consumer.done()
+
+
+async def test_drain_awaits_a_run_in_flight_and_its_reading_is_written(
+    web_client_factory: Any,
+    seeded_user: tuple[UUID, str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """H-4's definition of done: a stop waits for the file being read and keeps it."""
+    caplog.set_level(logging.INFO, logger=_SCRAPER_LOGGER)
+    user_id, _email, _password = seeded_user
+    _client, app = await web_client_factory()
+    started, release = threading.Event(), threading.Event()
+    _install_blocking_reader(monkeypatch, started, release)
+    request, run = _direct_run(app, user_id, b"%PDF-1.4\ndrain-awaits")
+    _scraper_runs(request)[run.run_id] = run
+
+    drain: asyncio.Task[None] | None = None
+    try:
+        await _close_the_stream_while_reading(request, run, started)
+        assert readings_in_flight(app.state) == 1
+        drain = asyncio.create_task(drain_scraper_workers(app.state, grace_seconds=10))
+        await asyncio.sleep(0.2)
+        assert not drain.done(), "the drain waits while the reader is blocked"
+        release.set()
+        await asyncio.wait_for(drain, 10)
+    finally:
+        release.set()
+        if drain is not None and not drain.done():
+            drain.cancel()
+
+    readings = await _readings(app)
+    assert [reading.filename for reading in readings] == ["a.pdf"]
+    assert readings_in_flight(app.state) == 0
+    assert "shutdown: waiting up to 10 s for 1 reading run(s) in flight" in caplog.text
+    assert "still in flight after" not in caplog.text
+
+
+async def test_drain_stops_a_run_before_its_next_file(
+    web_client_factory: Any,
+    seeded_user: tuple[UUID, str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The drain sets the cancel flag: the file being read is kept, the next not read."""
+    user_id, _email, _password = seeded_user
+    _client, app = await web_client_factory()
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+    reads: list[str] = []
+    _install_gated_reader(monkeypatch, started, release, reads, finished)
+    request, run = _direct_run(app, user_id, b"%PDF-1.4\nfirst-of-two")
+    _add_file(run, "b.pdf", b"%PDF-1.4\nsecond-of-two")
+    _scraper_runs(request)[run.run_id] = run
+
+    events: list[str] = []
+
+    async def consume() -> None:
+        async for frame in _drive_run(request, run, "csrf", _LLM):
+            events.extend(event for event, _data in _parse_sse_frames(frame))
+
+    consumer = asyncio.create_task(consume())
+    drain: asyncio.Task[None] | None = None
+    try:
+        assert await asyncio.to_thread(started.wait, 10)
+        assert not run.cancel_flag.is_set()
+        drain = asyncio.create_task(drain_scraper_workers(app.state, grace_seconds=10))
+        await asyncio.sleep(0.05)
+        assert run.cancel_flag.is_set(), "the drain set the run's cancel flag"
+        release.set()
+        await asyncio.wait_for(drain, 10)
+        await asyncio.wait_for(consumer, 10)
+    finally:
+        release.set()
+        for task in (drain, consumer):
+            if task is not None and not task.done():
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+
+    assert reads == ["a.pdf"]
+    readings = await _readings(app)
+    assert [reading.filename for reading in readings] == ["a.pdf"]
+    assert events[-1] == "cancelled"
+
+
+async def test_a_run_that_outlasts_the_grace_is_cancelled_and_nothing_is_written(
+    web_client_factory: Any,
+    seeded_user: tuple[UUID, str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Past the grace the worker is cancelled; one WARNING is the whole record."""
+    caplog.set_level(logging.INFO, logger=_SCRAPER_LOGGER)
+    user_id, _email, _password = seeded_user
+    _client, app = await web_client_factory()
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+    reads: list[str] = []
+    _install_gated_reader(monkeypatch, started, release, reads, finished)
+    request, run = _direct_run(app, user_id, b"%PDF-1.4\noutlasts-the-grace")
+    _add_file(run, "b.pdf", b"%PDF-1.4\nnever-read")
+    _scraper_runs(request)[run.run_id] = run
+
+    try:
+        await _close_the_stream_while_reading(request, run, started)
+        (worker,) = list(app.state.scraper_workers)
+        await asyncio.wait_for(drain_scraper_workers(app.state, grace_seconds=0.2), 5)
+        assert worker.cancelled()
+    finally:
+        release.set()
+    assert await asyncio.to_thread(finished.wait, 10), "the reader's thread ran out"
+
+    assert await _readings(app) == []
+    assert run.outcomes is None
+    assert readings_in_flight(app.state) == 0
+    warnings = [
+        record
+        for record in caplog.records
+        if record.name == _SCRAPER_LOGGER and record.levelno == logging.WARNING
+    ]
+    assert len(warnings) == 1
+    line = warnings[0].getMessage()
+    assert "still in flight after" in line
+    assert f"reading-run-{run.run_id}" in line
+    assert "0 of 2 file(s) read" in line
+    assert "none written" in line
+    assert "a.pdf" not in line
+    assert "b.pdf" not in line
+    assert "Traceback" not in caplog.text
+    assert warnings[0].exc_info is None
+
+
+async def test_drain_with_nothing_in_flight_returns_at_once_and_logs_nothing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """No store, or only a finished worker: nothing to wait for, nothing to say."""
+    caplog.set_level(logging.DEBUG, logger=_SCRAPER_LOGGER)
+    bare = State()
+    assert readings_in_flight(bare) == 0
+    await asyncio.wait_for(drain_scraper_workers(bare), 1)
+
+    async def _finished() -> None:
+        return None
+
+    done = asyncio.create_task(_finished())
+    await done
+    with_done_worker = State()
+    with_done_worker.scraper_workers = {done}
+    assert readings_in_flight(with_done_worker) == 0
+    await asyncio.wait_for(drain_scraper_workers(with_done_worker), 1)
+
+    assert [record for record in caplog.records if record.name == _SCRAPER_LOGGER] == []
+
+
+async def test_lifespan_drains_the_reading_runs_before_it_disposes_the_engine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run released by the shutdown still finds the app engine undisposed.
+
+    The worker waits for its run's cancel flag — the lifespan's first
+    shutdown statement sets it — and then uses the app engine a moment
+    later. With the drain above the ``dispose()`` calls, the use comes
+    first; moved below them, the dispose comes first; removed, the lifespan
+    returns with the worker still in flight. Each of the two failures breaks
+    the last two assertions.
+    """
+    _require_db()
+    monkeypatch.setattr("web.routes.scraper.READING_SHUTDOWN_GRACE_SECONDS", 5.0)
+    settings = WebSettings(
+        web_host="127.0.0.1",
+        web_port=8000,
+        database_url=DATABASE_URL,
+        database_url_superuser=DATABASE_URL_SUPERUSER,
+    )
+    app = create_app(settings)
+    seen: list[str] = []
+    original_dispose = AsyncEngine.dispose
+
+    async def recording_dispose(self: AsyncEngine, close: bool = True) -> None:
+        if self is getattr(app.state, "engine", None):
+            seen.append("dispose")
+        await original_dispose(self, close)
+
+    monkeypatch.setattr(AsyncEngine, "dispose", recording_dispose)
+
+    worker: asyncio.Task[None] | None = None
+    request, run = _direct_run(app, uuid4(), b"%PDF-1.4\nlifespan")
+    try:
+        async with app.router.lifespan_context(app):
+            engine = app.state.engine
+            assert engine is not None
+
+            async def use_the_engine_once_released() -> None:
+                await asyncio.to_thread(run.cancel_flag.wait, 10)
+                await asyncio.sleep(0.3)
+                async with engine.connect() as conn:
+                    await conn.execute(text("SELECT 1"))
+                seen.append("used")
+
+            _scraper_runs(request)[run.run_id] = run
+            worker = asyncio.create_task(
+                use_the_engine_once_released(), name=f"reading-run-{run.run_id}"
+            )
+            _scraper_workers(request).add(worker)
+        assert worker.done(), "the lifespan returned with the run still in flight"
+        assert seen == ["used", "dispose"]
+    finally:
+        run.cancel_flag.set()
+        if worker is not None and not worker.done():
+            await asyncio.wait({worker}, timeout=10)

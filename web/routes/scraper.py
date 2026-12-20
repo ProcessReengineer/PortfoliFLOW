@@ -49,9 +49,15 @@ Endpoints:
 A bounded LRU on ``app.state.scraper_runs`` holds pending and just-
 completed runs keyed by ``run_id``; ``app.state.scraper_workers`` holds a
 strong reference to every running worker task, so a worker outlives a
-closed stream. Single-worker only; multi-worker deployments need Redis or
-equivalent (same migration trigger as ``chat_histories`` /
-``pending_turns`` in ``web/routes/chat.py``).
+closed stream. When the process stops, the lifespan sets every run's cancel
+flag and waits up to ``READING_SHUTDOWN_GRACE_SECONDS`` for the workers in
+flight (:func:`drain_scraper_workers`, D-HS-4-2): a run finishes the file it
+is on and writes what it read. A worker still in flight after that is
+cancelled, nothing of its run is written, and one WARNING per run says so;
+runs live in process memory only, so that line is the whole record.
+Single-worker only; multi-worker deployments need Redis or equivalent (same
+migration trigger as ``chat_histories`` / ``pending_turns`` in
+``web/routes/chat.py``).
 """
 
 from __future__ import annotations
@@ -74,6 +80,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.ext.asyncio import AsyncEngine
+from starlette.datastructures import State
 
 from core.repositories import DocumentReadingDTO
 from core.repositories._session import tenant_context
@@ -129,6 +136,15 @@ _RUNS_LIMIT = 32
 # Heartbeat for proxies with short idle timeouts; it also lets
 # ``scraper_run_stream`` notice a closed tab while a file is read.
 _KEEPALIVE_S = 15.0
+# How long the lifespan waits on shutdown for reading runs in flight
+# (D-HS-4-2). The hosted unit's stop timeout is written against it
+# (``docs/deploy/hosted/portfoliflow-web.service``, pinned by
+# ``tests/regression/test_stop_budget_fits_the_unit.py``). Read at call time
+# by :func:`drain_scraper_workers`, so a test may replace it.
+READING_SHUTDOWN_GRACE_SECONDS = 90.0
+# Prefix of a worker task's name (given in ``_drive_run``); the rest is the
+# run's ``run_id``.
+_WORKER_NAME_PREFIX = "reading-run-"
 _MAX_UPLOAD_BYTES = 64 * 1024 * 1024  # Defence-in-depth cap on a single
 # multipart submission. The
 # capability map's per-file MB limit
@@ -161,7 +177,10 @@ class _PendingRun:
     stream refuses such a run. ``known_sha256s`` holds the hashes the gate
     found a live reading for, so *Read only the new files* can drop them.
     ``outcomes`` is set by the worker after the write, one per extraction,
-    and stays ``None`` when nothing was written.
+    and stays ``None`` when nothing was written. ``files_completed`` is the
+    number of files the service has reported as read; it is written from
+    the worker thread and read only at shutdown, for the WARNING of
+    :func:`drain_scraper_workers`.
     """
 
     run_id: str
@@ -180,6 +199,7 @@ class _PendingRun:
     awaiting_confirmation: bool = False
     known_sha256s: frozenset[str] = frozenset()
     outcomes: list[ReadingOutcome] | None = None
+    files_completed: int = 0
 
 
 def _scraper_runs(request: Request) -> OrderedDict[str, _PendingRun]:
@@ -236,6 +256,93 @@ def _scraper_workers(request: Request) -> set[asyncio.Task[None]]:
         workers = set()
         request.app.state.scraper_workers = workers
     return cast("set[asyncio.Task[None]]", workers)
+
+
+def readings_in_flight(app_state: State) -> int:
+    """Return the number of reading runs whose worker is not done.
+
+    Takes the application state rather than a request, so the health route
+    and the lifespan can both call it.
+
+    Args:
+        app_state: The FastAPI application state.
+
+    Returns:
+        The number of tasks in ``app_state.scraper_workers`` that are not
+        done; ``0`` when the attribute is missing.
+    """
+    workers = getattr(app_state, "scraper_workers", None) or ()
+    return sum(1 for worker in workers if not worker.done())
+
+
+def cancel_scraper_runs(app_state: State) -> None:
+    """Set the cancel flag of every run in ``app_state.scraper_runs``.
+
+    A run whose flag is set starts no further file; the file being read is
+    finished and the completed prefix is written. Setting the flag on a
+    finished run is harmless. Does nothing when the store is missing or
+    empty.
+
+    Args:
+        app_state: The FastAPI application state.
+    """
+    runs = getattr(app_state, "scraper_runs", None) or {}
+    for run in list(runs.values()):
+        run.cancel_flag.set()
+
+
+async def drain_scraper_workers(app_state: State, *, grace_seconds: float | None = None) -> None:
+    """Stop every reading run and wait for the workers in flight (D-HS-4-2).
+
+    Sets every run's cancel flag, then waits up to the grace for the workers
+    that are not done. A worker still in flight after the grace is cancelled:
+    nothing of its run is written, and one WARNING per run names the task and
+    how many of the run's files had been read. Cancelling the task does not
+    stop a thread inside the extraction call; the cancelled tasks get at most
+    one further second to settle, so no worker writes after the lifespan has
+    disposed the engine. Neither a task's exception nor the timeout raises
+    here.
+
+    Args:
+        app_state: The FastAPI application state.
+        grace_seconds: How long to wait; ``None`` reads
+            ``READING_SHUTDOWN_GRACE_SECONDS`` at call time.
+    """
+    cancel_scraper_runs(app_state)
+    workers: set[asyncio.Task[None]] = {
+        worker
+        for worker in (getattr(app_state, "scraper_workers", None) or ())
+        if not worker.done()
+    }
+    if not workers:
+        return
+    grace = READING_SHUTDOWN_GRACE_SECONDS if grace_seconds is None else grace_seconds
+    logger.info("shutdown: waiting up to %g s for %d reading run(s) in flight", grace, len(workers))
+    _done, pending = await asyncio.wait(workers, timeout=grace)
+    if not pending:
+        logger.info("shutdown: every reading run in flight finished")
+        return
+    runs = getattr(app_state, "scraper_runs", None) or {}
+    for task in pending:
+        name = task.get_name()
+        run = runs.get(name.removeprefix(_WORKER_NAME_PREFIX))
+        if run is None:
+            logger.warning(
+                "shutdown: reading run %s still in flight after %g s; cancelled, none written",
+                name,
+                grace,
+            )
+        else:
+            logger.warning(
+                "shutdown: reading run %s still in flight after %g s; "
+                "%d of %d file(s) read, cancelled, none written",
+                name,
+                grace,
+                run.files_completed,
+                len(run.attachments),
+            )
+        task.cancel()
+    await asyncio.wait(pending, timeout=1.0)
 
 
 def _reading_engine(request: Request) -> AsyncEngine | None:
@@ -1202,7 +1309,10 @@ async def _drive_run(
     so a stream that closes or is cancelled while the service still reads
     neither cancels the worker nor loses the readings already paid for: the
     cancel flag stops the run before its next file, and the completed prefix
-    is written.
+    is written. The worker task is named ``reading-run-<run_id>``. When the
+    process stops, :func:`drain_scraper_workers` sets the flag and waits for
+    the worker up to ``READING_SHUTDOWN_GRACE_SECONDS``; a worker still in
+    flight then is cancelled and writes nothing.
 
     The frames name the file being read, not the one just finished: the
     service reports a file after reading it, so the route takes the order
@@ -1220,6 +1330,7 @@ async def _drive_run(
     loop = asyncio.get_running_loop()
 
     def progress(done: int, total: int, filename: str) -> None:
+        run.files_completed = done
         loop.call_soon_threadsafe(
             queue.put_nowait,
             {
@@ -1302,7 +1413,7 @@ async def _drive_run(
             )
 
     started = time.monotonic()
-    worker = asyncio.create_task(_run_in_thread())
+    worker = asyncio.create_task(_run_in_thread(), name=f"reading-run-{run.run_id}")
     workers = _scraper_workers(request)
     workers.add(worker)
     worker.add_done_callback(workers.discard)

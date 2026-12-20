@@ -24,13 +24,16 @@ the CLI.
 The response also carries the built-in tick scheduler's health
 (ADR-0117 §5) — read from in-process state, so it costs no query and
 survives the database being down exactly as the rest of the endpoint
-does.
+does. ``readings_in_flight`` is the number of Reading Desk runs whose
+worker is not done (D-HS-4-5), likewise read from process memory, so an
+operator can look before a stop; it never changes ``status``.
 """
 
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
 
+from web.routes.scraper import readings_in_flight
 from web.tick_scheduler import TickSchedulerView, read_tick_scheduler_view
 
 router = APIRouter()
@@ -63,7 +66,7 @@ def _tick_scheduler_payload(view: TickSchedulerView) -> dict[str, object]:
 
 @router.get("/health")
 async def health(request: Request) -> dict[str, object]:
-    """Return liveness, the cached schema verdict and the tick scheduler.
+    """Return liveness, the schema verdict, the scheduler and readings in flight.
 
     Always HTTP 200. The ``getattr`` defaults are load-bearing: an app
     whose lifespan never ran still answers, as ``degraded``/``unknown``.
@@ -74,8 +77,10 @@ async def health(request: Request) -> dict[str, object]:
         ``"unknown"``; never ``"behind"`` — that process refused to
         start), ``schema_revision`` (what the database records, or
         ``None``), ``schema_head`` (what this release ships, or ``None``
-        when the migration tree cannot be loaded) and ``tick_scheduler``
-        (see :func:`_tick_scheduler_payload`).
+        when the migration tree cannot be loaded), ``tick_scheduler``
+        (see :func:`_tick_scheduler_payload`) and ``readings_in_flight``
+        (the number of reading runs whose worker is not done; read from
+        process memory, it costs no query and does not affect ``status``).
     """
     scheduler = _tick_scheduler_payload(read_tick_scheduler_view(request.app.state))
     state = request.app.state
@@ -86,4 +91,5 @@ async def health(request: Request) -> dict[str, object]:
         "schema_revision": getattr(state, "schema_revision", None),
         "schema_head": getattr(state, "schema_head", None),
         "tick_scheduler": scheduler,
+        "readings_in_flight": readings_in_flight(request.app.state),
     }

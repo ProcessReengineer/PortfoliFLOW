@@ -444,6 +444,7 @@ process does not start on a database that is behind its code:
 
 ```bash
 sudo systemctl start portfoliflow-backup.service           # a dump from before the upgrade
+curl -s http://127.0.0.1:8000/health | jq .readings_in_flight   # 0 — or wait, see below
 sudo systemctl stop portfoliflow-web.service
 sudo git -C /opt/portfoliflow fetch --tags
 sudo git -C /opt/portfoliflow checkout <new-release-tag>
@@ -460,6 +461,27 @@ curl -s http://127.0.0.1:8000/health | jq .
 Then repeat the helper block of section 4, compare the unit files in
 `docs/deploy/hosted/` with the installed ones, and read the release's
 CHANGELOG entry for anything an operator must do.
+
+**What a stop does to a reading in flight.** A stop lets a Reading Desk run
+finish the file it is reading, starts no further file and writes the
+readings of the files that were read. It waits up to 90 seconds for that, so
+a stop can take about two minutes. A file that takes longer is lost, together
+with the files of the same run that were already read: the log names the run
+in one WARNING, and the user reads those documents again. Chat turns in
+flight are cut off after 10 seconds. The monitor of section 11 alerts only
+after two bad checks five minutes apart, so it normally stays quiet through
+a stop. `readings_in_flight` on `/health` says whether a run is in flight
+before you stop.
+
+The first upgrade to a release with this behaviour must install the web
+unit again, because its stop timeout changed from 90 to 150 seconds — until
+then systemd kills a long reading at 90 seconds. After the checkout, before
+the start:
+
+```bash
+sudo install -m 0644 /opt/portfoliflow/docs/deploy/hosted/portfoliflow-web.service /etc/systemd/system/
+sudo systemctl daemon-reload
+```
 
 **What a forgotten migration looks like.** The process logs one ERROR line
 and ends with exit code 3:

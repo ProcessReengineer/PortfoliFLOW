@@ -843,6 +843,14 @@ the age you set. Its findings and notes are deleted; the entries stay in the
 Library as removed and name the run. A run cannot be undone; read the document
 again instead.
 
+**Stopping the process while a reading runs.** A stop lets a reading run finish
+the file it is reading, starts no further file and writes the readings of the
+files that were read; it waits up to 90 seconds for that. A file that takes
+longer is lost together with the files of the same run that were already read:
+the log names the run in one WARNING, and the documents are read again.
+`readings_in_flight` on `/health` says whether a run is in flight before you
+stop.
+
 **Limits of the forms.** A manager name has at most 200 characters, a removal
 reason at most 2,000; the retention age is a whole number of years from 1 to
 100.

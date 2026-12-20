@@ -15,6 +15,10 @@ D-HS-1-7): ``schema`` and ``schema_head`` next to ``schema_revision``,
 (ahead, tree not loadable, not readable) are driven database-free by
 replacing the helper's reader; the refusal on ``behind`` lives in
 ``test_schema_startup_check.py``.
+
+Also covers ``readings_in_flight`` (D-HS-4-5): the number of reading runs
+whose worker is not done, read from process memory, never affecting
+``status``.
 """
 
 from __future__ import annotations
@@ -227,7 +231,33 @@ async def test_health_still_answers_200_with_its_original_fields_when_degraded(
         "schema_revision",
         "schema_head",
         "tick_scheduler",
+        "readings_in_flight",
     }
+
+
+@pytest.mark.asyncio
+async def test_health_counts_the_reading_runs_in_flight_without_changing_status() -> None:
+    """``readings_in_flight`` is 0 on a fresh app and 1 while a worker is not done."""
+    async with _running_app(
+        database_url=None,
+        database_url_superuser=None,
+        tick_scheduler_enabled=False,
+    ) as (client, app):
+        fresh = (await client.get("/health")).json()
+
+        release = asyncio.Event()
+        worker = asyncio.create_task(release.wait())
+        app.state.scraper_workers = {worker}
+        try:
+            busy = (await client.get("/health")).json()
+        finally:
+            # Done before the lifespan ends, so its shutdown has nothing to wait for.
+            release.set()
+            await asyncio.wait_for(worker, 2.0)
+
+    assert fresh["readings_in_flight"] == 0
+    assert busy["readings_in_flight"] == 1
+    assert busy["status"] == fresh["status"]
 
 
 # ---------------------------------------------------------------------------

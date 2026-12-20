@@ -33,7 +33,10 @@ ExecStart=/opt/portfoliflow/.venv/bin/portfoliflow-web
 Restart=on-failure
 RestartSec=5
 RestartPreventExitStatus=3
-TimeoutStopSec=90
+# The stop budget: up to 10 s for open connections, about 10 s for the bot
+# and the tick scheduler, up to 90 s for reading runs in flight, the rest
+# reserve. tests/regression/test_stop_budget_fits_the_unit.py pins it.
+TimeoutStopSec=150
 
 # The installation directory belongs to root; the process can read its code
 # and write only to its data directory and a private /tmp.

@@ -15,6 +15,13 @@ Static assets are served with ``Cache-Control: no-cache`` so that browsers
 revalidate them on every use and a redeployed asset is live on the next
 page load instead of staying heuristically fresh for hours.
 
+On shutdown uvicorn first waits up to ``SHUTDOWN_DRAIN_SECONDS`` for open
+connections and then runs the lifespan's shutdown, which stops every reading
+run, the bot and the tick scheduler and waits for the reading runs in flight
+before it disposes either engine (D-HS-4-2, D-HS-4-3). A reading run still
+in flight after ``web.routes.scraper.READING_SHUTDOWN_GRACE_SECONDS`` is
+cancelled and writes nothing.
+
 Two engines are managed:
 
 - ``app.state.engine`` — bound to the unprivileged
@@ -105,6 +112,7 @@ from web.routes.portfolio_review import router as portfolio_review_router
 from web.routes.provider_credentials import router as provider_credentials_router
 from web.routes.reading_desk import router as reading_desk_router
 from web.routes.saa_section import router as saa_section_router
+from web.routes.scraper import cancel_scraper_runs, drain_scraper_workers
 from web.routes.scraper import router as scraper_router
 from web.routes.shell import router as shell_router
 from web.routes.statistics import router as statistics_router
@@ -121,6 +129,14 @@ from web.shell import (
 from web.tick_scheduler import start_tick_scheduler, stop_tick_scheduler
 
 _LOG = logging.getLogger("portfoliflow.web")
+
+# uvicorn waits this long for open connections after SIGTERM, then cancels
+# their tasks and runs the lifespan's shutdown (D-HS-4-3). It applies to every
+# open response: an open Reading Desk stream cannot hold the drain until
+# systemd kills the process, and a chat turn in flight is cut off after it as
+# well. The hosted unit's stop timeout is written against it
+# (``tests/regression/test_stop_budget_fits_the_unit.py``).
+SHUTDOWN_DRAIN_SECONDS = 10
 
 _WEB_DIR: Path = Path(__file__).resolve().parent
 _STATIC_DIR: Path = _WEB_DIR / "static"
@@ -412,7 +428,14 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
         try:
             yield
         finally:
-            # Stop the bot first — it may be mid-turn, and the turn's tools
+            # Set every reading run's cancel flag first, so that no run
+            # starts a further file while the bot and the scheduler stop
+            # (D-HS-4-2). The runs in flight are awaited further down.
+            try:
+                cancel_scraper_runs(app.state)
+            except Exception:  # noqa: BLE001 — never let it mask shutdown
+                _LOG.exception("Reading run cancel raised; ignored.")
+            # Then stop the bot — it may be mid-turn, and the turn's tools
             # reach Postgres through their own short-lived engine; signal
             # shutdown before disposing the app engines below.
             try:
@@ -432,6 +455,14 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
                 except Exception:  # noqa: BLE001 — never let it mask shutdown
                     _LOG.exception("Tick scheduler stop raised; ignored.")
                 app.state.tick_scheduler = None
+            # Wait for the reading runs in flight — before either engine is
+            # disposed, because a run writes its readings through the app
+            # engine. Bounded by READING_SHUTDOWN_GRACE_SECONDS; a run still
+            # in flight after it is cancelled and writes nothing (D-HS-4-2).
+            try:
+                await drain_scraper_workers(app.state)
+            except Exception:  # noqa: BLE001 — never let it mask shutdown
+                _LOG.exception("Reading run drain raised; ignored.")
             if app.state.engine is not None:
                 await app.state.engine.dispose()
             if app.state.audit_engine is not None:
@@ -573,6 +604,12 @@ def run() -> None:
     configured logging (a CLI command, a test) is unaffected, and
     uvicorn's own loggers keep their handlers — its default logging
     config does not disable existing ones.
+
+    ``timeout_graceful_shutdown`` bounds how long uvicorn waits for open
+    connections after SIGTERM (``SHUTDOWN_DRAIN_SECONDS``, D-HS-4-3): an open
+    event stream would otherwise hold the drain until systemd kills the
+    process, and the lifespan's shutdown — which waits for the reading runs
+    in flight — would never run.
     """
     settings = get_web_settings()
     configure_logging(settings.log_level)
@@ -581,4 +618,5 @@ def run() -> None:
         factory=True,
         host=settings.web_host,
         port=settings.web_port,
+        timeout_graceful_shutdown=SHUTDOWN_DRAIN_SECONDS,
     )

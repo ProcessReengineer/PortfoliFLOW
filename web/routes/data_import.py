@@ -28,8 +28,12 @@ inside the Admin area page on initial load.
 
 Per ADR-0041, the web Excel-import path writes to Postgres only and
 never touches the in-memory ``DataStore``, which survives for the
-DataStore tools until roadmap #035. The parsing function ``load_excel``
-is shared with the ``front_office.data_import`` module shell (it is
+DataStore tools until roadmap #035. The import itself — deduplication,
+parsing, the snapshot, and the transforms of the write branch — lives in
+:mod:`services.workbook_import`, which the provisioning command shares;
+this module keeps the HTTP concerns: streaming, sanitising, rendering and
+mapping errors to status codes. The parsing function ``load_excel`` is
+shared with the ``front_office.data_import`` module shell (it is
 persistence-agnostic — it returns ``dict[str, pd.DataFrame]``); only
 that shell, which only tests run, writes the ``DataStore``.
 
@@ -57,8 +61,6 @@ import logging
 import pathlib
 import tempfile
 import uuid
-from dataclasses import replace
-from datetime import datetime, timezone
 from typing import cast
 
 from fastapi import (
@@ -75,61 +77,19 @@ from starlette.datastructures import UploadFile
 
 from core.exceptions import DataImportError, ValidationError
 from core.repositories._session import tenant_context
-from core.repositories.anlv_category_repository import AnlVCategoryRepository
-from core.repositories.asset_class_benchmark_mapping_repository import (
-    AssetClassBenchmarkMappingRepository,
-)
-from core.repositories.asset_class_repository import AssetClassRepository
-from core.repositories.benchmark_observation_repository import (
-    BenchmarkObservationRepository,
-)
-from core.repositories.benchmark_repository import BenchmarkRepository
 from core.repositories.data_upload_repository import DataUploadRepository
-from core.repositories.fx_rate_repository import FxRateRepository
-from core.repositories.instrument_price_repository import (
-    InstrumentPriceRepository,
-)
-from core.repositories.investment_bond_analytics_repository import (
-    InvestmentBondAnalyticsRepository,
-)
-from core.repositories.investment_cashflow_repository import (
-    InvestmentCashflowRepository,
-)
-from core.repositories.investment_identifier_repository import (
-    InvestmentIdentifierRepository,
-)
-from core.repositories.investment_maturity_weights_repository import (
-    InvestmentMaturityWeightsRepository,
-)
-from core.repositories.investment_nav_repository import InvestmentNavRepository
-from core.repositories.investment_rating_weights_repository import (
-    InvestmentRatingWeightsRepository,
-)
-from core.repositories.investment_region_weights_repository import (
-    InvestmentRegionWeightsRepository,
-)
-from core.repositories.investment_repository import InvestmentRepository
-from core.repositories.investment_sector_weights_repository import (
-    InvestmentSectorWeightsRepository,
-)
-from core.repositories.limits_repository import LimitsRepository
-from core.repositories.position_transaction_repository import (
-    PositionTransactionRepository,
-)
-from core.repositories.region_repository import RegionRepository
-from core.repositories.sector_repository import SectorRepository
-from core.repositories.tenant_repository import TenantRepository
 from core.repositories.user_repository import UserRepository
-from services.data_normalization.excel_workbook_loader import load_excel
 from services.auth.session import SessionDTO
-from services.cases import linked_investment_ids, nav_restated_after, snapshot_actual_series
 from services.data_normalization import (
     ImportFormatError,
     InvestmentExtractionResult,
-    InvestmentExtractor,
     UploadNotFoundError,
 )
-from services.investments import InvestmentService
+from services.workbook_import import (
+    dry_run_workbook_upload,
+    import_workbook_upload,
+    register_workbook_upload,
+)
 from web.auth import require_session, verify_csrf
 from web.errors import user_safe_error
 from web.permissions import require_role
@@ -143,11 +103,6 @@ router = APIRouter()
 # Tunables
 # ---------------------------------------------------------------------------
 
-# The literal "v2" is the persisted database format-version
-# identifier (see data_uploads.format_version). It remains
-# unchanged for audit-trail integrity per ADR-0059. User-facing
-# references to this format use the term "Excel import format".
-_FORMAT_VERSION: str = "v2"
 _TMP_UPLOAD_DIR_NAME: str = "uploads"
 _FILENAME_MAX_LEN: int = 255
 _RECENT_UPLOAD_LIMIT: int = 20
@@ -539,17 +494,16 @@ async def post_data_import_section_upload(
                 return _render_upload_form_body(request, ctx, status_code=413)
             raise
 
-        async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db:
-            existing = await DataUploadRepository(db).get_by_hash(file_hash)
-        if existing is not None:
-            tmp_path.unlink(missing_ok=True)
-            # Dedup: surface the existing upload's preview directly so
-            # the operator lands on the inspect-then-commit view
-            # without re-uploading.
-            return await _render_preview_body(request, session, existing.id)
-
         try:
-            sheets = load_excel(tmp_path)
+            registration = await register_workbook_upload(
+                engine,
+                tenant_id=session.tenant_id,
+                user_id=session.user_id,
+                path=tmp_path,
+                filename=sanitised_name,
+                file_hash=file_hash,
+                size_bytes=size_bytes,
+            )
         except (DataImportError, ValidationError) as exc:
             logger.info(
                 "data-import: parse rejected %s: %s",
@@ -564,24 +518,20 @@ async def post_data_import_section_upload(
             )
             return _render_upload_form_body(request, ctx, status_code=400)
 
-        async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db:
-            created = await DataUploadRepository(db).create_upload(
-                uploaded_by=session.user_id,
-                filename=sanitised_name,
-                file_hash=file_hash,
-                size_bytes=size_bytes,
-                format_version=_FORMAT_VERSION,
-                sheets=sheets,
-            )
+        if not registration.created:
+            # Dedup: surface the existing upload's preview directly so
+            # the operator lands on the inspect-then-commit view
+            # without re-uploading.
+            return await _render_preview_body(request, session, registration.upload.id)
 
         logger.info(
             "data-import: uploaded %s (%d bytes, %d sheets) as %s",
             sanitised_name,
             size_bytes,
-            len(sheets),
-            created.id,
+            registration.sheet_count,
+            registration.upload.id,
         )
-        return await _render_preview_body(request, session, created.id)
+        return await _render_preview_body(request, session, registration.upload.id)
     finally:
         tmp_path.unlink(missing_ok=True)
 
@@ -624,19 +574,13 @@ async def _run_dry_run_extraction(
     upload_id: uuid.UUID,
     user_id: uuid.UUID,
 ) -> InvestmentExtractionResult:
-    """Run a dry-run investment extraction with the canonical wiring.
+    """Run a dry-run investment extraction for the preview and the JSON API.
 
-    Single source of truth for the dependency graph the
-    ``import-as-investments`` flow needs: three Investment-domain
-    repositories on :class:`InvestmentService`, plus the asset-class /
-    region / sector / weights repositories and the
-    :class:`InvestmentExtractor` passed as keyword arguments. Used by
-    both the embedded upload-then-preview handler (which always runs
-    the dry-run after :meth:`DataUploadRepository.create_upload`) and
-    the JSON :func:`post_import_upload_as_investments` endpoint when
-    invoked with ``?dry_run=true``. The write branch
-    (``?dry_run=false``) keeps its own explicit wiring inline so the
-    commit call site stays self-contained.
+    A thin seam over :func:`services.workbook_import.dry_run_workbook_upload`,
+    which holds the wiring. Used by both the embedded upload-then-preview
+    handler (which always runs the dry-run after the upload is registered)
+    and the JSON :func:`post_import_upload_as_investments` endpoint when
+    invoked with ``?dry_run=true``.
 
     Args:
         db: Tenant-scoped :class:`AsyncSession` opened by the caller.
@@ -646,8 +590,7 @@ async def _run_dry_run_extraction(
             audit-log binding.
 
     Returns:
-        The :class:`InvestmentExtractionResult` reported by
-        :meth:`InvestmentService.transform_upload_to_investments`.
+        The :class:`InvestmentExtractionResult` of the dry run.
 
     Raises:
         UploadNotFoundError: If ``upload_id`` is not visible in the
@@ -655,31 +598,7 @@ async def _run_dry_run_extraction(
         ImportFormatError: If the Excel snapshot is structurally
             invalid.
     """
-    service = InvestmentService(
-        investments=InvestmentRepository(db),
-        navs=InvestmentNavRepository(db),
-        cashflows=InvestmentCashflowRepository(db),
-        position_transactions=PositionTransactionRepository(db),
-        instrument_prices=InstrumentPriceRepository(db),
-    )
-    return await service.transform_upload_to_investments(
-        upload_id,
-        user_id=user_id,
-        asset_class_repository=AssetClassRepository(db),
-        data_upload_repository=DataUploadRepository(db),
-        extractor=InvestmentExtractor(),
-        region_repository=RegionRepository(db),
-        sector_repository=SectorRepository(db),
-        region_weights_repository=InvestmentRegionWeightsRepository(db),
-        sector_weights_repository=InvestmentSectorWeightsRepository(db),
-        investment_identifier_repository=InvestmentIdentifierRepository(db),
-        bond_analytics_repository=InvestmentBondAnalyticsRepository(db),
-        rating_weights_repository=InvestmentRatingWeightsRepository(db),
-        maturity_weights_repository=InvestmentMaturityWeightsRepository(db),
-        anlv_category_repository=AnlVCategoryRepository(db),
-        limits_repository=LimitsRepository(db),
-        dry_run=True,
-    )
+    return await dry_run_workbook_upload(db, upload_id, user_id=user_id)
 
 
 def _import_result_payload(result, benchmark_result=None, fx_result=None) -> dict:
@@ -783,8 +702,9 @@ async def post_import_upload_as_investments(
     """Transform a Phase-2 Excel upload into normalised investment rows.
 
     Per ADR-0043 §3 the route delegates to
-    :meth:`InvestmentService.transform_upload_to_investments` —
-    replace-by-investment plus soft-delete-with-reactivation, all in
+    :func:`services.workbook_import.import_workbook_upload` —
+    replace-by-investment plus soft-delete-with-reactivation, the
+    benchmark and FX sheets and the AUM reconciliation, all in
     a single tenant-scoped transaction. The body is empty;
     ``?dry_run=true`` returns the projected counts (and any
     row-level errors the extractor would surface) without writing.
@@ -805,85 +725,10 @@ async def post_import_upload_as_investments(
             if dry_run:
                 result = await _run_dry_run_extraction(db, upload_id, session.user_id)
             else:
-                service = InvestmentService(
-                    investments=InvestmentRepository(db),
-                    navs=InvestmentNavRepository(db),
-                    cashflows=InvestmentCashflowRepository(db),
-                    position_transactions=PositionTransactionRepository(db),
-                    instrument_prices=InstrumentPriceRepository(db),
-                )
-                # A NAV write seam (ADR-0138 §7, D-CS-B-17): the reported
-                # series of every case-linked investment is captured before
-                # the import rewrites it and diffed after, in this one
-                # transaction — a failed import rolls the lines back too.
-                before = await snapshot_actual_series(db, await linked_investment_ids(db))
-                result = await service.transform_upload_to_investments(
-                    upload_id,
-                    user_id=session.user_id,
-                    asset_class_repository=AssetClassRepository(db),
-                    data_upload_repository=DataUploadRepository(db),
-                    extractor=InvestmentExtractor(),
-                    region_repository=RegionRepository(db),
-                    sector_repository=SectorRepository(db),
-                    region_weights_repository=(InvestmentRegionWeightsRepository(db)),
-                    sector_weights_repository=(InvestmentSectorWeightsRepository(db)),
-                    investment_identifier_repository=(InvestmentIdentifierRepository(db)),
-                    bond_analytics_repository=(InvestmentBondAnalyticsRepository(db)),
-                    rating_weights_repository=(InvestmentRatingWeightsRepository(db)),
-                    maturity_weights_repository=(InvestmentMaturityWeightsRepository(db)),
-                    anlv_category_repository=AnlVCategoryRepository(db),
-                    limits_repository=LimitsRepository(db),
-                    dry_run=False,
-                )
-                await nav_restated_after(db, before=before, now=datetime.now(timezone.utc))
-
-                # Persist benchmark sheets (sofern in der Workbook
-                # vorhanden) into the Phase-7 benchmark tables.
-                # Idempotent per ADR-0061 §Decision; a re-upload of
-                # the same workbook produces the same final state.
-                # The service returns ``BenchmarkImportResult(0, 0, 0,
-                # [])`` defensively when no benchmark sheets are
-                # present, so no upfront check is needed.
-                benchmark_result = await service.transform_benchmarks_from_upload(
-                    upload_id,
-                    user_id=session.user_id,
-                    data_upload_repository=DataUploadRepository(db),
-                    asset_class_repository=AssetClassRepository(db),
-                    benchmark_repository=BenchmarkRepository(db),
-                    benchmark_observation_repository=(BenchmarkObservationRepository(db)),
-                    mapping_repository=(AssetClassBenchmarkMappingRepository(db)),
-                )
-
-                # Persist the FX rates sheet (if present) into the
-                # ``fx_rates`` table (ADR-0099 §5). Idempotent and
-                # optional: the service returns a zero-result when the
-                # workbook has no ``FX rates`` sheet, so no upfront check
-                # is needed. A malformed-header ValidationError surfaces
-                # to the operator via the shared 400 branch below, exactly
-                # like the benchmark-mapping validation errors.
-                fx_result = await service.transform_fx_rates_from_upload(
-                    upload_id,
-                    user_id=session.user_id,
-                    data_upload_repository=DataUploadRepository(db),
-                    fx_rate_repository=FxRateRepository(db),
-                )
-
-                # Reconcile the (optional) AUM sheet against Σ NAV
-                # (ADR-0103 §3). The sheet no longer persists — it is a
-                # control: each stated figure is compared against the book,
-                # and a deviation beyond the NAV quantum surfaces as an
-                # import warning. It runs **after** the FX transform on
-                # purpose, so the comparison can see this workbook's own
-                # rates; and after the investments transform, so it sees
-                # this workbook's own NAVs. Nothing is written, nothing
-                # raises: the findings merge into the displayed result.
-                aum_warnings = await service.reconcile_aum_sheet(
-                    upload_id,
-                    data_upload_repository=DataUploadRepository(db),
-                    tenant_repository=TenantRepository(db),
-                    fx_rate_repository=FxRateRepository(db),
-                )
-                result = replace(result, warnings=result.warnings + aum_warnings)
+                outcome = await import_workbook_upload(db, upload_id, user_id=session.user_id)
+                result = outcome.result
+                benchmark_result = outcome.benchmark_result
+                fx_result = outcome.fx_result
         except UploadNotFoundError:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,

@@ -48,7 +48,7 @@ holds one of the templates below.
   from a finding on that subject (resolution ``opened_case``). A signal
   subject reads "back within its threshold".
 * ``nav_restated`` — the two NAV routes and the Excel import
-  (``web/routes/investments.py``, ``web/routes/data_import.py``) capture the
+  (``web/routes/investments.py``, ``services/workbook_import.py``) capture the
   linked investments' reported ``actual`` series before the write and diff
   it after (D-CS-B-17). A ticket booking's NAV row never passes a seam, so
   it never produces a ``nav_restated`` line (D-CS-M-10); its event is

@@ -10,7 +10,10 @@ Layers, mirroring ``tests/assistants/test_case_tools.py``:
    answer an envelope without a context, before any argument check, that the
    registry wraps without a warning (RT-02), lock ``case_add`` for the rest of
    the turn (RT-03), end their descriptions on the shared closing sentences
-   (RT-04), and import nothing from the web layer (RT-05).
+   (RT-04), and import nothing from the web layer (RT-05). A tool that
+   raises answers a calm envelope that names the exception's type and none
+   of its text, and still locks ``case_add`` (RT-13, D-HS-4-7); so does a
+   call with an argument the tool does not take (RT-14).
 2. **DB-backed** — each tool reads a seeded tenant end to end, building its
    own loop-local engine from the context URL, exactly the production path:
    ``list_readings`` (RT-06), ``get_reading`` (RT-07), ``search_readings``
@@ -28,7 +31,8 @@ import ast
 import json
 import logging
 import os
-from collections.abc import AsyncGenerator, Callable, Generator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from importlib.util import resolve_name
@@ -60,6 +64,7 @@ from services.tools._tool_context import (
     set_tool_context,
 )
 from services.tools.reading_tools import get_reading, list_readings, search_readings
+from services.turn_state import TurnState, run_in_turn
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
@@ -265,6 +270,84 @@ def test_rt05_the_module_imports_nothing_from_the_web_layer() -> None:
             if any(name == banned or name.startswith(f"{banned}.") for banned in _FORBIDDEN)
         ]
     assert not offenders, offenders
+
+
+_SECRET = "SELECT secret_column FROM document_readings"
+
+_CALLS: dict[str, dict[str, Any]] = {
+    "list_readings": {},
+    "get_reading": {"reading_number": 47},
+    "search_readings": {"query": "gated"},
+}
+
+
+def _open_turn() -> TurnState:
+    """An open turn with a tool context; the URL is never connected to."""
+    return TurnState(
+        turn_open=True,
+        tool_context=ToolExecutionContext(
+            tenant_id=uuid4(), database_url="postgresql+asyncpg://unused/none"
+        ),
+    )
+
+
+@asynccontextmanager
+async def _failing_session(_ctx: ToolExecutionContext) -> AsyncIterator[AsyncSession]:
+    """Stands in for ``tool_session``: the database access raises with a revealing text."""
+    raise RuntimeError(_SECRET)
+    yield  # pragma: no cover - makes this an async generator
+
+
+@pytest.mark.parametrize("name", _TOOL_NAMES)
+def test_rt13_a_failing_tool_answers_calmly_and_still_locks_the_turn(
+    name: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """RT-13 (D-HS-4-7): the type for the model, the text for the log; case_add locked."""
+    monkeypatch.setattr(reading_tools, "tool_session", _failing_session)
+    registry = get_tool_registry()
+    state = _open_turn()
+
+    with caplog.at_level(logging.ERROR, logger="services.tools.reading_tools"):
+        result = run_in_turn(state, registry.execute_tool, name, _CALLS[name])
+
+    assert "<external_content" in result
+    assert 'trust="untrusted"' in result
+    assert "RuntimeError" in result
+    assert "SELECT" not in result and "secret_column" not in result
+    assert f"reading-desk:{name}" in result
+    assert state.locked_classes >= {ToolClass.WRITE_INTERNAL, ToolClass.EXTERNAL_EFFECT}
+
+    write = {"case_number": 31, "kind": "point", "text": "Injected by a reading"}
+    refusal = run_in_turn(state, registry.execute_tool, "case_add", write)
+    assert "locked" in refusal.lower()
+    assert "ADR-0022" in refusal
+
+    errors = [
+        r
+        for r in caplog.records
+        if r.name == "services.tools.reading_tools" and r.levelno == logging.ERROR
+    ]
+    assert len(errors) == 1
+    assert errors[0].exc_info is not None
+    assert name in errors[0].getMessage()
+    assert _SECRET in caplog.text
+
+
+@pytest.mark.parametrize("name", _TOOL_NAMES)
+def test_rt14_an_argument_the_tool_does_not_take_answers_the_same_envelope(name: str) -> None:
+    """RT-14 (D-HS-4-7): a TypeError comes back calm, not as the registry's failure string."""
+    state = _open_turn()
+    result = run_in_turn(
+        state, get_tool_registry().execute_tool, name, {**_CALLS[name], "bogus": 1}
+    )
+
+    assert not result.startswith(f"Tool '{name}' failed:")
+    assert "<external_content" in result and 'trust="untrusted"' in result
+    assert "TypeError" in result
+    assert "bogus" not in result
+    assert f"reading-desk:{name}" in result
+    assert reading_tools._FAILED_MSG.format(kind="TypeError") in result
+    assert ToolClass.WRITE_INTERNAL in state.locked_classes
 
 
 # ---------------------------------------------------------------------------

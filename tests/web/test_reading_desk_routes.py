@@ -24,7 +24,9 @@ What every signed-in user of the tenant may see of the Reading Desk:
 7. The owner's Retention tab (P-RD-2c2): ``GET /api/reading-desk/retention``
    — the pane, and with ``years`` the preview of a run — and ``POST
    /api/reading-desk/retention/run``; the past runs, a preview that no
-   longer holds, the refusals, the tenant, and the gate for the three roles.
+   longer holds — also one that changes between the route's preview and
+   its run (D-HS-4-8) — the refusals, the tenant, and the gate for the
+   three roles.
 8. The "Documents read" section of ``GET /investments/<id>`` (P-RD-2d) —
    the list, what "As read" shows per document type, the order, the roles,
    the tenant, the escaping.
@@ -325,9 +327,17 @@ async def _remove(
 
 
 async def _purge(engine: AsyncEngine, user_id: UUID, *, years: int, today: date, now: datetime):
+    """A retention run as confirmed by a preview taken in the run's own session."""
     async with tenant_context(engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
-        return await DocumentReadingRepository(session).run_purge(
-            years=years, today=today, run_by=user_id, now=now
+        repo = DocumentReadingRepository(session)
+        preview = await repo.preview_purge(years=years, today=today)
+        return await repo.run_purge(
+            years=years,
+            today=today,
+            run_by=user_id,
+            now=now,
+            confirmed_cutoff=preview.cutoff,
+            confirmed_count=preview.reading_count,
         )
 
 
@@ -2220,6 +2230,54 @@ async def test_retention_run_refuses_a_preview_that_no_longer_holds(
     assert await _purges(engine, owner) == []
 
 
+async def test_retention_run_refuses_a_reading_written_between_preview_and_run(
+    web_client_factory: Any, seeded_users: dict[str, UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D-HS-4-8: a reading committed after the route's preview, before its run, stops the run."""
+    client, app = await web_client_factory("owner")
+    engine = app.state.engine
+    owner = seeded_users["owner"]
+    await _seed_retention(engine, owner, seeded_users["member"])
+    before = await _readings(engine, owner, 5)
+    token = await _section_token(client)
+    cutoff = _cutoff(7)
+    confirmation = _confirmation((await _retention(client, years="7")).text)
+    assert confirmation["count"] == "2"
+
+    original = DocumentReadingRepository.preview_purge
+    arrived: list[DocumentReadingDTO] = []
+
+    async def preview_then_write(
+        self: DocumentReadingRepository, *, years: int, today: date
+    ) -> Any:
+        result = await original(self, years=years, today=today)
+        if not arrived:
+            # Another connection, committed before the route's run locks.
+            arrived.append(
+                await _create(
+                    engine, owner, filename="late.pdf", document_date=cutoff - timedelta(30)
+                )
+            )
+        return result
+
+    monkeypatch.setattr(DocumentReadingRepository, "preview_purge", preview_then_write)
+    response = await _run(client, token, **confirmation)
+
+    assert response.status_code == 409, response.text
+    body = response.text
+    assert 'data-pf-rd="retention-error"' in body
+    assert _STALE in body
+    # The preview taken again: what is true now.
+    assert _state(body) == "preview"
+    assert ">Remove 3 readings</button>" in body
+    assert _confirmation(body)["count"] == "3"
+
+    assert len(arrived) == 1
+    assert await _purges(engine, owner) == []
+    assert await _readings(engine, owner, 5) == before
+    assert not (await _row(engine, owner, 6)).is_removed
+
+
 async def test_retention_refuses_an_age_it_cannot_use(
     web_client_factory: Any, seeded_users: dict[str, UUID]
 ) -> None:
@@ -3564,12 +3622,22 @@ async def test_k18_an_unnamed_finding_offers_and_takes_no_keep(
     client, app = await web_client_factory("owner")
     engine = app.state.engine
     owner = seeded_users["owner"]
-    # The writer takes a key that is only blanks (it refuses an empty one).
-    await _keep_reading(
+    # The writer refuses a key of blanks (D-HS-4-9); a row written before it may
+    # hold one, so the stored finding is given that key directly.
+    reading = await _keep_reading(
         engine,
         owner,
-        findings=[_finding(), _finding(key="  ", label="", value="7", unit="", type="Number")],
+        findings=[_finding(), _finding(key="unnamed", label="", value="7", unit="", type="Number")],
     )
+    async with tenant_context(engine, SENTINEL_TENANT_ID, user_id=owner) as session:
+        await session.execute(
+            text(
+                "UPDATE document_readings "
+                "SET findings = jsonb_set(findings, '{1,key}', to_jsonb(CAST(:key AS text))) "
+                "WHERE id = :id"
+            ),
+            {"key": "  ", "id": reading.id},
+        )
     case = await _open_case(engine, owner, "Capital calls")
     token = await _section_token(client)
     await _set_brief(client, app, token, case.id)

@@ -25,7 +25,8 @@ Coverage
 * DR-08: ``remove`` purges the three payload columns to SQL NULL and
   changes nothing else but the removal fields.
 * DR-09: retention: preview, run, the effective date, the cutoff, the
-  recorded run.
+  recorded run; a run that finds other than it was confirmed (another
+  count, another cutoff) refuses and writes nothing (D-HS-4-8).
 * DR-10: audit (ADR-0140): the payload keys never enter ``audit_log``, the
   rest is there, attribution, the generic trigger beside it, and the
   excluded list is the purged list.
@@ -50,7 +51,12 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from core.exceptions import ReadingInvalid, ReadingNotFound, ReadingRemoved
+from core.exceptions import (
+    ReadingInvalid,
+    ReadingNotFound,
+    ReadingPurgeChanged,
+    ReadingRemoved,
+)
 from core.repositories import (
     PAYLOAD_COLUMNS,
     AssetClassRepository,
@@ -60,6 +66,7 @@ from core.repositories import (
     DocumentReadingRepository,
     InvestmentRepository,
     ReadingPurgeDTO,
+    ReadingPurgePreview,
     UserRepository,
     tenant_context,
 )
@@ -201,11 +208,26 @@ async def _remove(
 
 
 async def _run_purge(
-    app_engine: AsyncEngine, tenant_id, user_id, *, years: int = 5, now: datetime = _T2
+    app_engine: AsyncEngine,
+    tenant_id,
+    user_id,
+    *,
+    years: int = 5,
+    now: datetime = _T2,
+    confirmed: ReadingPurgePreview | None = None,
 ) -> ReadingPurgeDTO:
+    """Run retention as confirmed by ``confirmed``; without one, preview in the run's session."""
     async with tenant_context(app_engine, tenant_id, user_id=user_id) as session:
-        return await DocumentReadingRepository(session).run_purge(
-            years=years, today=_TODAY, run_by=user_id, now=now
+        repo = DocumentReadingRepository(session)
+        if confirmed is None:
+            confirmed = await repo.preview_purge(years=years, today=_TODAY)
+        return await repo.run_purge(
+            years=years,
+            today=_TODAY,
+            run_by=user_id,
+            now=now,
+            confirmed_cutoff=confirmed.cutoff,
+            confirmed_count=confirmed.reading_count,
         )
 
 
@@ -411,6 +433,7 @@ async def test_dr02_create_accepts_the_optional_fields_empty(
         pytest.param({"findings": {"key": "nav"}}, "findings", id="findings-not-a-list"),
         pytest.param({"findings": ["nav"]}, "findings", id="finding-not-a-dict"),
         pytest.param({"findings": [_finding(key="")]}, "findings", id="finding-key-empty"),
+        pytest.param({"findings": [_finding(key="   ")]}, "findings", id="finding-key-blanks"),
         pytest.param(
             {"findings": [{k: v for k, v in _finding().items() if k != "key"}]},
             "findings",
@@ -859,7 +882,7 @@ async def test_dr09_retention_run(app_engine: AsyncEngine, seed_tenant) -> None:
     assert (preview.years, preview.cutoff, preview.reading_count) == (5, cutoff, 3)
     assert await _get(app_engine, tenant_a, day_before.id) == day_before  # writes nothing
 
-    purge = await _run_purge(app_engine, tenant_a, user_a)
+    purge = await _run_purge(app_engine, tenant_a, user_a, confirmed=preview)
     assert purge.tenant_id == tenant_a
     assert purge.criterion == "document_date"
     assert (purge.years, purge.cutoff, purge.reading_count) == (5, cutoff, 3)
@@ -911,9 +934,85 @@ async def test_dr09_years_out_of_range(app_engine: AsyncEngine, seed_tenant, yea
         with pytest.raises(ReadingInvalid) as preview_error:
             await repo.preview_purge(years=years, today=_TODAY)
         with pytest.raises(ReadingInvalid) as run_error:
-            await repo.run_purge(years=years, today=_TODAY, run_by=user_id, now=_T2)
+            await repo.run_purge(
+                years=years,
+                today=_TODAY,
+                run_by=user_id,
+                now=_T2,
+                confirmed_cutoff=_TODAY,
+                confirmed_count=0,
+            )
         assert await repo.list_purges() == []
     assert preview_error.value.field == run_error.value.field == "years"
+
+
+async def _live_ids(app_engine: AsyncEngine, tenant_id) -> set[UUID]:
+    async with tenant_context(app_engine, tenant_id) as session:
+        readings = await DocumentReadingRepository(session).list_readings(include_removed=True)
+    return {reading.id for reading in readings if not reading.is_removed}
+
+
+async def test_dr09_a_reading_written_between_preview_and_run_removes_nothing(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    """D-HS-4-8: the count the run locks is not the count confirmed, so nothing is written."""
+    tenant_id = await seed_tenant("DR-09r")
+    user_id = await _seed_user(app_engine, tenant_id, "pm@dr09r.example")
+    old = date(2019, 1, 1)
+    for _ in range(2):
+        await _create(app_engine, tenant_id, user_id, document_date=old)
+
+    async with tenant_context(app_engine, tenant_id, user_id=user_id) as session:
+        repo = DocumentReadingRepository(session)
+        preview = await repo.preview_purge(years=5, today=_TODAY)
+        assert preview.reading_count == 2
+        # A second, committed transaction: one more purgeable reading.
+        arrived = await _create(app_engine, tenant_id, user_id, document_date=old)
+        with pytest.raises(ReadingPurgeChanged) as excinfo:
+            await repo.run_purge(
+                years=5,
+                today=_TODAY,
+                run_by=user_id,
+                now=_T2,
+                confirmed_cutoff=preview.cutoff,
+                confirmed_count=preview.reading_count,
+            )
+        assert await repo.list_purges() == []
+    assert excinfo.value.field == "confirmation"
+    assert "3 readings" in str(excinfo.value) and "confirmed 2" in str(excinfo.value)
+
+    async with tenant_context(app_engine, tenant_id) as session:
+        assert await DocumentReadingRepository(session).list_purges() == []
+    live = await _live_ids(app_engine, tenant_id)
+    assert len(live) == preview.reading_count + 1
+    assert arrived.id in live
+
+
+async def test_dr09_another_cutoff_than_the_confirmed_one_removes_nothing(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    """D-HS-4-8: a cutoff other than the confirmed one refuses before anything is locked."""
+    tenant_id = await seed_tenant("DR-09k")
+    user_id = await _seed_user(app_engine, tenant_id, "pm@dr09k.example")
+    reading = await _create(app_engine, tenant_id, user_id, document_date=date(2019, 1, 1))
+
+    async with tenant_context(app_engine, tenant_id, user_id=user_id) as session:
+        repo = DocumentReadingRepository(session)
+        preview = await repo.preview_purge(years=5, today=_TODAY)
+        with pytest.raises(ReadingPurgeChanged) as excinfo:
+            await repo.run_purge(
+                years=5,
+                today=_TODAY,
+                run_by=user_id,
+                now=_T2,
+                confirmed_cutoff=preview.cutoff - timedelta(days=1),
+                confirmed_count=preview.reading_count,
+            )
+    assert excinfo.value.field == "confirmation"
+
+    async with tenant_context(app_engine, tenant_id) as session:
+        assert await DocumentReadingRepository(session).list_purges() == []
+    assert await _get(app_engine, tenant_id, reading.id) == reading
 
 
 # ---------------------------------------------------------------------------

@@ -28,7 +28,10 @@ b038: the reading (ADR-0139 §2), its lifecycle (§5) and its assignment
   records one ``reading_purges`` row and tombstones every live reading
   whose effective date lies before the cutoff, in the caller's transaction.
   The effective date is the document date, or the UTC read date where
-  there is none.
+  there is none. The run takes the cutoff and the count the owner
+  confirmed and removes exactly that: when the cutoff, or the number of
+  readings it has locked, differs, it raises ``ReadingPurgeChanged`` and
+  writes nothing, not even its own row (D-HS-4-8).
 
 A reading holds untrusted GP text, so no error message raised here repeats
 a value it was given: the message names the field and the rule.
@@ -67,7 +70,12 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, UUID as PG_UUID
 from sqlalchemy.exc import IntegrityError
 
-from core.exceptions import ReadingInvalid, ReadingNotFound, ReadingRemoved
+from core.exceptions import (
+    ReadingInvalid,
+    ReadingNotFound,
+    ReadingPurgeChanged,
+    ReadingRemoved,
+)
 from core.models.case import CaseAttachment
 from core.models.document_reading import DocumentReading, ReadingPurge
 from core.models.investment import Investment
@@ -247,7 +255,7 @@ def _validate_findings(findings: list[dict]) -> None:
         if not isinstance(finding, dict):
             raise ReadingInvalid(f"findings[{index}] must be a dict.", field="findings")
         key = finding.get("key")
-        if not isinstance(key, str) or not key:
+        if not isinstance(key, str) or not key.strip():
             raise ReadingInvalid(
                 f"findings[{index}] requires a non-empty string key.",
                 field="findings",
@@ -795,6 +803,8 @@ class DocumentReadingRepository(BaseRepository):
         today: date,
         run_by: UUID,
         now: datetime,
+        confirmed_cutoff: date,
+        confirmed_count: int,
     ) -> ReadingPurgeDTO:
         """Run retention in the caller's transaction (ADR-0139 §5).
 
@@ -802,23 +812,46 @@ class DocumentReadingRepository(BaseRepository):
         purges the three payload columns of every live reading whose
         effective date is strictly before the cutoff.
 
+        The run removes what the owner confirmed (D-HS-4-8): it compares the
+        cutoff it computes and the number of readings it has locked with
+        ``confirmed_cutoff`` and ``confirmed_count``, and refuses when
+        either differs. A refused run writes nothing, not even its own row.
+        A reading that arrives and another that leaves in between, so that
+        the count is the same, is not detected.
+
         Args:
             years: The age in calendar years, at least 1.
             today: The day the cutoff is counted back from.
             run_by: Who ran it.
             now: When.
+            confirmed_cutoff: The cutoff the owner confirmed.
+            confirmed_count: The number of readings the owner confirmed.
 
         Returns:
             The recorded run.
 
         Raises:
             ReadingInvalid: If ``years`` is out of range.
+            ReadingPurgeChanged: If the cutoff is not ``confirmed_cutoff``,
+                or the number of readings locked is not ``confirmed_count``.
         """
         cutoff = _cutoff(years=years, today=today)
+        if cutoff != confirmed_cutoff:
+            raise ReadingPurgeChanged(
+                f"The cutoff is {cutoff.isoformat()}, not the confirmed "
+                f"{confirmed_cutoff.isoformat()}; nothing was removed.",
+                field="confirmation",
+            )
         locked = await self._session.execute(
             select(DocumentReading.id).where(_purgeable(cutoff)).with_for_update()
         )
         ids = list(locked.scalars().all())
+        if len(ids) != confirmed_count:
+            raise ReadingPurgeChanged(
+                f"{len(ids)} readings are due, not the confirmed {confirmed_count}; "
+                "nothing was removed.",
+                field="confirmation",
+            )
         purge_stmt = (
             insert(ReadingPurge)
             .values(

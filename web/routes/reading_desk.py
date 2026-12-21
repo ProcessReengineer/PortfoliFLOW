@@ -69,7 +69,9 @@ The two retention routes are the owner's alone (RD-D-17, RD-D-19) — the
 preview too, although it writes nothing: nobody else has the tab. The run
 verifies the CSRF token and removes only what the owner confirmed: it
 carries the previewed age, cutoff and count, and a preview that no longer
-holds is refused with 409 and shown again.
+holds is refused with 409 and shown again — also when it changes between the
+route's own preview and the run, which the repository checks under its row
+locks (D-HS-4-8).
 
 A reading is untrusted text. Everything here projects it into plain values
 and the templates render them through Jinja's autoescape; no HTML is built
@@ -98,6 +100,7 @@ from core.exceptions import (
     CaseStateInvalid,
     CaseWorkingFileInvalid,
     ReadingInvalid,
+    ReadingPurgeChanged,
     ReadingRemoved,
 )
 from core.repositories import (
@@ -1874,6 +1877,11 @@ async def reading_desk_retention_run(
     remove is never a run — a run that matches nothing would still be
     recorded — so it is answered the same way.
 
+    The run itself is handed the confirmed cutoff and count and compares
+    them with what it locks (D-HS-4-8): a reading that arrived or left
+    between this preview and the run is refused the same way, 409 with the
+    preview taken again, and the transaction has written nothing.
+
     The run tombstones every matching reading and records one
     ``reading_purges`` row; the pane comes back with the run heading the
     past runs.
@@ -1899,9 +1907,19 @@ async def reading_desk_retention_run(
                 error = _STALE_PREVIEW
                 status_code = status.HTTP_409_CONFLICT
             else:
-                done = await repo.run_purge(
-                    years=parsed, today=now.date(), run_by=session.user_id, now=now
-                )
+                try:
+                    done = await repo.run_purge(
+                        years=parsed,
+                        today=now.date(),
+                        run_by=session.user_id,
+                        now=now,
+                        confirmed_cutoff=preview.cutoff,
+                        confirmed_count=preview.reading_count,
+                    )
+                except ReadingPurgeChanged:
+                    error = _STALE_PREVIEW
+                    status_code = status.HTTP_409_CONFLICT
+                    preview = await repo.preview_purge(years=parsed, today=now.date())
         runs = await repo.list_purges()
         people = await _people(UserRepository(db))
     return _render_retention(

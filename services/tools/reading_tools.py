@@ -34,6 +34,14 @@ registry never falls back to raw-string wrapping. ``source`` is fixed text —
 ``reading-desk:<tool>`` or ``reading-desk:R-nnnn`` — and never carries text
 from a reading or from an argument.
 
+A tool that raises does not reach the registry's failure string: every tool
+is wrapped by :func:`_calm_on_failure`, which logs the exception with its
+traceback and returns the envelope with a calm line naming the exception's
+type and nothing of its text (D-HS-4-7). Because the tool then returns
+normally, the registry wraps the answer as untrusted and locks ``case_add``
+for the rest of the turn like any other read (ADR-0022): a failed read
+locks adding to a case too, which is accepted.
+
 The registry writes the body between its delimiters without escaping it.
 So every string taken from a reading (and an investment's or a user's name)
 passes :func:`_inert`, which breaks the registry's own delimiter wherever it
@@ -56,11 +64,13 @@ never reaches the text.
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import date, datetime, timezone
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -121,6 +131,10 @@ _NO_READING_MSG = (
     "removed. `list_readings` names the readings held."
 )
 _SHORT_QUERY_MSG = "Give at least two characters to search for."
+_FAILED_MSG = (
+    "The readings could not be read just now ({kind}). Nothing was read: say so, and do "
+    "not guess what a reading contains."
+)
 _MORE_LISTED_MSG = "… more — narrow the filters."
 _MORE_FOUND_MSG = "… more — search for something narrower."
 _NOT_CHECKED_MSG = (
@@ -167,6 +181,35 @@ def _envelope(source: str, body: str) -> str:
             "body": body,
         }
     )
+
+
+def _calm_on_failure(tool: str) -> Callable[[Callable[..., str]], Callable[..., str]]:
+    """Wrap a reading tool so that a raise becomes its envelope with a calm line (D-HS-4-7).
+
+    The whole call is covered — an argument the tool does not take, or a
+    failure before its workflow starts, comes back the same way. The log
+    gets the exception with its traceback; the returned text names only the
+    exception's type, never its text, and its ``source`` is the tool's name.
+
+    Args:
+        tool: The tool's registered name.
+
+    Returns:
+        The decorator.
+    """
+
+    def decorate(function: Callable[..., str]) -> Callable[..., str]:
+        @functools.wraps(function)
+        def wrapper(*args: Any, **kwargs: Any) -> str:
+            try:
+                return function(*args, **kwargs)
+            except Exception as exc:  # noqa: BLE001 - the model gets the type, the log the rest
+                logger.error("reading tool %s failed", tool, exc_info=True)
+                return _envelope(tool, _FAILED_MSG.format(kind=type(exc).__name__))
+
+        return wrapper
+
+    return decorate
 
 
 def _inert(text: str) -> str:
@@ -481,6 +524,7 @@ def _matching_lines(search_text: str | None, query: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+@_calm_on_failure("list_readings")
 def list_readings(  # noqa: PLR0913 — the schema's flat arguments
     document_type: str = "",
     investment_name: str = "",
@@ -559,6 +603,7 @@ def list_readings(  # noqa: PLR0913 — the schema's flat arguments
     return _envelope(source, run_async_in_fresh_loop(_workflow))
 
 
+@_calm_on_failure("get_reading")
 def get_reading(reading_number: int) -> str:
     """Return one live reading as text, by its number.
 
@@ -604,6 +649,7 @@ def get_reading(reading_number: int) -> str:
     return _envelope(source, body)
 
 
+@_calm_on_failure("search_readings")
 def search_readings(query: str) -> str:
     """Search the live readings' stored text for a word or phrase.
 

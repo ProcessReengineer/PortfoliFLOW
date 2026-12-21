@@ -840,8 +840,9 @@ migration `b038`: run `alembic -c db/alembic.ini upgrade head` when upgrading.
 after a preview. A retention run removes every reading whose document date —
 the day it was read where a document has none — is before today (UTC) minus
 the age you set. Its findings and notes are deleted; the entries stay in the
-Library as removed and name the run. A run cannot be undone; read the document
-again instead.
+Library as removed and name the run. A run removes exactly what its preview
+showed; if a reading arrived or left in between, it removes nothing and shows
+the preview again. A run cannot be undone; read the document again instead.
 
 **Stopping the process while a reading runs.** A stop lets a reading run finish
 the file it is reading, starts no further file and writes the readings of the

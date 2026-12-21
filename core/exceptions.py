@@ -680,6 +680,17 @@ class ReadingRemoved(ValidationError):
     """
 
 
+class ReadingPurgeChanged(ValidationError):
+    """Raised when a retention run finds something other than what was confirmed.
+
+    Per ADR-0139 §5 a retention run removes what the owner confirmed. The
+    repository compares the confirmed cutoff and count with what it has
+    locked, inside the run's own transaction; another cutoff, or another
+    number of readings, raises this typed error with ``field`` set to
+    ``"confirmation"``, and nothing was written — not even the run's row.
+    """
+
+
 class ReadingNotFound(PortfoliFlowError):
     """Raised when a reading id is unknown in the active tenant.
 

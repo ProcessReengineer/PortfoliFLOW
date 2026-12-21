@@ -655,8 +655,8 @@ class TicketReversalBlocked(ValidationError):
 
 # ---------------------------------------------------------------------------
 # Reading Desk (ADR-0139). ``ReadingNotFound`` states absence in the active
-# tenant; ``ReadingInvalid`` and ``ReadingRemoved`` are validation errors of
-# a write that did find its tenant.
+# tenant; ``ReadingInvalid``, ``ReadingRemoved`` and ``ReadingPurgeChanged``
+# are validation errors of a write that did find its tenant.
 # ---------------------------------------------------------------------------
 
 

@@ -8,7 +8,7 @@ and what is each one's token?* The answer is the dispatcher set
 :mod:`bot.telegram_bot` multiplexes over — one ``Bot`` + ``Dispatcher``
 + polling task per entry.
 
-**Why the superuser engine.** The scan spans every tenant and runs
+**Why the privileged engine.** The scan spans every tenant and runs
 before any tenant context exists, so it cannot go through the ordinary
 RLS-scoped path — exactly the shape of
 :func:`services.irene.scheduling.find_due_tenants`, which the Irene tick
@@ -18,7 +18,7 @@ used once, and disposed; the bot never reads ``DATABASE_URL_SUPERUSER``
 itself (``cli/_db.py`` remains the only reader of that variable). The
 regression guard
 ``tests/regression/test_audit_engine_only_writes_login_audit.py`` lists
-this module as the fourth sanctioned superuser-engine consumer and pins
+this module as the fourth sanctioned privileged-engine consumer and pins
 the read to ``scoped_settings`` alone.
 
 **Why a scan and not the resolver.** The credential façade

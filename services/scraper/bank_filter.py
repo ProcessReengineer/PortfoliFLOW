@@ -22,8 +22,10 @@ What is removed, each replaced by :data:`REPLACEMENT`:
   unless its first token is exactly a valid ISIN (a table row that starts
   with an ISIN and has figures behind it) and it does not stand right behind
   a bank term;
-* right behind a bank term (punctuation between only, ``|`` included): the
-  identifier that stands there — an IBAN-shaped one whatever its check digits,
+* right behind ``IBAN``, a label or a number term (punctuation between only,
+  ``|`` included; ``BIC``, ``SWIFT`` and the bare words ``account``, ``Konto``
+  and ``Depot`` have their own, narrower rules below): the identifier that
+  stands there — an IBAN-shaped one whatever its check digits,
   or a number of at least six digits, grouped by one or two blanks, dots,
   hyphens, a slash or a zero-width space, or wrapped after a group of four.
   A date or year range there is skipped and kept, and so is an amount — a

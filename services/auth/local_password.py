@@ -25,11 +25,11 @@ Implementation per ADR-0036 §1, amended by ADR-0063 §1. The backend:
    service against legitimate users behind shared NATs.
 
 4. Writes a row to ``login_audit`` for every attempt, regardless of
-   outcome. The write goes through the **superuser engine** because
+   outcome. The write goes through the **privileged engine** because
    at the moment of a failed login the application does not yet have
    a trusted ``app.tenant_id`` — a tenant-scoped session would either
    fail RLS or require a chicken-and-egg trick. The asymmetry is
-   deliberate; a regression test asserts the superuser engine is
+   deliberate; a regression test asserts the privileged engine is
    used only for ``login_audit`` writes (see
    ``tests/regression/test_audit_engine_only_writes_login_audit.py``).
 
@@ -84,7 +84,7 @@ class LocalPasswordAuthBackend(AuthBackend):
     Args:
         app_engine: The unprivileged application engine, used for
             tenant-scoped reads of the ``users`` table.
-        audit_engine: The superuser engine, used **exclusively** for
+        audit_engine: The privileged engine, used **exclusively** for
             ``login_audit`` inserts. Holding a separate handle makes
             the asymmetry visible — and easy to assert on in
             regression tests.
@@ -266,9 +266,9 @@ class LocalPasswordAuthBackend(AuthBackend):
         ip_address: str | None,
         user_agent: str | None,
     ) -> None:
-        """Insert a row into ``login_audit`` via the superuser engine.
+        """Insert a row into ``login_audit`` via the privileged engine.
 
-        The superuser engine is the *only* engine ever used for
+        The privileged engine is the *only* engine ever used for
         ``login_audit`` writes; a regression test asserts this
         invariant.
         """

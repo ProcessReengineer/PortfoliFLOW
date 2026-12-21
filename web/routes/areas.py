@@ -15,6 +15,8 @@ One GET endpoint per area in ``modules/module_registry.py``, in the
     * ``GET /planning-desk`` (ADR-0104 §6)
     * ``GET /investor-communication``
     * ``GET /assistants``
+    * ``GET /assistants/readings/{reading_number}`` — the Assistants area opened
+      on one reading (ADR-0139 §7, §11)
     * ``GET /admin``
 
 Each handler renders an area template that contains the area's

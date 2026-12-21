@@ -57,6 +57,7 @@ def stub_ai_service(monkeypatch):
             raise RuntimeError("Test stub exhausted — add more entries to responses")
         kind, value = responses.pop(0)
         if kind == "raise":
+            assert isinstance(value, BaseException)
             raise value
         return value
 
@@ -932,6 +933,7 @@ class TestScraperServiceFailedCallMessage:
             "API call failed: ConnectionError: upstream rejected: "
             f"IBAN {REPLACEMENT}, account number {REPLACEMENT} in the document"
         )
+        assert first.error is not None
         for secret in ("DE89", "3704", "0532", "70872490"):
             assert secret not in first.error
             assert secret not in caplog.text

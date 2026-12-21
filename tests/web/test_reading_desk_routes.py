@@ -3035,7 +3035,7 @@ async def test_k02_a_removed_reading_offers_and_takes_no_keep(
     page = (await client.get("/api/reading-desk/readings/1")).text
     assert 'data-pf-rd="keep' not in page
     for form in ({"kind": "quote", "index": "1"}, {"kind": "finding", "index": "1"}):
-        refused = await _keep(client, token, **form)
+        refused = await _keep(client, token, kind=form["kind"], index=form["index"])
         assert refused.status_code == 409
         assert refused.headers["content-type"].startswith("text/html")
         assert 'data-pf-rd="keep-refusal"' in refused.text
@@ -3069,6 +3069,7 @@ async def test_k03_keep_a_quote_into_the_briefs_thread(
     assert (row.artifact, row.via, row.attachment_id) == ("reading_excerpt", "keep", None)
     assert row.thread_id == thread_id
     assert row.caption == long_line.strip()[:119].rstrip() + "…"
+    assert row.caption is not None
     assert len(row.caption) == 120
     assert row.payload == _expected_payload(reading, passage, 4)
     assert row.payload_sha256 == kept_payload_sha256(row.payload)
@@ -3537,7 +3538,7 @@ async def test_k14_keep_uses_nothing_but_the_kind_and_the_index(
         {"kind": "finding", "index": "2"},  # the list
         {"kind": "finding", "index": "0"},  # not found
     ):
-        response = await _keep(client, token, **form)
+        response = await _keep(client, token, kind=form["kind"], index=form["index"])
         assert response.status_code == 400, form
         assert response.json() == {"detail": "Unknown item."}, form
     assert (await _keep(client, token, number=2, kind="quote", index="1")).status_code == 404
@@ -3548,8 +3549,28 @@ async def test_k14_keep_uses_nothing_but_the_kind_and_the_index(
     assert await _figures(engine, owner, case.id) == []
 
     forged = {"passage": "Forged passage.", "value_text": "999 EUR", "label": "Forged"}
-    assert (await _keep(client, token, kind="quote", index="1", **forged)).status_code == 200
-    assert (await _keep(client, token, kind="finding", index="1", **forged)).status_code == 200
+    assert (
+        await _keep(
+            client,
+            token,
+            kind="quote",
+            index="1",
+            passage=forged["passage"],
+            value_text=forged["value_text"],
+            label=forged["label"],
+        )
+    ).status_code == 200
+    assert (
+        await _keep(
+            client,
+            token,
+            kind="finding",
+            index="1",
+            passage=forged["passage"],
+            value_text=forged["value_text"],
+            label=forged["label"],
+        )
+    ).status_code == 200
     (row,) = await _kept_rows(engine, owner, case.id)
     assert row.payload == _expected_payload(reading, _KEEP_QUOTE, 4)
     (figure,) = await _figures(engine, owner, case.id)

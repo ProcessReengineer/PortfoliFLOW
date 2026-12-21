@@ -17,7 +17,7 @@ Read endpoints
       query params ``?type=…``, ``?asset_class_id=…``, and
       ``?active_only=true`` filter the list.
     * ``GET    /investments/new``                                — empty form view.
-    * ``GET    /investments/{id}``                               — detail view with NAV chart and cashflow table.
+    * ``GET    /investments/{id}``                               — detail view with NAV chart, cashflow table and the "Documents read" section (ADR-0139 §11).
     * ``GET    /investments/{id}/edit``                          — edit form view (separate from detail).
 
 Write endpoints (all CSRF-protected)

@@ -372,6 +372,7 @@ class _Library:
 async def superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
     """Engine bound to the Postgres superuser — fixture-only, for seeding."""
     _require_db()
+    assert DATABASE_URL_SUPERUSER is not None
     engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
     try:
         yield engine
@@ -383,6 +384,7 @@ async def superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
 async def app_engine() -> AsyncGenerator[AsyncEngine, None]:
     """Engine bound to the unprivileged ``portfoliflow_app`` role (seeding)."""
     _require_db()
+    assert DATABASE_URL is not None
     engine = create_async_engine(DATABASE_URL, future=True, poolclass=NullPool)
     try:
         yield engine

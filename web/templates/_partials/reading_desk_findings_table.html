@@ -9,7 +9,8 @@
    Four columns — and a fifth where ``keep`` is set, which only a live
    reading's page does, for owner and member (ADR-0141 §6, D-RD-2-41): the
    two Keep gestures of a finding that can be kept (``row.keepable`` — found,
-   and not a list), and beneath its row the slot the answer lands in
+   not a list, and named by a label or a key), and beneath its row the slot
+   the answer lands in
    (reading_desk_keep.html). A result block of a run sets no ``keep``. #}
 {% if findings.rows %}
     <div class="pf-scroll-x"><table class="pf-table"><thead><tr><th>Field</th><th>Value</th><th>As read</th><th>Confidence</th>{% if keep %}<th><span class="pf-sr">Keep</span></th>{% endif %}</tr></thead><tbody>

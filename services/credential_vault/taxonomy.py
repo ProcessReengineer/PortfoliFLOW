@@ -243,12 +243,12 @@ _V1_DECLARATIONS: tuple[ProviderDeclaration, ...] = (
             ProviderField(name="api_key", is_secret=True, scopes=_USER_OR_TENANT),
             ProviderField(name="model", is_secret=False, scopes=_USER_OR_TENANT),
             # ``scraper_model`` (ADR-0123) is tenant-only, mirroring
-            # ``irene_model``: the Report Scraper is a tenant tool, not a
+            # ``irene_model``: the Reading Desk is a tenant tool, not a
             # personal one, and a user-scope model would only widen the
             # surface on which a non-PDF-capable model can be chosen. It
             # sits between the other model fields so the Admin card
             # renders its four model rows as one block (Shirley model →
-            # Report Scraper model → Web research model → Watch Desk model
+            # Reading Desk model → Web research model → Watch Desk model
             # → Base URL). Field order here is presentational only;
             # nothing chains on it.
             ProviderField(name="scraper_model", is_secret=False, scopes=_TENANT),

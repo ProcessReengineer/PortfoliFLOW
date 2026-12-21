@@ -113,6 +113,7 @@ def test_kb01_excerpt_payload_is_the_seven_key_contract() -> None:
         "document_type_label": "Quarterly report",
         "reading_number": 47,
     }
+    assert payload is not None
     assert "Nordlicht Infrastructure II" not in payload.values()
     assert "Nordlicht Capital" not in payload.values()
     for index in (1, 2, 3):

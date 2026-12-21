@@ -836,7 +836,7 @@ async def _run_dispatchers(
 async def _discover_bots(config: BotSettings) -> list[DiscoveredBot]:
     """Discover every tenant's bot token, degrading to the environment alone.
 
-    Runs on the bot's own loop, on a **loop-local** superuser engine built
+    Runs on the bot's own loop, on a **loop-local** privileged engine built
     from the injected URL and disposed immediately — the scan is a one-shot
     at start, and an asyncpg pool must never outlive the loop that owns it
     or cross to another (the same rule that gives the Postgres-native tools

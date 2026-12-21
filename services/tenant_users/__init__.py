@@ -5,7 +5,7 @@
 
 Per ADR-0121 §1. The tenant-side counterpart of
 :mod:`services.super_admin`: where that package acts on the platform
-(tenants, super-admins) through the superuser engine and writes
+(tenants, super-admins) through a privileged engine and writes
 ``super_admin_audit``, this one acts on the users of a single tenant
 through the application role inside the caller's ``tenant_context``, and
 leaves auditing to the ``users_audit_trigger`` + ``app.user_id`` GUC

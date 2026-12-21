@@ -11,9 +11,12 @@ json_parser}.py. The orchestrating ScraperService is tested separately
 from __future__ import annotations
 
 import base64
+import time
+from pathlib import Path
 
 import pytest
 
+from services.scraper import json_parser
 from services.scraper.capabilities import (
     ModelCapability,
     UnsupportedModelError,
@@ -259,6 +262,29 @@ class TestJsonParser:
     def test_parse_prefers_first_fenced_block(self) -> None:
         raw = '```json\n{"first": true}\n```\n\nsome text\n\n```json\n{"second": true}\n```'
         assert parse_extraction_response(raw) == {"first": True}
+
+    def test_an_unclosed_json_fence_before_a_whitespace_run_is_read_in_linear_time(self) -> None:
+        """#098 H-3: the old capturing pattern needed seconds here, and held the GIL."""
+        raw = "```json" + "\n" * 60_000 + '{"a": 1}'
+        started = time.perf_counter()
+        assert parse_extraction_response(raw) == {"a": 1}
+        assert time.perf_counter() - started < 2.0
+
+    def test_an_unclosed_fence_before_a_whitespace_run_is_refused_in_linear_time(self) -> None:
+        raw = "```" + " " * 60_000 + "no json here"
+        started = time.perf_counter()
+        with pytest.raises(JsonParseError):
+            parse_extraction_response(raw)
+        assert time.perf_counter() - started < 2.0
+
+    def test_the_language_hint_is_read_in_any_case(self) -> None:
+        assert parse_extraction_response('```JSON\n{"a": 1}\n```') == {"a": 1}
+
+    def test_the_parser_holds_no_pattern_that_captures_up_to_a_fence(self) -> None:
+        """#098 H-3: no lazy capture and no DOTALL may come back into the module."""
+        source = Path(json_parser.__file__).read_text(encoding="utf-8")
+        assert "DOTALL" not in source
+        assert ".*?" not in source
 
 
 # ---------------------------------------------------------------------------

@@ -9,6 +9,13 @@ We try three strategies in order; if all fail, raise :class:`JsonParseError`.
 
 Tier usage is logged at WARNING level so we can monitor how often the
 fallbacks are needed in practice.
+
+The fences are found by a linear scan for the marker, not by a pattern that
+captures up to the closing fence (#098, H-3). Such a pattern runs in
+quadratic time on an opening fence that is followed by a long run of
+whitespace and never closed — a model that emits line breaks until its
+token budget ends — and it holds the interpreter lock while it does, which
+stalls every request of the process.
 """
 
 from __future__ import annotations
@@ -20,12 +27,42 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-_FENCED_JSON_RE = re.compile(r"```json\s*(.*?)```", re.DOTALL | re.IGNORECASE)
-_FENCED_ANY_RE = re.compile(r"```\s*(.*?)```", re.DOTALL)
+_FENCE = "```"
+# The opening fence with its language hint, in any case. A literal with no
+# quantifier: searching for it is linear.
+_JSON_FENCE_OPEN_RE = re.compile(r"```json", re.IGNORECASE)
 
 
 class JsonParseError(Exception):
     """Raised when no JSON object can be extracted from the response."""
+
+
+def _fenced_json(raw: str) -> str | None:
+    """Return what the first ```json fence holds, or ``None`` without a closed one.
+
+    The block ends at the first fence marker after the opening one. An
+    opening fence that is never closed holds nothing, and neither does any
+    later one: a later opening fence would itself close the first.
+    """
+    opening = _JSON_FENCE_OPEN_RE.search(raw)
+    if opening is None:
+        return None
+    closing = raw.find(_FENCE, opening.end())
+    if closing == -1:
+        return None
+    return raw[opening.end() : closing]
+
+
+def _fenced_any(raw: str) -> str | None:
+    """Return what the first fence of any kind holds, or ``None`` without a closed one."""
+    opening = raw.find(_FENCE)
+    if opening == -1:
+        return None
+    start = opening + len(_FENCE)
+    closing = raw.find(_FENCE, start)
+    if closing == -1:
+        return None
+    return raw[start:closing]
 
 
 def parse_extraction_response(raw: str) -> dict[str, Any]:
@@ -45,18 +82,18 @@ def parse_extraction_response(raw: str) -> dict[str, Any]:
         JsonParseError: If none of the three tiers yields a valid JSON object.
     """
     # Tier 1
-    m = _FENCED_JSON_RE.search(raw)
-    if m:
+    block = _fenced_json(raw)
+    if block is not None:
         try:
-            return json.loads(m.group(1).strip())
+            return json.loads(block.strip())
         except json.JSONDecodeError as exc:
             logger.warning("parse_extraction_response: Tier 1 matched but JSON invalid: %s", exc)
 
     # Tier 2
-    m = _FENCED_ANY_RE.search(raw)
-    if m:
+    block = _fenced_any(raw)
+    if block is not None:
         try:
-            result = json.loads(m.group(1).strip())
+            result = json.loads(block.strip())
             logger.warning("parse_extraction_response: used Tier 2 (any-fence).")
             return result
         except json.JSONDecodeError:

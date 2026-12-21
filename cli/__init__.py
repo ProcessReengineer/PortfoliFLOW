@@ -22,6 +22,10 @@ responsible for. Subcommands:
 - ``portfoliflow create-tenant`` — provision a new tenant
   idempotently: tenant + initial owner, then the per-tenant default
   seed (ADR-0064 §3).
+- ``portfoliflow import-existing-portfolio`` — import an existing
+  portfolio workbook (``--workbook``, the Excel import format) into an
+  existing tenant, acting as its owner; a second run re-imports the same
+  upload.
 - ``portfoliflow create-super-admin`` — create a super-admin user in
   the system tenant (ADR-0064 §3).
 - ``portfoliflow create-user`` — create a user in a target tenant
@@ -75,6 +79,7 @@ from cli.create_super_admin import create_super_admin_command
 from cli.create_tenant import create_tenant_command
 from cli.create_user import create_user_command
 from cli.directory import directory_refresh_command, directory_status_command
+from cli.import_existing_portfolio import import_existing_portfolio_command
 from cli.inspect_tenant import inspect_tenant_command
 from cli.irene_tick import irene_tick_command
 from cli.market_data_tick import market_data_tick_command
@@ -96,6 +101,7 @@ app.command(name="set-password")(set_password_command)
 app.command(name="reset-dev")(reset_dev_command)
 app.command(name="status")(status_command)
 app.command(name="create-tenant")(create_tenant_command)
+app.command(name="import-existing-portfolio")(import_existing_portfolio_command)
 app.command(name="create-super-admin")(create_super_admin_command)
 app.command(name="create-user")(create_user_command)
 app.command(name="create-platform-role")(create_platform_role_command)

@@ -36,8 +36,9 @@ issues that require an already-compromised operator account or host.
 
 ## Supported versions
 
-Until the first tagged release, only the `main` branch is supported. Fixes
-land on `main`; there are no backports.
+The latest release is supported — the commit the `stable` branch points at
+(see `CHANGELOG.md`). Fixes land on `main` and ship with the next release;
+there are no backports to earlier releases.
 
 ## Coordinated disclosure
 

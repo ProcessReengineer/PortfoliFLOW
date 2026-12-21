@@ -5,17 +5,23 @@ ADR-0124 §4; the ADR is the authority, this is the operating procedure.
 
 ## The ritual
 
-Cutting a release is one manual step. Everything else is CI.
+Cutting a release is one short manual sequence. Everything else is CI.
 
-1. Set `version = "<calver>"` in `pyproject.toml` — calver without a `v`
+1. In `CHANGELOG.md`, turn `## [Unreleased]` into `## [<calver>] — <date>`
+   and open a new, empty `## [Unreleased]` above it.
+2. Set `version = "<calver>"` in `pyproject.toml` — calver without a `v`
    prefix, e.g. `2026.09.0`.
-2. Commit that change.
-3. Create an annotated tag whose name is the identical string:
+3. Commit both changes together.
+4. Create an annotated tag whose name is the identical string:
    `git tag -a 2026.09.0 -m "2026.09.0"`.
-4. Push the tag: `git push origin 2026.09.0`.
+5. Push the tag: `git push origin 2026.09.0`.
 
 Nothing else is done by hand. In particular the `stable` branch is never
 advanced manually as part of a normal release.
+
+The changelog heading is the one step CI does not check. A hosted instance
+is upgraded separately, by the procedure in
+[`hosted-deployment.md`](hosted-deployment.md), section 13.
 
 ## What the tag triggers
 

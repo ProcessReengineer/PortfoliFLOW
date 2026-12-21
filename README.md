@@ -87,7 +87,7 @@ Open `.env` and set at least:
 | Key | What to put there |
 |---|---|
 | `POSTGRES_PASSWORD` | A password for the Postgres superuser (consumed by the container) |
-| `DATABASE_URL_SUPERUSER` | The same password inside the URL (used only by migrations, bootstrap and the CLI) |
+| `DATABASE_URL_SUPERUSER` | The same password inside the URL (used by migrations, bootstrap and the CLI; the web process uses it only while `DATABASE_URL_PLATFORM` is unset — see `.env.example`) |
 | `APP_DB_PASSWORD` and `DATABASE_URL` | Leave both as shipped for a local install, or set a password in `APP_DB_PASSWORD` and put the same one into `DATABASE_URL` — the container creates the app role with it on first start |
 | `POSTGRES_PORT` | Only if 5432 is taken on your machine; then change the port in both `DATABASE_URL*` too |
 | `OWNER_EMAIL` | Login e-mail of the first tenant owner |
@@ -115,7 +115,7 @@ read -rsp "Owner password: " OWNER_PASSWORD && echo
 echo -n "$OWNER_PASSWORD" | portfoliflow bootstrap --password-stdin
 ```
 
-The container binds to `127.0.0.1:5432` only (or `POSTGRES_PORT`), keeps its data in the named volume `portfoliflow_postgres_data`, and on **first start** creates the unprivileged `portfoliflow_app` role the application connects with. Migrations are forward-only: `upgrade head` brings any database — fresh or existing — to the current schema.
+The container binds to `127.0.0.1:5432` only (or `POSTGRES_PORT`), keeps its data in the named volume `portfoliflow_postgres_data`, and on **first start** creates the unprivileged `portfoliflow_app` role the application connects with. `upgrade head` brings any database — fresh or existing — to the current schema.
 
 ### Run
 
@@ -186,6 +186,7 @@ Two notes: the Reading Desk needs a PDF-capable model (Anthropic models are the 
 ## Documentation
 
 - **`docs/operator-handbook.md`** — tenant and user provisioning, credential vault custody, reaching tenants locally, troubleshooting.
+- **`docs/deploy/hosted-deployment.md`** — running an instance for other people on a server: Postgres, the web unit, Caddy, backups, monitoring, upgrades, adding a tenant.
 - **`docs/architecture.md`** — layering, the Section model, data flow, domain schema.
 - **`docs/glossary.md`** — the canonical project terms.
 - **`docs/testing.md`** — how the test suite is organised and run.

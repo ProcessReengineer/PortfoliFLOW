@@ -2,6 +2,9 @@
 
 - **Status:** Decisions of record (operator-decided 2026-09-08; B-D-23/B-D-24 and addenda 2026-09-10; B-D-25/B-D-26 and addenda 2026-09-11); *Proposed*
   items are marked as such
+- **Note (2026-12-21):** the run reports this record cites under
+  `docs/reports/` are no longer in the repository: since 2026-09-30 run
+  reports are kept outside it. The citations stay as written.
 - **Date:** 2026-09-08 · **Decider:** PortfoliFLOW project owner
 - **Seeded by:** Stage B handover from the Transactions (#061) track
   (Mission Control, 2026-09-08)

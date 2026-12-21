@@ -80,12 +80,18 @@ costs nothing (ADR-0117 §4).
 `portfoliflow irene-tick` is a **tenant-blind, one-shot** command. On each
 run it:
 
-1. reads AI credentials from `.env` (no key ⇒ it exits 0, a no-op);
-2. finds every tenant whose `irene_schedule.next_due_at <= now()` and is
+1. decides whether any AI credential can be reached: a key in `.env`, or a
+   configured credential vault, in which a tenant may hold its own key
+   (ADR-0112 §4b). With neither there is no beat: the run does step 2
+   only, if `DATABASE_URL_SUPERUSER` is set, and exits 0;
+2. checks that the database schema is at the head this release ships, and
+   wakes the waiting cases whose day has come (ADR-0138 §4);
+3. finds every tenant whose `irene_schedule.next_due_at <= now()` and is
    `enabled` (a cross-tenant read on the superuser engine);
-3. for each due tenant, claims the beat with a Postgres advisory lock,
-   runs one synthesis beat inside a tenant-scoped transaction, and
-   advances that tenant's `next_due_at` from its cadence.
+4. for each due tenant, claims the beat with a Postgres advisory lock,
+   resolves that tenant's credential and model, runs one synthesis beat
+   inside a tenant-scoped transaction, and advances that tenant's
+   `next_due_at` from its cadence.
 
 Per-tenant cadence lives in the database (`irene_schedule`), **not** in
 the timer. The timer is a dumb fixed interval; the domain decides who is
@@ -96,9 +102,9 @@ actually due.
 - `irene-tick.service` — a `Type=oneshot` unit that runs
   `portfoliflow irene-tick`.
 - `irene-tick.timer` — fires the service every 15 minutes
-  (`OnCalendar=*:0/15`). Fifteen minutes comfortably honours v0's finest
-  cadence (daily at a preferred hour) and a tick on an empty due-set is
-  near-free.
+  (`OnCalendar=*:0/15`). Fifteen minutes stays finer than the finest
+  cadence the Watch Desk offers (`hourly`, ADR-0119 §1), and a tick on an
+  empty due-set is near-free.
 
 ## Install (operator)
 
@@ -123,8 +129,12 @@ The tick reads the same `.env` the web app and bot read:
 
 - `DATABASE_URL_SUPERUSER` — required (the cross-tenant due read runs on
   the superuser engine).
-- `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL` — the LLM endpoint. With no
-  key the tick logs a warning and exits 0.
+- `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL` — the LLM endpoint at the
+  application scope, the last link of the credential chain: a key a tenant
+  stores under Admin → Providers & Credentials comes first (ADR-0112 §4b).
+- `CREDENTIAL_VAULT_MASTER_KEY` — needed to read those stored keys. With
+  neither an API key in `.env` nor a vault key the tick logs a warning and
+  runs no beat.
 - `IRENE_MODEL` — the synthesis model for Irene. Falls back to
   `SHIRLEY_MODEL`, then to a built-in default. Irene is deliberately not
   pinned to Shirley's model. (Also listed in `.env.example`.)
@@ -138,10 +148,11 @@ the embedding model **freezes existing open RSS buckets** (the bucket key
 hashes membership, not the vector, so a model change can neither re-form
 nor re-key a frozen `rss:cluster:*` subject). A tracked change to a
 versioned constant is auditable in a way a silent `.env` edit is not — so
-these live in code on purpose. The same holds for the deterministic urgency
-floors, caps, and band boundaries in `FloorConfig`. To recalibrate, edit
-`FloorConfig` and commit the change (a Watchlist edit surface for the
-thresholds is a planned v1 addition).
+these live in code on purpose. The deterministic urgency floors, caps and
+band boundaries are different since ADR-0116: `FloorConfig` holds their
+defaults, and a tenant's owner calibrates them on the Watch Desk (Watch
+points); the deviations are stored per tenant in `floor_calibration`,
+historised and audited. Four pinned invariants stay fixed in code.
 
 ## Exit codes
 

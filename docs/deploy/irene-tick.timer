@@ -13,13 +13,12 @@ Description=Fire the PortfoliFLOW Irene tick on a fixed interval
 # a DUMB fixed interval; per-tenant cadence lives in irene_schedule and is
 # honoured by find_due_tenants + compute_next_due_at, not by this timer.
 # The interval only needs to be fine enough to honour the FINEST cadence.
-# v0's finest cadence is "daily at a preferred hour", so a 15-minute tick
-# lands each tenant's beat within 15 minutes of its preferred hour — more
-# than precise enough for a daily rhythm. It is also cheap: a tick on an
-# empty due-set is a single indexed SELECT plus (for any due tenant) one
-# advisory-lock claim, so over-ticking costs almost nothing. If a future
-# cadence needs finer granularity (e.g. hourly), tighten this interval;
-# the domain logic does not change.
+# The finest cadence the Watch Desk offers is "hourly" (ADR-0119 §1), so a
+# 15-minute tick lands each tenant's beat within 15 minutes of its slot.
+# It is also cheap: a tick on an empty due-set is a single indexed SELECT
+# plus (for any due tenant) one advisory-lock claim, so over-ticking costs
+# almost nothing. If a finer cadence is offered one day, tighten this
+# interval; the domain logic does not change.
 OnCalendar=*:0/15
 
 # If the machine was asleep/off when a tick was due, run one catch-up tick

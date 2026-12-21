@@ -68,9 +68,10 @@ additionally runs on every push to `main` (`full-suite.yml`).
 
 Before pushing, the local pre-flight expectations are:
 
-- `ruff check .` passes (100-character line length, `py311` target),
-- `pytest` passes locally against a development database
-  (see `docs/testing.md`),
+- `ruff check .` and `ruff format --check .` pass (100-character line
+  length, `py311` target) and `pyright` reports no error,
+- `pytest` passes locally against the test container (`compose.test.yml`),
+  never the development database (see `docs/testing.md`),
 - new `.py` files carry the two-line SPDX header used across the codebase.
 
 ### House rules
@@ -84,8 +85,8 @@ ones contributors most often trip over:
   public APIs; all exceptions subclass `PortfoliFlowError`.
 - `services/analytics/` is pure: no database access and no web-framework
   or other presentation coupling. This is enforced by a regression test.
-- Adding a module must touch at most three lines in existing files
-  (ADR-0016).
+- Adding a module touches as few existing lines as possible, at the known
+  registration points (ADR-0016; `AGENTS.md`, "Adding a module or a view").
 - Conventional Commits (`feat(scope): …`, `fix(scope): …`, `docs(scope): …`).
 
 ## Shell scripts

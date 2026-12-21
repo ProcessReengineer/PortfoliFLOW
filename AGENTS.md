@@ -161,7 +161,8 @@ If a task asks you to break one of these rules, stop and say why.
 - A committed migration is not edited; a change is a new migration.
 - Never take the current head from a document. Ask the tree:
   `.venv/bin/alembic -c db/alembic.ini heads`. If the task names a revision
-  number, confirm it is free before using it.
+  number, confirm it is free before using it. `b035` is not free: it is
+  reserved for the provider channel's `engagements` table (ADR-0129).
 
 ## UI rules
 
@@ -229,8 +230,8 @@ If a task asks you to break one of these rules, stop and say why.
 - Repository and route tests run against the Primary Tenant by default;
   cross-tenant tests use a second tenant explicitly
   (`tests/repositories/conftest.py`, `tests/web/conftest.py`).
-- Run the full suite (about 40 minutes on the test container, two hours forty on
-  the development database) only when the task asks for it.
+- Run the full suite (about an hour on the test container) only when the
+  task asks for it.
   Procedure and tiers: `docs/testing.md`.
 
 ## Working protocol

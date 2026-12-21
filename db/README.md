@@ -211,6 +211,10 @@ refuse to run and name the command above; see the operator handbook, §6b.
 Phase 1 forbids forward-only migrations (per ADR-0034 §5). Every
 migration ships with a working `downgrade()`.
 
+Revision `b035` is not in the tree: the number is reserved for the
+`engagements` table of the provider channel (ADR-0129), so the sequence
+runs `b034` → `b036`. Do not use it for anything else.
+
 ## Resetting the development database
 
 For a clean slate without losing schema state:

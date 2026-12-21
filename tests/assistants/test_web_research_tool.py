@@ -150,6 +150,42 @@ class TestGatingWithFreshRegistry:
             assert "locked" in refusal.lower()
             assert "ADR-0022" in refusal
 
+    def test_a_service_that_cannot_be_built_names_the_type_only(self) -> None:
+        """The construction failure's text stays out of the answer (D-HS-4-11)."""
+        reg = self._make_registry()
+
+        with patch(
+            "services.tools.web_research_tool.WebResearchService",
+            side_effect=RuntimeError("cannot read /srv/portfoliflow/config/web_research.yaml"),
+        ):
+            reg.begin_turn()
+            result = reg.execute_tool("web_research", {"query": "ECB"})
+
+        assert result.startswith("<external_content ")
+        assert "web_research is unavailable: RuntimeError. Check that" in result
+        assert "/srv/portfoliflow" not in result
+
+    def test_a_query_with_an_apostrophe_stays_inside_the_source_attribute(self) -> None:
+        """``repr`` quotes such a query with ``"``; the wrapper escapes it (D-HS-4-12)."""
+        reg = self._make_registry()
+
+        fake_service = MagicMock()
+        fake_service.research.return_value = []
+
+        with patch(
+            "services.tools.web_research_tool.WebResearchService",
+            return_value=fake_service,
+        ):
+            reg.begin_turn()
+            result = reg.execute_tool("web_research", {"query": "ECB's rates"})
+
+        first = result.split("\n", 1)[0]
+        assert first.startswith(
+            '<external_content source="tool:web_research (query=&quot;ECB\'s rates&quot;)" '
+            'fetched_at="'
+        )
+        assert first.count('"') == 6
+
 
 # ---------------------------------------------------------------------------
 # Per-call LLM resolution (ADR-0132)

@@ -81,6 +81,23 @@ to ``"tool:<tool_name>"`` and ``fetched_at`` defaulting to the current UTC
 time; the fallback is logged at WARNING so mis-shaped tool envelopes do not
 pass silently.
 
+The wrapper keeps its own delimiters unambiguous (D-HS-4-12). In the body,
+every ``<`` that opens or closes an ``external_content`` tag, in any case,
+gets a space after it, so that text from outside can neither end the block
+early nor open a second one. In ``source`` and ``fetched_at``, runs of
+whitespace collapse to one space and ``"``, ``<`` and ``>`` are written as
+``&quot;``, ``&lt;`` and ``&gt;``; ``&`` stays, so that a URL reads as it was.
+The format of the block is ADR-0022's and does not change.
+
+A tool that raises
+------------------
+
+:meth:`execute_tool` answers ``Tool '<name>' failed: <type>``. The model gets
+the exception's type and nothing of its text, which can carry a path, a
+statement or a stored value; the text goes to the log with the traceback
+(D-HS-4-11). The answer is not wrapped and locks nothing: nothing the tool
+fetched is in it.
+
 See ADR-0022 (``docs/adr/0022-tool-trust-classes-and-gating-policy.md``) for
 the decision record and rationale.
 """
@@ -89,6 +106,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Any
 from collections.abc import Callable
@@ -108,6 +126,25 @@ _LOCKED_AFTER_UNTRUSTED_FETCH: frozenset[ToolClass] = frozenset(
     {ToolClass.WRITE_INTERNAL, ToolClass.EXTERNAL_EFFECT}
 )
 
+#: ``<``, an optional ``/`` and optional whitespace before ``external_content``,
+#: in any case: the wrapper's own delimiter. The pattern of the reading tools'
+#: ``_DELIMITER`` (``services/tools/reading_tools.py``, D-RD-3-5).
+_DELIMITER = re.compile(r"<(?=/?\s*external_content)", re.IGNORECASE)
+
+#: What an attribute value must not carry: the quote that ends it and the
+#: brackets of a tag. ``&`` is left alone so that a URL reads as it was.
+_ATTRIBUTE_ESCAPES = str.maketrans({'"': "&quot;", "<": "&lt;", ">": "&gt;"})
+
+
+def _inert_body(body: str) -> str:
+    """Break the wrapper's delimiter in ``body``: a space after each such ``<``."""
+    return _DELIMITER.sub("< ", body)
+
+
+def _attribute(value: str) -> str:
+    """``value`` on one line, with ``"``, ``<`` and ``>`` escaped."""
+    return " ".join(value.split()).translate(_ATTRIBUTE_ESCAPES)
+
 
 def _wrap_untrusted(tool_name: str, raw_result: str) -> str:
     """Wrap a tool's raw result in ``<external_content>`` delimiters (ADR-0022).
@@ -116,7 +153,13 @@ def _wrap_untrusted(tool_name: str, raw_result: str) -> str:
     and ``body`` keys, those values are used for the wrapper attributes and
     body. Otherwise the raw string is treated as the body, ``source`` defaults
     to ``tool:<tool_name>``, ``fetched_at`` defaults to ``datetime.now(UTC)``,
-    and a WARNING is logged so malformed envelopes don't pass unnoticed.
+    and a WARNING is logged so malformed envelopes don't pass unnoticed. A
+    ``source`` or ``fetched_at`` that is empty or only whitespace counts as
+    not given.
+
+    Whatever the values are, exactly one block comes back (D-HS-4-12): the
+    body passes :func:`_inert_body` and both attributes pass
+    :func:`_attribute`.
 
     Args:
         tool_name: The registered tool name (used only for the fallback
@@ -138,10 +181,10 @@ def _wrap_untrusted(tool_name: str, raw_result: str) -> str:
         body_val = parsed.get("body", "")
         body = body_val if isinstance(body_val, str) else json.dumps(body_val)
         src = parsed.get("source")
-        if isinstance(src, str) and src:
+        if isinstance(src, str) and src.strip():
             source = src
         ts = parsed.get("fetched_at")
-        if isinstance(ts, str) and ts:
+        if isinstance(ts, str) and ts.strip():
             fetched_at = ts
     else:
         logger.warning(
@@ -153,8 +196,9 @@ def _wrap_untrusted(tool_name: str, raw_result: str) -> str:
         )
 
     return (
-        f'<external_content source="{source}" fetched_at="{fetched_at}" '
-        f'trust="untrusted">\n{body}\n</external_content>'
+        f'<external_content source="{_attribute(source)}" '
+        f'fetched_at="{_attribute(fetched_at)}" '
+        f'trust="untrusted">\n{_inert_body(body)}\n</external_content>'
     )
 
 
@@ -366,7 +410,9 @@ class ToolRegistry:
         """Execute a registered tool with the given arguments.
 
         Tool failures are caught and returned as error strings — they never
-        crash the tool-execution loop. The gating state is read from the turn
+        crash the tool-execution loop. The string names the exception's type
+        and nothing of its text, which goes to the log with the traceback
+        (D-HS-4-11). The gating state is read from the turn
         state bound in the calling context (ADR-0144 §5). Inside an open turn,
         if the turn's tool allowlist does not name the tool (ADR-0137 §3.1),
         or the tool's class is currently locked by per-turn gating (ADR-0022),
@@ -436,9 +482,10 @@ class ToolRegistry:
             result = tool["function"](**arguments)
             logger.debug("Tool '%s' executed successfully.", name)
         except Exception as exc:  # noqa: BLE001 — deliberate broad catch
-            error_msg = f"Tool '{name}' failed: {type(exc).__name__}: {exc}"
-            logger.error(error_msg, exc_info=True)
-            return error_msg
+            # The model gets the type only; the text goes to the log (D-HS-4-11).
+            kind = type(exc).__name__
+            logger.error("Tool '%s' failed: %s: %s", name, kind, exc, exc_info=True)
+            return f"Tool '{name}' failed: {kind}"
 
         # Successful execution of an untrusted fetch locks the dangerous
         # classes for the remainder of this turn (ADR-0022). Outside an

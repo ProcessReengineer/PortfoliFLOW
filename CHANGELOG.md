@@ -21,6 +21,8 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
   handbook, §6b.
 - `GET /health` reports `schema` (`ok`, `ahead` or `unknown`) and
   `schema_head` next to `schema_revision`.
+- `GET /health` reports `readings_in_flight`: the number of Reading Desk
+  runs the process is reading at that moment (roadmap #098).
 - **Platform database role** (ADR-0143, roadmap #025). The web process
   reaches its cross-tenant paths — login audit, session resolve, subdomain
   lookup, Telegram token scan, tick scheduler, super-admin surface — as the
@@ -98,6 +100,38 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
 - Outside a turn, the tool registry runs read tools only: a write or effect
   tool called with no turn in progress is refused (ADR-0144 §6). Shirley's
   turns are not affected.
+- **Stopping `portfoliflow-web`** (roadmap #098): a stop no longer cuts a
+  Reading Desk run off. Open connections get 10 seconds to end; then a run
+  in flight finishes the file it is reading, starts no further file and
+  writes the readings of the files that were read. The process waits up to
+  90 seconds for that. A file that takes longer is lost together with the
+  files of the same run that were already read, and the log names each such
+  run in one WARNING. Until now a stop cut every run in flight off and
+  nothing of it was written.
+- **Upgrading a hosted instance:** install the web unit again
+  (`docs/deploy/hosted/portfoliflow-web.service`) and run
+  `systemctl daemon-reload` before the start: its stop timeout rises from
+  90 to 150 seconds. With the old unit systemd kills a long reading at 90
+  seconds. See the hosted deployment guide, section 13.
+- **Shirley's reading tools** (roadmap #098): a reading tool that fails
+  answers one calm line that names the kind of failure and tells Shirley
+  not to guess what a reading contains; the detail goes to the log. Like
+  any read of readings it locks adding to a case for the rest of the turn.
+- **Retention** (roadmap #098): a run removes only what its preview showed.
+  When the readings it would remove have changed since the preview —
+  another count or another cutoff date — nothing is removed, and the page
+  shows the preview again with "The preview is out of date. Check it again
+  before you confirm."
+- **Tool registry** (ADR-0022): a tool that fails hands Shirley the kind of
+  failure only — `Tool '<name>' failed: <type>`. The failure's text, which
+  can carry a path or a stored value, goes to the log with the traceback;
+  until now it reached the model. `web_research` does the same when its
+  service cannot be built.
+- **Tool registry** (ADR-0022): content marked as untrusted can no longer
+  end its own block. Inside the block, a `<` that opens or closes an
+  `external_content` tag gets a space after it; in the block's `source` and
+  `fetched_at`, a `"`, `<` or `>` is written as `&quot;`, `&lt;` or `&gt;`.
+  The format of the block does not change.
 
 ### Removed
 
@@ -112,6 +146,18 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
   registry no longer carries a turn's gating state, and
   `services/tools/_tool_context.py` no longer holds the tool context and the
   data cache as module state; all three live in the turn's own state.
+
+### Fixed
+
+- **Reading Desk** (roadmap #098): a finding whose key is empty or only
+  whitespace is refused when a reading is written. Readings written earlier
+  are not changed; a finding with a blank key still offers no Keep.
+- **Reading Desk** (roadmap #098): the search for a fenced JSON block in a
+  model's answer runs in linear time. A crafted answer could hold a worker
+  for tens of seconds.
+- Comments and docstrings that still named the Report Scraper Section or
+  the superuser engine where the Reading Desk or the privileged engine is
+  meant.
 
 ## [2026.11.1] — 2026-11-30
 

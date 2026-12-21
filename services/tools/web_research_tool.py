@@ -123,7 +123,7 @@ def web_research(query: str, max_articles: int = _DEFAULT_MAX_ARTICLES) -> str:
         return _envelope(
             source=f"tool:web_research (query={query!r})",
             body=(
-                f"web_research is unavailable: {type(exc).__name__}: {exc}. "
+                f"web_research is unavailable: {type(exc).__name__}. "
                 "Check that config/web_research.yaml exists and is valid."
             ),
         )

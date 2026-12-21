@@ -264,7 +264,7 @@ async def test_C_09_tool_failure_returned_as_error_string_not_event(
     body = json.loads(posts[1].content)
     tool_msgs = [m for m in body["messages"] if m["role"] == "tool"]
     assert len(tool_msgs) == 1
-    assert "kaboom" in tool_msgs[0]["content"]
+    assert "kaboom" not in tool_msgs[0]["content"]
     assert "RuntimeError" in tool_msgs[0]["content"]
 
 

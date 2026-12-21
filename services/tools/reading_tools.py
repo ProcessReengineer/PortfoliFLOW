@@ -42,12 +42,13 @@ normally, the registry wraps the answer as untrusted and locks ``case_add``
 for the rest of the turn like any other read (ADR-0022): a failed read
 locks adding to a case too, which is accepted.
 
-The registry writes the body between its delimiters without escaping it.
-So every string taken from a reading (and an investment's or a user's name)
-passes :func:`_inert`, which breaks the registry's own delimiter wherever it
-appears, and single-line fields are collapsed to one line so a value cannot
-forge a line of the listing. A tombstone is never shown: an unknown number
-and a removed reading answer the same line (D-RD-3-1).
+The registry breaks its own delimiter in the body it wraps (D-HS-4-12). The
+tools do not rely on that: every string taken from a reading (and an
+investment's or a user's name) passes :func:`_inert` first, which breaks that
+delimiter wherever it appears, and single-line fields are collapsed to one
+line so a value cannot forge a line of the listing. A tombstone is never
+shown: an unknown number and a removed reading answer the same line
+(D-RD-3-1).
 
 The descriptions carry the behaviour: ``prompts/Soul_Shirley.md`` is
 byte-identical (the Soul-hash rule).

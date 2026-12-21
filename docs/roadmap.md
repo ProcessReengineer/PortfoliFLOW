@@ -2,7 +2,7 @@
 
 **Status:** feature-complete since 2026-09-29 — refinement of the existing Areas;
 no new Areas and no wholly new functional areas.
-**Last updated:** 2026-12-18
+**Last updated:** 2026-12-21
 **Owner:** Soenke (ProcessReengineer)
 
 This is the steering document for PortfoliFLOW: what is being worked on, what
@@ -15,7 +15,7 @@ against, and what has shipped. It records no history — that lives in git and i
 **How to read it.**
 
 - Items carry a flat running number (`#001`, `#002`, …) that never encodes the
-  bucket and is never reused. **Next free ID: `#101`.**
+  bucket and is never reused. **Next free ID: `#102`.**
 - An ID sits in exactly one bucket. An item that shipped in part stays where its
   remaining scope is, and its block says what shipped; the Shipped record lists
   items with nothing left. Where a finished item left a separate remainder,
@@ -143,7 +143,7 @@ against, and what has shipped. It records no history — that lives in git and i
 | 8 | #001 | Portfolio Review PDF export and detail areas | ADR-0073 §5, ADR-0020 |
 | 9 | #063 | Market-data trading-hours awareness | ADR-0125 |
 | 10 | #042 | Live FX-rate supply | ADR-0099 §5, ADR-0091 |
-| 11 | #098 | Reading Desk hardening | ADR-0139 |
+| 11 | #101 | Reading Desk: write each reading as its file completes | ADR-0139 |
 | 12 | #025 | Hosted deployment (Hetzner) | ADR-0143 |
 | 13 | #036 | Bloomberg live smoke | ADR-0090 – ADR-0093, ADR-0096 |
 | 14 | #007 | Investment sub-class field | — |
@@ -262,23 +262,17 @@ against, and what has shipped. It records no history — that lives in git and i
 - **ADR:** ADR-0099 §5, ADR-0091, ADR-0092. **Depends on:** #036. #079 is the
   read-tool sibling.
 
-### #098 — Reading Desk hardening
+### #101 — Reading Desk: write each reading as its file completes
 
-- **Purpose:** the limits and follow-ups the Reading Desk build (#095)
-  recorded and did not build; of that list only the extraction call's
-  automatic retry was dealt with in v1.
-- **Remaining:** the structure of the bank-detail filter and the limits its
-  module documents — it is best effort, not a guarantee; linear-time
-  patterns for the fenced-JSON search in `services/scraper/json_parser.py`;
-  the lifespan awaits `app.state.scraper_workers` at shutdown, so that a run
-  in flight is not cut off, which matters on a hosted instance (#025); the
-  retention race — `run_purge` takes the confirmed count and cutoff; a catch
-  around the three workflows in `services/tools/reading_tools.py`, so that a
-  failure is wrapped and locks the turn; hygiene, the stale comments that
-  still describe the Report Scraper Section among it. Candidate: one retry
-  of the extraction call before a response arrives, if real use shows
-  transient failures.
-- **ADR:** ADR-0139 §4, §5, §8. **Depends on:** #095 (shipped).
+- **Purpose:** the readings of a run are written when the whole run returns
+  (RD-D-23). A stop of the process waits up to 90 seconds for a run in
+  flight (#098); a run that outlasts the wait, or a crash, loses every file
+  the run had already read, though each of them was paid for.
+- **Remaining:** write a reading when its file completes, so that a stop or
+  a crash loses at most the file in flight; what a run written in part means
+  for the run's stream and for dedup. Changes RD-D-23 and needs a decision
+  of record for it.
+- **ADR:** ADR-0139 §5. **Depends on:** #098 (shipped).
 
 ### #025 — Hosted deployment (Hetzner)
 
@@ -618,6 +612,31 @@ other host there. Extend the reserved list beyond `admin`, `www` and `api`
 (mail, status, docs and the like), or make it configurable, before people
 other than the owner choose tenant names.
 
+**Reading Desk hardening: what stays (from #098).** The bank-detail filter
+is best effort and stays so: its module documents what it does not catch,
+and that is a recorded limit, not a guarantee. One retry of the extraction
+call before a response arrives is not built; it is taken up if real use
+shows transient failures.
+
+**Reading Desk stream: late disconnect (from #071).** A typed chat turn
+gives up its place as soon as its tab is closed; the Reading Desk's run
+stream can see a closed tab up to about 15 seconds late (ASGI spec 2.4),
+and a run may start one further file in that time. What was read is written
+either way (RD-D-23). The chat's watcher is interwoven with its own stream
+and cannot be reused as it is.
+
+**One helper for visible text in web tests (from #098).** `cs_text` in
+`tests/web/conftest.py` puts a space where a tag was, so a word with inline
+markup comes apart, and `tests/web/test_reading_desk_routes.py` and
+`tests/web/test_cases_area.py` each carry a local helper for inline text.
+One shared helper would replace both; the file is shared ground, so the
+change needs one full run of the fast tier.
+
+**`JsonParseError` in the exception hierarchy (from #098).**
+`JsonParseError` in `services/scraper/json_parser.py` derives from
+`Exception`, not from `PortfoliFlowError` (ADR-0044). The Reading Desk's
+extraction service and the web research service catch it.
+
 **#092 — Fee terms and fee drag.** Fee terms on the investment (management fee
 basis and rate, carry, hurdle, catch-up) and a fee-drag comparison across
 funds of one manager or vintage; the question behind every re-up that the
@@ -703,6 +722,7 @@ testing shows the need.
 | #072 | Tenant and credential resolution in the bot and the AI core | 2026-12-06 | ADR-0142 |
 | #078 | Cases rework: the working file | 2026-11-18 | ADR-0138 |
 | #095 | Reading Desk v1 | 2026-11-30 | ADR-0139 – ADR-0141 |
+| #098 | Reading Desk hardening | 2026-12-21 | ADR-0139 |
 | #099 | Start-up check that the schema is at head | 2026-12-06 | — |
 
 ---

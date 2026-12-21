@@ -139,9 +139,9 @@ async def discover_bot_tokens(
     """Return every bot token that should get a dispatcher.
 
     Args:
-        engine: A superuser :class:`~sqlalchemy.ext.asyncio.AsyncEngine`
+        engine: A privileged :class:`~sqlalchemy.ext.asyncio.AsyncEngine`
             (RLS-bypassing, per the module docstring). Pass ``None``-free:
-            callers with no superuser URL skip discovery entirely rather
+            callers with no privileged URL skip discovery entirely rather
             than passing a placeholder.
         env_token: ``TELEGRAM_BOT_TOKEN`` from the environment. Empty when
             the deployment has moved fully to per-tenant tokens.

@@ -96,7 +96,7 @@ class BotSettings:
             **not** resolve its own tenant from this URL — the ``tenants``
             table is unreadable without a tenant context and the app role
             has no RLS-bypass; the web lifespan resolves the tenant via the
-            superuser/audit engine and injects it (ADR-0063).
+            privileged engine and injects it (ADR-0063, ADR-0143).
         tenant_subdomain: Subdomain the web lifespan resolves to the tenant
             the **environment token** is bound to. Defaults to
             ``"minathena-capital"``. **Deprecated transition config** since

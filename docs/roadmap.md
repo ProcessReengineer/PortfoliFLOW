@@ -287,7 +287,12 @@ against, and what has shipped. It records no history — that lives in git and i
   and the `portfoliflow-admin` wrapper, a Caddy site block with named tenant
   hosts (tenant routing is by subdomain), a fail2ban jail for failed logins,
   encrypted backups with a restore check, and a health monitor. CI runs the
-  fast tier on Python 3.14 as well.
+  fast tier on Python 3.14 as well. Test tenants (HS-5):
+  `portfoliflow import-existing-portfolio` imports a workbook into a
+  tenant as its owner, through the import the web route uses
+  (`services/workbook_import.py`); the guide's "Adding a tenant" is one
+  checklist from the choice of subdomain to the login, and the handbook
+  carries the first-steps text for a tester (§3a).
 - **Remaining:** the first walk of the guide on the server (bring-up, restore,
   monitor, upgrade rehearsal); then automatic deployment (CD), an application
   container, on-demand TLS or a wildcard certificate, and narrow grants for
@@ -636,6 +641,33 @@ change needs one full run of the fast tier.
 `JsonParseError` in `services/scraper/json_parser.py` derives from
 `Exception`, not from `PortfoliFlowError` (ADR-0044). The Reading Desk's
 extraction service and the web research service catch it.
+
+**Exception text inside tool bodies (from #098).** The registry no longer
+puts a tool's exception text into the answer the model reads (D-HS-4-11),
+but five tool bodies still do it themselves:
+`services/tools/analysis_tools.py`, two places in
+`services/tools/chart_tools.py`, and — lower risk, the model's own rejected
+date argument — one more in `chart_tools.py` and one in
+`services/tools/datastore_tools.py`. Changing them changes strings the
+model sees in five tools; search the tests for the flowing text first.
+
+**"Superuser" names in the Telegram bot (from #098).** `bot/telegram_bot.py`
+logs "no superuser URL was injected", and its `superuser_url` /
+`_bot_superuser_url` names are older than ADR-0143 clause 2, which made the
+platform role the bot's cross-tenant connection. A candidate for the
+post-release clean-up prompt.
+
+**Changing one's own password (from #025).** An owner can reset their own
+password in the user list (ADR-0121 §4.5), without entering the current
+one; a member cannot change theirs at all. A signed-in user's own
+"change password" — current password, the existing password policy, the
+sessions handled as the reset handles them — is the missing piece once
+people other than test-account owners sign in.
+
+**Deleting a tenant's data (from #025).** A test account ends with the
+tenant deactivated; its data stays in the database and in the backups.
+An operation that removes a tenant's data needs its own decision on audit
+rows, backups and the system tenant's records.
 
 **#092 — Fee terms and fee drag.** Fee terms on the investment (management fee
 basis and rate, carry, hurdle, catch-up) and a fee-drag comparison across

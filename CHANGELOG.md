@@ -53,6 +53,16 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
   process: 1 to 16, default 4, refused at start-up outside that range. `1`
   runs every turn one after the other, as before. One INFO line per start
   names the value.
+- `portfoliflow import-existing-portfolio --subdomain <x> --workbook <path>`
+  imports a portfolio workbook into an existing tenant, acting as its owner
+  (`--owner-email` when the tenant has several), through the same import as
+  the web *Upload and Import* action, then installs the default watchpoints
+  the book makes derivable (roadmap #025). It runs the start-up schema
+  check first, writes no file, and a second run re-imports the same upload
+  and leaves the book as it was. With it, a test tenant on a hosted
+  instance gets the example portfolio in one command; the hosted guide's
+  "Adding a tenant" is now one checklist, and the operator handbook has a
+  first-steps text for testers (§3a).
 
 ### Changed
 

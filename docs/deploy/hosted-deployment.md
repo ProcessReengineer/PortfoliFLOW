@@ -506,19 +506,85 @@ hosted instance is not a supported operator procedure.
 
 ## 14. Adding a tenant
 
-```bash
-read -rs TENANT_PW && printf '%s\n' "$TENANT_PW" | \
-  sudo portfoliflow-admin portfoliflow create-tenant --name "Example Capital" \
-       --subdomain example-capital --owner-email owner@example-capital.test --owner-password-stdin
-unset TENANT_PW
-```
+A tenant someone can sign in to and find a book in takes these steps, in
+this order. Steps 2 and 5 happen outside this server's checkout: at the DNS
+provider and in the server's Caddyfile.
 
-Add `example-capital.example.com` to the host list of the Caddy site block
-and `sudo systemctl reload caddy`. The tenant's owner then stores the
-tenant's own OpenRouter key under Admin → Providers & Credentials.
+1. **Choose the subdomain.** It becomes the host
+   `<subdomain>.example.com`. Tenant subdomains share one namespace with
+   every other host under the domain: the application reserves only
+   `admin`, `www` and `api`, so do not choose a name that is, or may become,
+   a real host (`mail`, `status`, `docs`, `app` and the like). Rules:
+   `^[a-z][a-z0-9-]*$`, 3–63 characters.
 
-Tenant subdomains share one namespace with every other host under the
-domain; `admin`, `www` and `api` are reserved by the application.
+2. **DNS.** With a wildcard record `*.example.com` there is nothing to do.
+   Without one, add an `A` (and, if the server has IPv6, an `AAAA`) record
+   for the new host and wait until it resolves:
+
+   ```bash
+   dig +short example-capital.example.com
+   ```
+
+3. **Create the tenant** with its owner. The password travels on standard
+   input:
+
+   ```bash
+   read -rs TENANT_PW && printf '%s\n' "$TENANT_PW" | \
+     sudo portfoliflow-admin portfoliflow create-tenant --name "Example Capital" \
+          --subdomain example-capital --owner-email owner@example-capital.test --owner-password-stdin
+   unset TENANT_PW
+   ```
+
+4. **Import its portfolio.** For a test account, that is the synthetic
+   example portfolio the checkout ships:
+
+   ```bash
+   sudo portfoliflow-admin portfoliflow import-existing-portfolio \
+        --subdomain example-capital \
+        --workbook sample_data/PortfoliFLOW_example_portfolio.xlsx
+   ```
+
+   The command acts as the tenant's owner. A tenant with several owners
+   needs `--owner-email`. The relative path resolves against the checkout,
+   because the wrapper runs from it. The import of the full example workbook
+   takes minutes. Exit codes: `2` for a refusal or a configuration problem,
+   `3` for a workbook that cannot be imported (nothing of it is written),
+   `1` for anything else. A second run recognises the workbook by its hash,
+   imports it again and leaves the book as it was. That is also how to
+   finish a run that broke off.
+
+   To import another workbook, copy it under the data directory first and
+   give its absolute path. The wrapper hides `/home` from the command
+   (`ProtectHome=yes`):
+
+   ```bash
+   sudo install -m 0600 -o root -g root book.xlsx /var/lib/portfoliflow/book.xlsx
+   ```
+
+5. **Caddy.** Add `example-capital.example.com` to the host list of the
+   Caddy site block, then:
+
+   ```bash
+   sudo caddy validate --config /etc/caddy/Caddyfile
+   sudo systemctl reload caddy
+   ```
+
+   On the reload Caddy obtains the new host's certificate over HTTP-01
+   (§2), which is why the name has to resolve first.
+
+6. **Check the login.** Open `https://example-capital.example.com`, sign in
+   as the owner, and see the imported positions.
+
+7. **Hand the account over.** Pass the first password on a second channel,
+   together with the first-steps text in the operator handbook (§3a). The
+   owner stores the tenant's own OpenRouter key under Admin → Providers &
+   Credentials; the instance has no shared key.
+
+**Ending a test account.** Deactivate the tenant on the super-admin surface
+(`admin.example.com`); its users can no longer sign in. Remove its host
+from the Caddy site block and reload Caddy. The tenant's data stays in the
+database and in the backups: there is no operation that deletes a tenant's
+data.
 
 ## 15. Things to know
 

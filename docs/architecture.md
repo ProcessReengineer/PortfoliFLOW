@@ -186,6 +186,7 @@ The operator CLI — `portfoliflow ...` — for deployment and maintenance tasks
 | `portfoliflow reset-dev --confirm` | Destructive, dev-only: truncate every domain table, re-bootstrap the sentinel and re-run the full bootstrap seed pipeline (seed parity with `bootstrap`). Schema state (`alembic_version`) is preserved. |
 | `portfoliflow status` | Non-destructive diagnostic snapshot: schema head, sentinel state, user count, AI configuration. |
 | `portfoliflow create-tenant` | Provision a new tenant with its owner and the per-tenant default seed; one implementation shared with the super-admin route (ADR-0064 §3, ADR-0077). |
+| `portfoliflow import-existing-portfolio` | Import a portfolio workbook into an existing tenant as its owner; the same import as the web *Upload and Import* action (`services/workbook_import.py`), then the default watchpoint seed. |
 | `portfoliflow create-super-admin` | Create a platform super-admin (ADR-0064 §3). |
 | `portfoliflow create-user` | Create a user in a given tenant through the same validation and audit path as the web admin surface (ADR-0064 §3). |
 | `portfoliflow inspect-tenant` | Read-only emergency diagnostic of one tenant's data; a mandatory `--reason`, audited on the platform and the tenant side (ADR-0064 §3). |

@@ -137,11 +137,54 @@ quickest route for local dev: add the subdomain to `/etc/hosts`
 then open `http://demo.localhost:8000` and sign in as
 `owner@demo.example`.
 
-**Step 4 — Load synthetic data.** Sign in as the demo owner and use the
-web **Upload and Import** action with the synthetic example workbook
-shipped in the repository, `sample_data/PortfoliFLOW_example_portfolio.xlsx`.
-RLS keeps this data isolated from every other tenant. Use synthetic data
-only — never real LP data.
+**Step 4 — Load synthetic data.** Import the synthetic example workbook
+shipped in the repository into the tenant, acting as its owner (§4,
+`import-existing-portfolio`):
+
+```bash
+portfoliflow import-existing-portfolio --subdomain demo \
+    --workbook sample_data/PortfoliFLOW_example_portfolio.xlsx
+```
+
+Signed in as the demo owner, the web **Upload and Import** action does the
+same through the same import. RLS keeps this data isolated from every other
+tenant. Use synthetic data only — never real LP data.
+
+On a hosted instance the same steps run through `portfoliflow-admin`; the
+hosted deployment guide, §14, has them as one checklist that ends with a
+login on the new host.
+
+## 3a. First steps with a test account
+
+The text below is meant to be sent to a person who receives a test
+account on a hosted instance, together with the two sample documents.
+Replace the angle brackets.
+
+> **Your PortfoliFLOW test account**
+>
+> - **Your tenant.** You are the owner of your own tenant at
+>   `https://<subdomain>.<domain>`. It is separated from every other
+>   tenant on the instance. Your first password reaches you separately.
+> - **Change your password.** Open Admin → Users, reset the password in
+>   your own row, then sign in again with the new one. Resetting it
+>   signs you out everywhere.
+> - **What is there already.** Your tenant holds a synthetic example
+>   portfolio: listed and private-markets positions, cash, NAVs, cash
+>   flows, benchmarks, FX rates and investment limits. Everything that
+>   shows and analyses the book works right away.
+> - **What needs your own key.** Shirley (the assistant), Irene's daily
+>   briefing on the Watch Desk, and the Reading Desk call a language
+>   model. Store your own OpenRouter key under Admin → Providers &
+>   Credentials; the calls are billed to that key. Until then these parts
+>   stay quiet.
+> - **Try the Reading Desk** with the two synthetic sample documents that
+>   come with this text: a quarterly report
+>   (`UnicornVentures_FundII_Q4_2025.pdf`) and a pitch deck
+>   (`UnicornVentures_FundIII_PitchDeck.pdf`).
+> - **This is a test instance.** Upload no confidential or personal
+>   data. When the test ends, the account is deactivated.
+
+The two documents are in the repository under `sample_data/`.
 
 ---
 
@@ -196,6 +239,29 @@ Idempotent on subdomain.
 
 Exit codes: `2` validation error (bad/reserved/taken subdomain, bad
 email, missing password), `3` other operational failure.
+
+### `import-existing-portfolio`
+
+Import an existing portfolio — an Excel workbook in the import format —
+into an existing tenant, acting as its owner: the same import as the web
+**Upload and Import** action. Runs the start-up schema check first (§6b).
+After the import it installs any default watchpoints the new book makes
+derivable, as `seed-watchpoints` does.
+
+| Option | Notes |
+|---|---|
+| `--subdomain` | Required. The tenant; not the system tenant `admin`, not a deactivated tenant. |
+| `--workbook` | Required. Path to the workbook; for a demo or test tenant `sample_data/PortfoliFLOW_example_portfolio.xlsx`. |
+| `--owner-email` | Optional. The active owner to act as; required when the tenant has more than one. |
+
+A second run recognises the workbook by its hash, imports the same upload
+again and leaves the book as it was. Row-level import errors are listed
+(at most 20) and do not fail the run.
+
+Exit codes: `2` refusal or configuration error (no such tenant, system or
+deactivated tenant, no single active owner, missing workbook, schema behind
+the release), `3` the workbook cannot be parsed or imported (nothing of it
+is written), `1` other failure.
 
 ### `create-user`
 
@@ -602,6 +668,7 @@ starting anything.
 | Browser shows 404 at `…​.localhost:8000` | Subdomain not in `/etc/hosts`, tenant inactive, or wrong subdomain | Add the `/etc/hosts` entry; confirm the tenant with `inspect-tenant`; check `is_active` |
 | `localhost:8000` shows the wrong/no tenant | No `LOCAL_DEV_TENANT_SUBDOMAIN`, or stale value | Set it and restart, or switch to the `.localhost` host (Option A) |
 | Seeds missing after `create-tenant` | The post-creation seed step failed (the tenant itself still committed) | Re-run the seed installer or fill defaults via the SAA UI; check the warning in the CLI log |
+| `import-existing-portfolio` exits 2 with "workbook not found" under `portfoliflow-admin` | The workbook is under `/home`, which the wrapper hides, or the relative path does not start at the checkout | Copy the workbook under `/var/lib/portfoliflow` and pass its absolute path |
 | `install.sh` exits 13 with "`.env` exists" | An installation is already configured here | Check it with `./scripts/install.sh --doctor`; to re-configure, `./scripts/install.sh --force` — and since that regenerates every secret, drop the data volume first with `<compose> down -v` (this deletes all data) |
 | `portfoliflow-web` ends at start with "Database schema is behind this release" | The code is newer than the database: the migrations were not applied after an update | Stop the service, run `cd db && alembic upgrade head`, start it again (§6b) |
 
@@ -882,7 +949,8 @@ captured, not the documents.
   authoritative for operator runbooks.
 - **Idempotency.** `bootstrap`, `create-super-admin`, `create-tenant`
   and `create-user` are idempotent on their natural key, so they are
-  safe to re-run in provisioning scripts.
+  safe to re-run in provisioning scripts. `import-existing-portfolio`
+  re-imports a workbook it has seen and leaves the book as it was.
 
 ---
 

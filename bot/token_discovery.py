@@ -14,9 +14,10 @@ RLS-scoped path — exactly the shape of
 :func:`services.irene.scheduling.find_due_tenants`, which the Irene tick
 runs on the same engine for the same reason (ADR-0086). The engine is
 built on the bot's own event loop from the URL the web lifespan injects,
-used once, and disposed; the bot never reads ``DATABASE_URL_SUPERUSER``
-itself (``cli/_db.py`` remains the only reader of that variable). The
-regression guard
+used once, and disposed; the bot reads neither ``DATABASE_URL_PLATFORM``
+nor ``DATABASE_URL_SUPERUSER`` itself (the web process resolves them in
+one place, ``WebSettings.privileged_database_url``, ADR-0143 clause 2).
+The regression guard
 ``tests/regression/test_audit_engine_only_writes_login_audit.py`` lists
 this module as the fourth sanctioned privileged-engine consumer and pins
 the read to ``scoped_settings`` alone.

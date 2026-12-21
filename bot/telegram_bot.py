@@ -94,13 +94,13 @@ Tenant identity
 Tenant identity is *injected*, not resolved here (ADR-0063): the bot has no
 RLS-bypass and the ``tenants`` table is unreadable without a tenant
 context. The web lifespan hands :func:`start_bot` the app-role database
-URL, the superuser URL discovery scans on, and the tenant id it resolved
+URL, the privileged URL discovery scans on, and the tenant id it resolved
 for the deprecated ``SHIRLEY_BOT_TENANT_SUBDOMAIN`` — which now binds the
 environment-token dispatcher alone. That dispatcher never starts without
-a tenant: when the lifespan resolved none (no superuser URL, an unknown or
+a tenant: when the lifespan resolved none (no privileged URL, an unknown or
 inactive subdomain, the database unreachable at start), :func:`start_bot`
 refuses it with one ERROR line and starts only what discovery finds —
-nothing at all without a superuser URL to scan on. All three are unset only
+nothing at all without a privileged URL to scan on. All three are unset only
 when :func:`start_bot` is called with no arguments, which only tests do.
 """
 
@@ -214,7 +214,7 @@ _BOT_RETRY_BACKOFF_MAX: float = 60.0  # cap
 # lifespan via :func:`start_bot` (ADR-0063). The bot cannot resolve its own
 # tenant — the ``tenants`` table is unreadable without a tenant context and
 # the app role has no RLS-bypass — so the web process resolves the
-# deprecated ``SHIRLEY_BOT_TENANT_SUBDOMAIN`` through the superuser/audit
+# deprecated ``SHIRLEY_BOT_TENANT_SUBDOMAIN`` through the privileged
 # engine and hands the result here.
 #
 # Since ADR-0112 §5 this is *one* dispatcher's identity, not the process's:
@@ -227,14 +227,17 @@ _BOT_RETRY_BACKOFF_MAX: float = 60.0  # cap
 _bot_tenant_id: UUID | None = None
 _bot_database_url: str = ""
 
-# The superuser (RLS-bypassing) URL :mod:`bot.token_discovery` scans every
-# tenant's bot token on, injected by the web lifespan alongside the app-role
-# URL. Empty whenever the deployment has no superuser URL configured (and in
+# The privileged (RLS-bypassing) URL :mod:`bot.token_discovery` scans every
+# tenant's bot token on — the platform role's, or the superuser's as the
+# fallback (ADR-0143 clause 2) — injected by the web lifespan alongside the
+# app-role URL. The name of the variable below is older than that clause.
+# Empty whenever the deployment has configured neither (and in
 # tests that call ``start_bot()`` with no arguments) — discovery is then
 # skipped. In a deployment nothing serves in that case: without that URL the
 # web lifespan has no tenant resolver, so an environment token gets no
-# tenant and is refused (D-HS-1-1). The bot never reads
-# ``DATABASE_URL_SUPERUSER`` itself; ``cli/_db.py`` remains its only reader.
+# tenant and is refused (D-HS-1-1). The bot reads neither
+# ``DATABASE_URL_PLATFORM`` nor ``DATABASE_URL_SUPERUSER`` itself; the web
+# process resolves them in one place, ``WebSettings.privileged_database_url``.
 _bot_superuser_url: str = ""
 
 # The bot worker's own async engine, built from ``_bot_database_url`` on the

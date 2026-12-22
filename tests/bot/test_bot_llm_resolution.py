@@ -34,6 +34,7 @@ from services.investments.credential_resolver import (
     CredentialUnavailableError,
     ProviderCredential,
 )
+from services.llm_defaults import DEFAULT_MODEL
 
 _BOT_ENV_VARS = (
     "TELEGRAM_BOT_ENABLED",
@@ -312,10 +313,10 @@ async def test_no_credential_answers_politely_and_never_streams(
     assert sent[0].count("⚠️") == 1
 
 
-async def test_no_model_answers_politely_too(
+async def test_no_model_runs_on_the_built_in_default(
     bot_config: Any, aiobot_mock: MagicMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A key with no model cannot drive a turn either."""
+    """A key with no model drives a turn: the chain ends at the built-in default (ADR-0145)."""
     import bot.telegram_bot as tb
 
     tb._bot_tenant_id = uuid4()
@@ -325,10 +326,12 @@ async def test_no_model_answers_politely_too(
     with patch.object(AIServiceCore, "stream_response", stream):
         await tb._handle_text_message(aiobot_mock, _message("hallo"), bot_config)
 
-    assert stream.calls == []
+    assert len(stream.calls) == 1
+    assert stream.calls[0].api_key == "sk-tenant"
+    assert stream.calls[0].model == DEFAULT_MODEL
+    # The reply went out; no error path was taken.
     sent = [c.kwargs["text"] for c in aiobot_mock.send_message.call_args_list]
-    assert len(sent) == 1
-    assert "Credentials" in sent[0]
+    assert sent == ["reply"]
 
 
 async def test_a_failed_turn_is_not_remembered(

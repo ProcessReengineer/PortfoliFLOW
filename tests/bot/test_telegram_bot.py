@@ -230,6 +230,7 @@ def test_config_notes_but_accepts_enabled_without_model(
     records = [r for r in caplog.records if "SHIRLEY_MODEL" in r.getMessage()]
     assert records, [r.getMessage() for r in caplog.records]
     assert "No application-scope SHIRLEY_MODEL" in records[0].getMessage()
+    assert "built-in default" in records[0].getMessage()
     assert records[0].levelno == logging.INFO
 
 

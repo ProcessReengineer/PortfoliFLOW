@@ -90,6 +90,7 @@ from core.repositories import (
 )
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.ai_service_core import ResolvedLLM
+from services.llm_defaults import DEFAULT_MODEL
 from services.password_hashing import hash_password
 from services.reading_desk import ReadingOutcome, compose_reading, describe_upload
 from services.scraper.capabilities import UnsupportedModelError
@@ -109,7 +110,6 @@ from services.scraper.profiles import ProfileError
 from services.scraper.service import ScraperService
 from web.main import create_app
 from web.routes.scraper import (
-    _DEFAULT_SCRAPER_MODEL,
     _drive_run,
     _PendingRun,
     _scraper_runs,
@@ -458,7 +458,7 @@ async def test_built_in_default_applies_when_no_model_is_set(
     await _login_and_get_csrf(client, email, password)
 
     body = (await client.get("/scraper/section", follow_redirects=False)).text
-    assert _DEFAULT_SCRAPER_MODEL in body
+    assert DEFAULT_MODEL in body
     assert "scraper-form" in body
 
 

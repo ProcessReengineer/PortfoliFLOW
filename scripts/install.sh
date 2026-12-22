@@ -54,7 +54,8 @@
 #   PORTFOLIFLOW_OWNER_EMAIL         primary-tenant owner e-mail
 #   PORTFOLIFLOW_OWNER_PASSWORD      primary-tenant owner password
 #   PORTFOLIFLOW_OPENROUTER_API_KEY  OpenRouter key   (--non-interactive only)
-#   PORTFOLIFLOW_SHIRLEY_MODEL       default AI model (--non-interactive only)
+#   PORTFOLIFLOW_SHIRLEY_MODEL       AI model; unset or empty means the
+#                                    built-in default (--non-interactive only)
 #
 # Exit codes:
 #   0   success
@@ -114,7 +115,6 @@ CONTAINER_NAME="portfoliflow-postgres"
 VOLUME_NAME="portfoliflow_postgres_data"
 DEV_DB_NAME="portfoliflow_dev"
 DEFAULT_DB_PORT="5432"
-DEFAULT_AI_MODEL="anthropic/claude-sonnet-4.5"
 PRIMARY_TENANT_URL="http://minathena-capital.localhost:8000"
 MIN_DISK_KIB=2097152
 SECRET_LENGTH=32
@@ -1131,7 +1131,7 @@ configure_ai() {
             log_info "no PORTFOLIFLOW_OPENROUTER_API_KEY — AI stays unconfigured."
             return 0
         fi
-        AI_MODEL="${PORTFOLIFLOW_SHIRLEY_MODEL:-$DEFAULT_AI_MODEL}"
+        AI_MODEL="${PORTFOLIFLOW_SHIRLEY_MODEL:-}"
     else
         ask_secret "OpenRouter API key (leave empty to configure later in Admin -> Providers & Credentials): "
         OPENROUTER_KEY_VALUE="$REPLY_VALUE"
@@ -1139,18 +1139,15 @@ configure_ai() {
             log_info "no key given — AI stays unconfigured."
             return 0
         fi
-        ask "Default model [$DEFAULT_AI_MODEL]: "
+        ask "Model (leave empty for the built-in default, the newest Claude Sonnet on OpenRouter): "
         AI_MODEL="$REPLY_VALUE"
-        if [ -z "$AI_MODEL" ]; then
-            AI_MODEL="$DEFAULT_AI_MODEL"
-        fi
     fi
 
     if ! valid_env_token "$OPENROUTER_KEY_VALUE"; then
         die 2 "The OpenRouter API key contains whitespace or a quote character and cannot be" \
               "written to .env unquoted. Check what was pasted."
     fi
-    if ! valid_env_token "$AI_MODEL"; then
+    if [ -n "$AI_MODEL" ] && ! valid_env_token "$AI_MODEL"; then
         die 2 "The model name contains whitespace or a quote character: '$AI_MODEL'."
     fi
     AI_CONFIGURED=1
@@ -1238,10 +1235,14 @@ phase_configure() {
 
     if [ "$AI_CONFIGURED" -eq 1 ]; then
         env_set OPENROUTER_API_KEY "$OPENROUTER_KEY_VALUE"
-        env_set SHIRLEY_MODEL "$AI_MODEL"
         env_written_once OPENROUTER_API_KEY
-        env_written_once SHIRLEY_MODEL
-        log_ok "AI configured: model $AI_MODEL"
+        if [ -n "$AI_MODEL" ]; then
+            env_set SHIRLEY_MODEL "$AI_MODEL"
+            env_written_once SHIRLEY_MODEL
+            log_ok "AI configured: model $AI_MODEL"
+        else
+            log_ok "AI configured: the built-in default model"
+        fi
     fi
 
     local perms
@@ -1380,7 +1381,7 @@ phase_verify() {
     else
         log_warn "AI not configured — Shirley, Irene and the Reading Desk are idle until a key is set."
         log_info "Add one under Admin -> Providers & Credentials, or set OPENROUTER_API_KEY"
-        log_info "and SHIRLEY_MODEL in $TARGET_DIR/.env."
+        log_info "in $TARGET_DIR/.env."
     fi
 }
 
@@ -1403,7 +1404,7 @@ phase_summary() {
     printf '  application role password and the vault master key were generated for this\n'
     printf '  installation; back it up, it is not recoverable.\n'
     if [ "$AI_OK" -eq 1 ]; then
-        printf 'AI: configured (model %s). Shirley, Irene and the Reading Desk are live.\n' "$AI_MODEL"
+        printf 'AI: configured (model: %s). Shirley, Irene and the Reading Desk are live.\n' "${AI_MODEL:-the built-in default}"
     else
         printf 'AI: not configured. Shirley, Irene and the Reading Desk stay idle until a\n'
         printf '  key is added under Admin -> Providers & Credentials.\n'

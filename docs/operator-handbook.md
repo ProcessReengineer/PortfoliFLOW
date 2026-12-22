@@ -176,7 +176,9 @@ Replace the angle brackets.
 >   briefing on the Watch Desk, and the Reading Desk call a language
 >   model. Store your own OpenRouter key under Admin → Providers &
 >   Credentials; the calls are billed to that key. Until then these parts
->   stay quiet.
+>   stay quiet. The key is enough: without a model of your choice they
+>   run on the newest Claude Sonnet, and you can name another model in
+>   the same place.
 > - **Try the Reading Desk** with the two synthetic sample documents that
 >   come with this text: a quarterly report
 >   (`UnicornVentures_FundII_Q4_2025.pdf`) and a pitch deck

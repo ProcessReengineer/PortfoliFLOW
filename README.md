@@ -164,8 +164,10 @@ Set the application-wide default in `.env`:
 ```env
 OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
 OPENROUTER_API_KEY=sk-or-...
-SHIRLEY_MODEL=anthropic/claude-sonnet-4.5     # any model id your endpoint serves
+SHIRLEY_MODEL=                                # empty: the built-in default — or any model id your endpoint serves
 ```
+
+With OpenRouter the key is enough. An empty `SHIRLEY_MODEL` means the built-in default, the alias `~anthropic/claude-sonnet-latest`, which OpenRouter resolves to the newest Claude Sonnet (ADR-0145); the model behind it changes without a release, so name a model if you want a fixed one. The alias exists on OpenRouter's default endpoint only: with another provider, a local server or a regional OpenRouter endpoint such as `https://eu.openrouter.ai/api/v1`, set `SHIRLEY_MODEL` to a model that endpoint serves.
 
 `SHIRLEY_MODEL` is the default for every AI function; `IRENE_MODEL`, `SCRAPER_MODEL` and `RESEARCH_MODEL` override it for Irene, the Reading Desk and Shirley's web research tool, and each falls back to `SHIRLEY_MODEL` when left empty (see `.env.example`).
 

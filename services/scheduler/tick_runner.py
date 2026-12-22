@@ -57,10 +57,11 @@ process. The chain is scope-major — the tenant's own rows before the
 environment — and inside each scope Irene's own field wins over Shirley's:
 
     tenant ``irene_model`` → tenant ``model`` → env ``IRENE_MODEL``
-    → env ``SHIRLEY_MODEL`` → ``_DEFAULT_IRENE_MODEL``
+    → env ``SHIRLEY_MODEL`` → the built-in default
 
-so an operator who sets nothing gets exactly the pre-F4 behaviour, and a
-tenant that sets ``irene_model`` overrides both environment variables. The
+so an operator who sets nothing gets the one built-in default
+(:data:`~services.llm_defaults.DEFAULT_MODEL`, ADR-0145), and a tenant
+that sets ``irene_model`` overrides both environment variables. The
 *embedding* model is a separate, later decision — do not conflate it with
 this synthesis-model choice.
 
@@ -150,6 +151,7 @@ from services.irene.beat import run_beat
 from services.irene.embedding import OpenRouterEmbedder
 from services.irene.scheduling import advisory_lock_key, compute_next_due_at
 from services.irene.scheduling import find_due_tenants as find_due_irene_tenants
+from services.llm_defaults import DEFAULT_MODEL
 from services.web_research import service as web_research_service
 
 # The tick's log lines are an operational contract (ADR-0117 §Compliance:
@@ -161,12 +163,6 @@ from services.web_research import service as web_research_service
 # the web process too, where a CLI name was actively misleading. The one
 # name both hosts now share names the concern instead of one of its hosts.
 _LOG = logging.getLogger("portfoliflow.scheduler")
-
-# Fallback synthesis model when no scope sets one. Kept in step with the
-# models the repo's fixtures exercise; an operator overrides it per tenant
-# in Providers & Credentials, or per deployment via IRENE_MODEL /
-# SHIRLEY_MODEL in .env.
-_DEFAULT_IRENE_MODEL = "anthropic/claude-sonnet-4.5"
 
 # The advisory-lock domain for market-data refreshes. Salts the tenant key
 # so a refresh claim never collides with an Irene beat's lock (ADR-0093 §0.2).
@@ -335,7 +331,7 @@ async def _resolve_tenant_llm(
         or await resolver.resolve_config("openrouter", "model", scopes=("tenant",))
         or await resolver.resolve_config("openrouter", "irene_model", scopes=("env",))
         or await resolver.resolve_config("openrouter", "model", scopes=("env",))
-        or _DEFAULT_IRENE_MODEL
+        or DEFAULT_MODEL
     )
     base_url = (
         await resolver.resolve_config("openrouter", "base_url") or settings.openrouter_base_url

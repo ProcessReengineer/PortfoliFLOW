@@ -267,7 +267,10 @@ _FIELD_LABELS: dict[str, str] = {
 #: Short per-field explanation rendered under the input. Keyed by
 #: (provider, key); absent means no hint line.
 _FIELD_HINTS: dict[tuple[str, str], str] = {
-    ("openrouter", "model"): "The model Shirley uses.",
+    ("openrouter", "model"): (
+        "The model Shirley uses. Leave empty for the built-in default, the "
+        "newest Claude Sonnet on OpenRouter."
+    ),
     ("openrouter", "scraper_model"): (
         "The model that extracts figures from uploaded GP reports. Must be an "
         "Anthropic model (PDF input)."
@@ -278,7 +281,11 @@ _FIELD_HINTS: dict[tuple[str, str], str] = {
         "applies on the next query."
     ),
     ("openrouter", "irene_model"): "The model that writes the Watch Desk monitoring notes.",
-    ("openrouter", "base_url"): "OpenAI-compatible endpoint. Leave empty for OpenRouter's default.",
+    ("openrouter", "base_url"): (
+        "OpenAI-compatible endpoint. Leave empty for OpenRouter's default. With "
+        "any other endpoint, set a model as well: the built-in default exists "
+        "on OpenRouter's default endpoint only."
+    ),
     ("openrouter", "api_key"): (
         "Used for every Shirley turn, Reading Desk run, web research query and "
         "Watch Desk beat in this tenant."

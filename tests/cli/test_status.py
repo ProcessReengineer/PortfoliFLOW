@@ -39,6 +39,7 @@ from cli.status import (
     _StatusReport,
 )
 from core.tenant_constants import SENTINEL_TENANT_ID
+from services.llm_defaults import DEFAULT_MODEL
 from services.password_hashing import hash_password
 from services.schema_revision import alembic_script_directory, expected_head_revision
 
@@ -278,6 +279,20 @@ def test_ai_section_skipped_without_check_ai_flag(
     assert items["API Key configured"] == "yes"
     assert items["Reachability"] == "SKIPPED (use --check-ai)"
     assert report.ai_service.ok is True
+
+
+def test_ai_section_reports_the_built_in_default_when_no_model_is_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unset ``SHIRLEY_MODEL`` is the built-in default, not a fault (ADR-0145 §3)."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-fake-key")
+    monkeypatch.delenv("SHIRLEY_MODEL", raising=False)
+    report = _StatusReport()
+    _populate_ai_service_section(report, check_ai=False)
+    items = dict(report.ai_service.items)
+    assert items["Default Model"] == f"{DEFAULT_MODEL} (built-in default)"
+    assert report.ai_service.ok is True
+    assert not any("SHIRLEY_MODEL" in note for note in report.ai_service.notes)
 
 
 def test_ai_section_reachability_ok_with_mocked_client(

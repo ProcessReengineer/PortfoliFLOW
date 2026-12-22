@@ -54,6 +54,7 @@ from services.ai_models import (
 )
 from services.ai_service_core import StreamEvent
 from services.credential_vault import MASTER_KEY_ENV_VAR, VaultCipher
+from services.llm_defaults import DEFAULT_MODEL
 from services.password_hashing import hash_password
 from web.main import create_app
 from web.settings import WebSettings
@@ -509,10 +510,14 @@ async def test_no_resolvable_credential_answers_503_with_both_scopes(
     assert core.calls == 0
 
 
-async def test_a_credential_without_a_model_also_503s(
+async def test_a_credential_without_a_model_runs_on_the_built_in_default(
     app_client: Any, seeded_user: Any, no_vault: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A key alone cannot drive a turn; the model chain must serve too."""
+    """A key alone drives a turn: the model chain ends at the built-in default.
+
+    Not a loud failure any more (ADR-0145 §3): "no model" is not an outcome,
+    so a missing credential is the one thing that still answers 503.
+    """
     monkeypatch.setenv("OPENROUTER_API_KEY", _ENV_KEY)
     monkeypatch.delenv("SHIRLEY_MODEL", raising=False)
 
@@ -520,14 +525,11 @@ async def test_a_credential_without_a_model_also_503s(
     _uid, email, password = seeded_user
     csrf = await _login(client, email, password)
 
-    post = await client.post(
-        "/chat/messages",
-        data={"message": "hello", "csrf_token": csrf},
-        follow_redirects=False,
-    )
+    _post, sse = await _run_turn(client, csrf)
 
-    assert post.status_code == 503
-    assert core.calls == 0
+    assert "event: done" in sse
+    assert core.last_llm.api_key == _ENV_KEY
+    assert core.last_llm.model == DEFAULT_MODEL
 
 
 async def test_the_sse_stream_reports_the_same_failure_as_an_error_frame(

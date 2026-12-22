@@ -38,6 +38,7 @@ from services.investments.credential_resolver import (
 )
 from services.irene.beat import BeatResult
 from services.irene.scheduling import DueTenant
+from services.llm_defaults import DEFAULT_MODEL
 from services.scheduler.tick_runner import run_irene_tick
 
 
@@ -647,7 +648,7 @@ async def test_model_falls_back_to_the_default_when_no_scope_sets_one(monkeypatc
     )
     await _tick(rec)
 
-    assert rec.llms[0][1].model == tick_runner._DEFAULT_IRENE_MODEL
+    assert rec.llms[0][1].model == DEFAULT_MODEL
 
 
 async def test_each_tenant_gets_its_own_embedder_and_never_the_other_key(

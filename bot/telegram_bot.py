@@ -142,6 +142,7 @@ from services.investments.credential_resolver import (
     CredentialUnavailableError,
     ProviderCredential,
 )
+from services.llm_defaults import DEFAULT_MODEL
 from services.tools._tool_context import ToolExecutionContext
 from services.turn_gate import TurnKey
 from services.vision_capabilities import (
@@ -281,13 +282,13 @@ _PAIR_UNAVAILABLE_MESSAGE = "⚠️ The link could not be saved. Please try agai
 #: send adds its own.
 _NO_LLM_MESSAGE = (
     "No OpenRouter access is configured for this tenant. Please set the "
-    "API key and model under Admin → Providers & Credentials (or "
-    "OPENROUTER_API_KEY and SHIRLEY_MODEL in .env)."
+    "API key under Admin → Providers & Credentials (or OPENROUTER_API_KEY "
+    "in .env)."
 )
 
 
 class _BotLLMUnconfiguredError(Exception):
-    """This turn's OpenRouter credential or model resolved to nothing.
+    """This turn's OpenRouter credential resolved to nothing usable.
 
     Carries the ready-to-send reply text, so the handler's existing polite
     error path is the only place that needs to know about it.
@@ -2205,7 +2206,9 @@ async def _resolve_bot_llm(
     dispatcher tenant's context:
 
     * credential — vault user → vault tenant → env ``OPENROUTER_API_KEY``;
-    * model      — vault user → vault tenant → env ``SHIRLEY_MODEL``;
+    * model      — vault user → vault tenant → env ``SHIRLEY_MODEL`` → the
+      built-in default (:data:`~services.llm_defaults.DEFAULT_MODEL`,
+      ADR-0145);
     * base_url   — vault tenant → env ``OPENROUTER_BASE_URL`` →
       :attr:`BotSettings.openai_base_url`.
 
@@ -2230,8 +2233,8 @@ async def _resolve_bot_llm(
 
     Raises:
         CredentialUnavailableError: If no scope holds a credential.
-        _BotLLMUnconfiguredError: If a credential resolved but no scope
-            holds a model.
+        _BotLLMUnconfiguredError: If what resolved is not a credential (a
+            defensive branch; "no model" is not an outcome, ADR-0145).
     """
     engine = _bot_engine
     if engine is None or tenant_id is None:
@@ -2260,9 +2263,7 @@ async def _resolve_bot_llm_through(
         # openrouter declares a secret field and is not optional, so the
         # resolver raises rather than returning NoCredential. Defensive.
         raise _BotLLMUnconfiguredError(_NO_LLM_MESSAGE)
-    model = await resolver.resolve_config("openrouter", "model", user_id=user_id)
-    if not model:
-        raise _BotLLMUnconfiguredError(_NO_LLM_MESSAGE)
+    model = await resolver.resolve_config("openrouter", "model", user_id=user_id) or DEFAULT_MODEL
     # The base URL is a tenant-level endpoint choice, not a personal one —
     # the taxonomy declares it tenant-scope only, so it takes no user axis
     # (the web chat resolves it the same way).

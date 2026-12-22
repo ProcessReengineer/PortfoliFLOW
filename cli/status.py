@@ -65,6 +65,7 @@ from cli._db import superuser_engine
 from core.exceptions import ConfigurationError
 from core.logging_setup import configure_logging
 from core.tenant_constants import SENTINEL_TENANT_ID
+from services.llm_defaults import DEFAULT_MODEL
 from services.schema_revision import (
     UPGRADE_COMMAND,
     DatabaseRevision,
@@ -324,12 +325,9 @@ def _populate_ai_service_section(
         )
 
     section.items.append(("Base URL", base_url))
-    section.items.append(("Default Model", model or "<unset>"))
-    if not model:
-        section.ok = False
-        section.notes.append(
-            "SHIRLEY_MODEL is not set. The web chat endpoint will respond 503 until configured."
-        )
+    # An unset SHIRLEY_MODEL is not a fault: every model chain ends at the
+    # one built-in default (ADR-0145).
+    section.items.append(("Default Model", model or f"{DEFAULT_MODEL} (built-in default)"))
 
     if not check_ai:
         section.items.append(("Reachability", "SKIPPED (use --check-ai)"))

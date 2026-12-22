@@ -405,7 +405,7 @@ class CredentialResolver:
         anywhere", and the **caller** applies its own default. That split is
         deliberate: the resolver knows the chain, the consumer knows what a
         sensible default is (``WebSettings.openrouter_base_url`` for the web
-        surface, ``_DEFAULT_IRENE_MODEL`` for the tick, …).
+        surface, ``services.llm_defaults.DEFAULT_MODEL`` for a model, …).
 
         No cipher is ever constructed here and no secret row is ever read:
         config rows carry ``value_plain``, so an unconfigured vault is

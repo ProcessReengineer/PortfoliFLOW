@@ -93,6 +93,17 @@ class TestCapabilities:
         cap = lookup_capability("anthropic/claude-haiku-3.5")
         assert cap.format == "openrouter_file"
 
+    def test_lookup_matches_the_latest_alias_of_claude(self) -> None:
+        """OpenRouter's ``~anthropic/claude-*`` aliases have an entry of their own (ADR-0145 §5)."""
+        cap = lookup_capability("~anthropic/claude-sonnet-latest")
+        assert cap.pattern == "~anthropic/claude-*"
+        assert cap.format == "openrouter_file"
+        assert cap.max_pdf_mb == 32
+
+    def test_lookup_raises_unsupported_for_an_alias_outside_the_map(self) -> None:
+        with pytest.raises(UnsupportedModelError):
+            lookup_capability("~example/family-latest")
+
     def test_lookup_raises_unsupported_for_openai(self) -> None:
         with pytest.raises(UnsupportedModelError) as exc_info:
             lookup_capability("openai/gpt-4o")

@@ -162,13 +162,14 @@ class BotSettings:
         # tenant's own rows, with these environment values as the last,
         # application-scope fallback. Once the tenants hold their own rows an
         # empty pair here is the *documented* shape, not the shape of a
-        # mistake — so both lines state what is true (there is no
-        # deployment-wide fallback) at INFO, rather than reading like a
+        # mistake — so both lines state what is true (no deployment-wide
+        # key; no deployment-wide model, so the built-in default of
+        # ADR-0145 applies) at INFO, rather than reading like a
         # missing key and sending the operator after a problem that does not
         # exist. Neither line can do better by looking: configuration is built
         # before any database access, so the vault is not consulted here and
-        # never will be. A turn that resolves nothing at any scope answers
-        # with the ordinary polite error reply.
+        # never will be. A turn that resolves no credential at any scope
+        # answers with the ordinary polite error reply.
         if not self.openai_api_key:
             _LOG.info(
                 "No application-scope OPENROUTER_API_KEY in .env — the "
@@ -179,7 +180,7 @@ class BotSettings:
             _LOG.info(
                 "No application-scope SHIRLEY_MODEL in .env — the Telegram bot "
                 "resolves models per tenant and user from Providers & "
-                "Credentials only (no deployment-wide fallback)."
+                "Credentials, and falls back to the built-in default."
             )
         # Checked last so the more specific Telegram errors above surface
         # first. ``tenant_subdomain`` always has a default, so it needs no

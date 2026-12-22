@@ -92,6 +92,7 @@ from services.investments.credential_resolver import (
     CredentialUnavailableError,
     ProviderCredential,
 )
+from services.llm_defaults import DEFAULT_MODEL
 from services.reading_desk import (
     ReadingOutcome,
     UploadedDocument,
@@ -381,10 +382,9 @@ def _templates(request: Request) -> Jinja2Templates:
 #
 # * credential — vault user → vault tenant → env ``OPENROUTER_API_KEY``;
 # * model      — tenant ``scraper_model`` → tenant ``model`` → env
-#   ``SCRAPER_MODEL`` → env ``SHIRLEY_MODEL`` → :data:`_DEFAULT_SCRAPER_MODEL`,
-#   the exact shape of the Irene chain with the Scraper's field in Irene's
-#   place, so an operator who has configured nothing keeps the pre-ADR-0123
-#   behaviour;
+#   ``SCRAPER_MODEL`` → env ``SHIRLEY_MODEL`` → the built-in default
+#   (``services.llm_defaults.DEFAULT_MODEL``, ADR-0145), the exact shape of
+#   the Irene chain with the Scraper's field in Irene's place;
 # * base_url   — vault tenant → env ``OPENROUTER_BASE_URL`` → the
 #   ``WebSettings`` default (the one field with a sane default, so it never
 #   fails a run).
@@ -397,12 +397,6 @@ def _templates(request: Request) -> Jinja2Templates:
 # The capability gate is unchanged (ADR-0027): ``lookup_capability`` runs on
 # the resolved model before any file is touched, and a model outside the map
 # is a loud refusal rather than a silent downgrade.
-
-#: Fallback extraction model when no scope sets one — the same built-in
-#: default the Irene tick carries. The capability gate below turns any
-#: unsuitable resolution into a loud, actionable error, so this default is
-#: never silent about *whether* it can extract.
-_DEFAULT_SCRAPER_MODEL = "anthropic/claude-sonnet-4.5"
 
 #: One operator-facing message for every "this run has no LLM" outcome. Points
 #: at both scopes it can be fixed in, and deliberately says nothing about
@@ -473,8 +467,9 @@ class _ScraperUnconfiguredError(Exception):
     error, the SSE stream into a single ``error`` frame.
 
     Only the *credential* half raises it: the model chain always terminates in
-    :data:`_DEFAULT_SCRAPER_MODEL`, so "no model" is not an outcome here. An
-    unsuitable model is the capability gate's refusal, which reads for itself.
+    :data:`~services.llm_defaults.DEFAULT_MODEL`, so "no model" is not an
+    outcome here. An unsuitable model is the capability gate's refusal, which
+    reads for itself.
 
     A :class:`~services.credential_vault.VaultDecryptError` is deliberately
     **not** wrapped: a vault that will not decrypt is an operator emergency,
@@ -494,15 +489,15 @@ async def _resolve_scraper_model_through(resolver: CredentialResolver) -> str:
         resolver: The façade, with or without a bound vault session.
 
     Returns:
-        The resolved model id; :data:`_DEFAULT_SCRAPER_MODEL` when no scope
-        sets one.
+        The resolved model id; the built-in default
+        (:data:`~services.llm_defaults.DEFAULT_MODEL`) when no scope sets one.
     """
     return (
         await resolver.resolve_config("openrouter", "scraper_model", scopes=("tenant",))
         or await resolver.resolve_config("openrouter", "model", scopes=("tenant",))
         or await resolver.resolve_config("openrouter", "scraper_model", scopes=("env",))
         or await resolver.resolve_config("openrouter", "model", scopes=("env",))
-        or _DEFAULT_SCRAPER_MODEL
+        or DEFAULT_MODEL
     )
 
 

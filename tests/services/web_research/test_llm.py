@@ -24,10 +24,10 @@ import pytest
 
 from services.credential_vault import VaultDecryptError
 from services.investments.credential_resolver import CredentialResolver
+from services.llm_defaults import DEFAULT_MODEL
 from services.market_data.factory import CapabilityMatrix
 from services.web_research.llm import (
     _DEFAULT_OPENROUTER_BASE_URL,
-    _DEFAULT_RESEARCH_MODEL,
     NO_RESEARCH_LLM_MESSAGE,
     ResearchLLMUnavailableError,
     resolve_research_llm,
@@ -63,7 +63,7 @@ class TestModelChain:
         assert resolved == "anthropic/claude-sonnet-4.5"
 
     async def test_built_in_default_when_neither_is_set(self) -> None:
-        assert await resolve_research_model(_resolver()) == _DEFAULT_RESEARCH_MODEL
+        assert await resolve_research_model(_resolver()) == DEFAULT_MODEL
 
 
 class TestAssembledResolution:
@@ -88,7 +88,7 @@ class TestAssembledResolution:
             user_id=None,
         )
         assert llm.base_url == "https://proxy.internal/v1"
-        assert llm.model == _DEFAULT_RESEARCH_MODEL
+        assert llm.model == DEFAULT_MODEL
 
 
 class TestCredentialShortfall:

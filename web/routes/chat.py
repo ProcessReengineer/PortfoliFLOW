@@ -178,6 +178,7 @@ from services.investments.credential_resolver import (
     ProviderCredential,
 )
 from services.irene.briefing_material import MATERIAL_VERSION
+from services.llm_defaults import DEFAULT_MODEL
 from services.tools._tool_context import ToolExecutionContext
 from services.turn_gate import TurnKey, WaitReason
 from services.vision_capabilities import (
@@ -1419,35 +1420,36 @@ def _ai_core(request: Request) -> AIServiceCore:
 # The chain, scope-major per ADR-0112 §1:
 #
 # * credential — vault user → vault tenant → env ``OPENROUTER_API_KEY``;
-# * model      — vault user → vault tenant → env ``SHIRLEY_MODEL``;
+# * model      — vault user → vault tenant → env ``SHIRLEY_MODEL`` → the
+#   built-in default (``services.llm_defaults.DEFAULT_MODEL``, ADR-0145), so
+#   a credential alone drives a turn;
 # * base_url   — vault tenant → env ``OPENROUTER_BASE_URL`` → the
-#   ``WebSettings`` default (the one field with a sane default, so it never
-#   fails a turn).
+#   ``WebSettings`` default (so it never fails a turn).
 #
 # Resolution is never stashed (binding decision D3): the plain key exists only
 # for the duration of one call, and both the POST (fail fast, 503) and the SSE
 # GET (authoritative, drives the turn) resolve it independently. Two vault
 # reads per turn is the price of never parking a key in the pending-turn store.
 
-#: One user-facing message for every "this turn has no LLM" outcome. Points at
-#: both scopes an operator can fix it in, and deliberately says nothing about
-#: restarting: tenant and user rows apply on the next turn.
+#: One user-facing message for every "this turn has no LLM" outcome — which
+#: since ADR-0145 means "no credential": the model chain ends at the built-in
+#: default. Points at both scopes an operator can fix it in, and deliberately
+#: says nothing about restarting: tenant and user rows apply on the next turn.
 _NO_LLM_MESSAGE = (
-    "Shirley has no API credential or model for this tenant. Set an "
-    "OpenRouter API key and model in Admin → Providers & Credentials (they "
-    "apply on your next message), or set OPENROUTER_API_KEY and SHIRLEY_MODEL "
-    "in .env for the whole application."
+    "Shirley has no API credential for this tenant. Set an OpenRouter API "
+    "key in Admin → Providers & Credentials (it applies on your next "
+    "message), or set OPENROUTER_API_KEY in .env for the whole application."
 )
 
 
 class _LLMUnconfiguredError(Exception):
-    """This turn's OpenRouter credential or model resolved to nothing.
+    """This turn's OpenRouter credential resolved to nothing.
 
     The single failure type the two entry points translate — the POST
     endpoints into a 503, the SSE endpoint into an ``error`` frame. It wraps
     :class:`~services.investments.credential_resolver.CredentialUnavailableError`
-    (no credential anywhere) and also covers the no-model outcome, which is a
-    config-chain miss rather than a credential one.
+    (no credential anywhere). "No model" is not an outcome: the model chain
+    ends at the built-in default (ADR-0145).
 
     A :class:`~services.credential_vault.VaultDecryptError` is deliberately
     **not** wrapped: a vault that will not decrypt is an operator emergency,
@@ -1473,8 +1475,7 @@ async def _resolve_llm(request: Request, session: SessionDTO) -> ResolvedLLM:
         The :class:`~services.ai_service_core.ResolvedLLM` for this turn.
 
     Raises:
-        _LLMUnconfiguredError: If no source holds a credential, or none
-            holds a model.
+        _LLMUnconfiguredError: If no source holds a credential.
         VaultDecryptError: Propagated untouched — a wrong or rotated master
             key must never look like an absent credential.
     """
@@ -1513,9 +1514,7 @@ async def _resolve_llm_through(
         # resolver raises rather than returning NoCredential. Defensive.
         raise _LLMUnconfiguredError(_NO_LLM_MESSAGE)
 
-    model = await resolver.resolve_config("openrouter", "model", user_id=user_id)
-    if not model:
-        raise _LLMUnconfiguredError(_NO_LLM_MESSAGE)
+    model = await resolver.resolve_config("openrouter", "model", user_id=user_id) or DEFAULT_MODEL
 
     settings = request.app.state.settings
     base_url = (
@@ -2668,9 +2667,9 @@ async def chat_stream(
             logger.info("chat-stream: client disconnected for turn %s", turn_id)
             return
         except _LLMUnconfiguredError as exc:
-            # No credential or no model for this tenant/user. The message
-            # names both scopes an operator can fix it in and does not
-            # mention restarting — vault rows apply on the next turn.
+            # No credential for this tenant/user. The message names both
+            # scopes an operator can fix it in and does not mention
+            # restarting — vault rows apply on the next turn.
             logger.info("chat-stream: no LLM resolved for turn %s", turn_id)
             yield _format_sse("error", str(exc))
             yield _format_sse("done", "")

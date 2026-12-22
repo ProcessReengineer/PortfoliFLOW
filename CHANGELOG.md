@@ -66,6 +66,28 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
 
 ### Changed
 
+- **Default model** (ADR-0145). One built-in default now ends every model
+  chain: the OpenRouter alias `~anthropic/claude-sonnet-latest`, which
+  OpenRouter resolves to the newest Claude Sonnet. It replaces the model name
+  `anthropic/claude-sonnet-4.5` that the Watch Desk, the Reading Desk and web
+  research fell back to, and Shirley falls back to it as well: a stored
+  OpenRouter key is enough to run every AI function, and a turn with a key
+  and no model no longer answers 503. The model behind the default changes
+  when Anthropic ships a new Sonnet, without a release of PortfoliFLOW; set a
+  model under Admin → Providers & Credentials or in `.env` to fix one. The
+  alias exists on OpenRouter's default endpoint only — with another
+  `OPENROUTER_BASE_URL` (a regional OpenRouter endpoint, another provider, a
+  local server) a model has to be named.
+- **Upgrading:** a `.env` written by an earlier installer names
+  `SHIRLEY_MODEL=anthropic/claude-sonnet-4.5`, a model Anthropic has retired
+  on its own platforms. Empty the value to follow the built-in default, or
+  name a current model. The same holds for a model stored under Admin →
+  Providers & Credentials.
+- The installer no longer writes a model unless one is named: an empty answer
+  to the model question, or an unset `PORTFOLIFLOW_SHIRLEY_MODEL`, leaves
+  `SHIRLEY_MODEL` empty.
+- `portfoliflow status` shows the built-in default when `SHIRLEY_MODEL` is
+  unset and no longer reports that as a fault of the AI section.
 - `GET /health`: `status` is `ok` only when `schema` is `ok`. Until now it
   was `ok` whenever a revision could be read, so an instance whose database
   is ahead of its code now reports `degraded`. The HTTP status stays 200.

@@ -21,9 +21,9 @@ The chains, scope-major per ADR-0112 §1:
   the unchanged façade;
 * model      — tenant ``research_model`` → tenant ``model`` → env
   ``RESEARCH_MODEL`` → env ``SHIRLEY_MODEL`` →
-  :data:`_DEFAULT_RESEARCH_MODEL`, the exact shape of the Irene and
-  Scraper chains with web research's field in their place, so an
-  operator who has configured nothing keeps the pre-ADR-0132 behaviour;
+  :data:`~services.llm_defaults.DEFAULT_MODEL` (ADR-0145), the exact
+  shape of the Irene and Scraper chains with web research's field in
+  their place;
 * base_url   — vault tenant → env ``OPENROUTER_BASE_URL`` →
   :data:`_DEFAULT_OPENROUTER_BASE_URL`.
 
@@ -54,14 +54,9 @@ from services.investments.credential_resolver import (
     CredentialUnavailableError,
     ProviderCredential,
 )
+from services.llm_defaults import DEFAULT_MODEL
 
 logger = logging.getLogger(__name__)
-
-#: Fallback research model when no scope sets one — the same built-in
-#: default the Irene tick and the Report Scraper carry. Both news LLMs are
-#: text-only, so any chat-capable model serves and there is no capability
-#: gate to fail behind this default.
-_DEFAULT_RESEARCH_MODEL = "anthropic/claude-sonnet-4.5"
 
 #: The endpoint every scope's chain ends at. Duplicated from
 #: ``WebSettings.openrouter_base_url`` rather than imported, because
@@ -88,7 +83,8 @@ class ResearchLLMUnavailableError(Exception):
     a ``READ_EXTERNAL_UNTRUSTED`` tool and never raises at the model.
 
     Only the *credential* half raises it: the model chain always terminates in
-    :data:`_DEFAULT_RESEARCH_MODEL`, so "no model" is not an outcome here.
+    :data:`~services.llm_defaults.DEFAULT_MODEL`, so "no model" is not an
+    outcome here.
 
     A :class:`~services.credential_vault.VaultDecryptError` is deliberately
     **not** wrapped: a vault that will not decrypt is an operator emergency,
@@ -108,15 +104,15 @@ async def resolve_research_model(resolver: CredentialResolver) -> str:
         resolver: The façade, with or without a bound vault session.
 
     Returns:
-        The resolved model id; :data:`_DEFAULT_RESEARCH_MODEL` when no scope
-        sets one.
+        The resolved model id; the built-in default
+        (:data:`~services.llm_defaults.DEFAULT_MODEL`) when no scope sets one.
     """
     return (
         await resolver.resolve_config("openrouter", "research_model", scopes=("tenant",))
         or await resolver.resolve_config("openrouter", "model", scopes=("tenant",))
         or await resolver.resolve_config("openrouter", "research_model", scopes=("env",))
         or await resolver.resolve_config("openrouter", "model", scopes=("env",))
-        or _DEFAULT_RESEARCH_MODEL
+        or DEFAULT_MODEL
     )
 
 

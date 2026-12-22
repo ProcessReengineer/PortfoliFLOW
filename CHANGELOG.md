@@ -88,6 +88,13 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
   `SHIRLEY_MODEL` empty.
 - `portfoliflow status` shows the built-in default when `SHIRLEY_MODEL` is
   unset and no longer reports that as a fault of the AI section.
+- **Readings and briefings record the model that answered** (ADR-0146). The
+  model shown with a reading and stored with a Watch Desk briefing is now the
+  one the provider names in its response. Until now it was the configured
+  name, which with an alias — the built-in default is one — does not say
+  which model wrote the text. Where a response names no model, the
+  configured name stands. Rows written before keep what they hold; no
+  migration.
 - `GET /health`: `status` is `ok` only when `schema` is `ok`. Until now it
   was `ok` whenever a revision could be read, so an instance whose database
   is ahead of its code now reports `degraded`. The HTTP status stays 200.

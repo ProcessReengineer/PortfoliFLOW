@@ -197,6 +197,29 @@ def _writer_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]
 # ---------------------------------------------------------------------------
 
 
+async def test_a_reading_records_the_model_that_answered(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    """The extraction's model wins; without one the run's configured model stands."""
+    tenant_id = await seed_tenant("RDW-AM")
+    user_id = await _seed_user(app_engine, tenant_id, "pm@rdwam.example")
+    documents = [
+        _document("answered.pdf", b"%PDF answered"),
+        _document("unnamed.pdf", b"%PDF unnamed"),
+    ]
+
+    await _write(
+        app_engine,
+        tenant_id,
+        user_id,
+        documents,
+        [_extraction(model="vendor/answered-1"), _extraction()],
+    )
+
+    readings = await _readings(app_engine, tenant_id)
+    assert [reading.model for reading in readings] == ["vendor/answered-1", _MODEL]
+
+
 async def test_one_successful_extraction_writes_one_reading(
     app_engine: AsyncEngine, seed_tenant
 ) -> None:

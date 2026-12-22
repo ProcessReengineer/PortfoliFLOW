@@ -41,8 +41,13 @@ _REPO_ROOT: Path = Path(__file__).resolve().parents[2]
 #: The runtime roots whose call sites the guard walks.
 _RUNTIME_ROOTS: tuple[str, ...] = ("bot", "cli", "core", "modules", "services", "web")
 
-#: The three public methods that take a resolution.
-_METHODS: tuple[str, ...] = ("stream_response", "send_one_shot_extraction", "run_synthesis")
+#: The four public methods that take a resolution.
+_METHODS: tuple[str, ...] = (
+    "stream_response",
+    "send_one_shot_extraction",
+    "send_one_shot_extraction_result",
+    "run_synthesis",
+)
 
 #: The methods of the removed stored-credential path.
 _REMOVED_METHODS: tuple[str, ...] = (

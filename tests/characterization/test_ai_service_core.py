@@ -711,6 +711,47 @@ def test_one_shot_runs_on_its_resolution(httpx_mock: Any) -> None:
     assert request.headers["authorization"] == "Bearer sk-tenant-key"
 
 
+def _alias_llm() -> ResolvedLLM:
+    return ResolvedLLM(
+        base_url=_LLM_BASE_URL, api_key="sk-tenant-key", model="~vendor/family-latest"
+    )
+
+
+def test_one_shot_result_names_the_model_that_answered(httpx_mock: Any) -> None:
+    """The result carries the response's model, not the requested alias (ADR-0146)."""
+    httpx_mock.add_response(
+        method="POST",
+        url=_LLM_COMPLETIONS_URL,
+        json=_one_shot_response("Extracted.", model="vendor/family-7"),
+    )
+
+    result = AIServiceCore().send_one_shot_extraction_result(
+        messages=[{"role": "user", "content": "extract"}],
+        llm=_alias_llm(),
+    )
+
+    assert result.content == "Extracted."
+    assert result.model == "vendor/family-7"
+    request = httpx_mock.get_requests()[0]
+    assert json.loads(request.content)["model"] == "~vendor/family-latest"
+
+
+def test_one_shot_result_falls_back_to_the_requested_model(httpx_mock: Any) -> None:
+    """A response that names no model is recorded under the requested one."""
+    httpx_mock.add_response(
+        method="POST",
+        url=_LLM_COMPLETIONS_URL,
+        json=_one_shot_response("Extracted.", model=""),
+    )
+
+    result = AIServiceCore().send_one_shot_extraction_result(
+        messages=[{"role": "user", "content": "extract"}],
+        llm=_alias_llm(),
+    )
+
+    assert result.model == "~vendor/family-latest"
+
+
 # ---------------------------------------------------------------------------
 # send_one_shot_extraction — the output budget (ADR-0139 §3, RD-D-28)
 # ---------------------------------------------------------------------------

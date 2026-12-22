@@ -132,6 +132,9 @@ async def run_briefing_step(
                     )
                     skip_reason = "llm_error"
                 else:
+                    # The model that answered; the one asked for when the
+                    # result names none (ADR-0146).
+                    model_id = result.model or llm.model
                     texts = parse_write_briefing(result.tool_calls)
                     if texts is None:
                         skip_reason = "invalid_output"

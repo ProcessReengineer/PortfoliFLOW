@@ -125,7 +125,9 @@ async def _write_one(
             extraction,
             document,
             read_by=read_by,
-            model=model,
+            # The model that answered for this file; the run's configured
+            # model when the extraction names none (ADR-0146 §3.1).
+            model=extraction.model or model,
             prompt_version=result.prompt_version,
             keywords=keywords,
             now=now,
@@ -179,7 +181,8 @@ async def write_readings(
         documents: The run's uploads, in input order.
         result: The finished (or cancelled) run.
         keywords: The run's ad-hoc keywords.
-        model: The model that read the documents.
+        model: The run's configured model. A reading records the model its
+            extraction names and falls back to this one (ADR-0146).
         now: The ``read_at`` of every reading of the run; the current UTC
             time when omitted.
 

@@ -348,10 +348,43 @@ class SynthesisResult:
             natively.
         raw_text: The assistant message's text content (``""`` when the
             model returned only tool calls or null content).
+        model: The model the provider names in its response — with an alias
+            the model the alias resolved to (ADR-0146). ``""`` when a caller
+            builds the result without one; a consumer then falls back to
+            the model it asked for.
     """
 
     tool_calls: list[dict[str, Any]]
     raw_text: str
+    model: str = ""
+
+
+@dataclass(frozen=True)
+class OneShotResult:
+    """The outcome of one one-shot call, with the model that answered (ADR-0146).
+
+    Returned by :meth:`AIServiceCore.send_one_shot_extraction_result`.
+
+    Attributes:
+        content: The assistant's response content; ``""`` when the API
+            returns null content.
+        model: The model the provider names in its response — with an alias
+            the model the alias resolved to; the requested model when the
+            response names none.
+    """
+
+    content: str
+    model: str
+
+
+def _answering_model(response: Any, requested: str) -> str:
+    """Return the model a response names, or ``requested`` when it names none.
+
+    The name is taken as the provider gives it: not mapped, not shortened,
+    not compared with the request (ADR-0146 §2.3).
+    """
+    named = getattr(response, "model", None)
+    return named if isinstance(named, str) and named.strip() else requested
 
 
 _instance: AIServiceCore | None = None
@@ -513,10 +546,11 @@ class AIServiceCore:
             :class:`StreamEvent` records describing the turn.
         """
         if not llm.model:
-            # A resolution carrying no model cannot drive a turn. The
-            # consumers fail loudly long before they get here (ADR-0112
-            # §4b); this is the backstop that keeps a malformed resolution
-            # from reaching the API as ``model=""``.
+            # A resolution carrying no model cannot drive a turn. Every
+            # consumer's model chain ends at the built-in default
+            # (ADR-0145), so none builds one; this is the backstop that
+            # keeps a malformed resolution from reaching the API as
+            # ``model=""``.
             yield StreamEvent(
                 "error",
                 {"message": "No model resolved for this turn."},
@@ -932,6 +966,52 @@ class AIServiceCore:
                 stopped at it.
             openai.OpenAIError: Any error class the SDK raises.
         """
+        return self.send_one_shot_extraction_result(
+            messages,
+            llm=llm,
+            temperature=temperature,
+            timeout=timeout,
+            max_tokens=max_tokens,
+            max_retries=max_retries,
+        ).content
+
+    def send_one_shot_extraction_result(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        llm: ResolvedLLM,
+        temperature: float = 0.0,
+        timeout: float = 120.0,
+        max_tokens: int | None = None,
+        max_retries: int | None = None,
+    ) -> OneShotResult:
+        """Run the call of :meth:`send_one_shot_extraction` and name the model.
+
+        The same request, the same arguments and the same errors. The result
+        carries the response content and the model the provider names in its
+        response (ADR-0146) — with an alias, such as the built-in default,
+        the model the alias resolved to. The Reading Desk records that name
+        with each reading.
+
+        Args:
+            messages: OpenAI-format message list. Sent verbatim.
+            llm: This call's resolved endpoint, credential and model.
+            temperature: Sampling temperature (default ``0.0``).
+            timeout: Per-request timeout in seconds (default ``120``).
+            max_tokens: Output budget for this call, at least 1.
+            max_retries: How often the SDK may send this call again, at
+                least 0.
+
+        Returns:
+            The response content and the model that answered.
+
+        Raises:
+            ValueError: If ``max_tokens`` is below 1 or ``max_retries`` is
+                below 0.
+            OutputBudgetExceeded: If ``max_tokens`` is given and the call
+                stopped at it.
+            openai.OpenAIError: Any error class the SDK raises.
+        """
         if max_tokens is not None and max_tokens < 1:
             raise ValueError(
                 "AIServiceCore.send_one_shot_extraction: `max_tokens` must be at least 1."
@@ -941,7 +1021,7 @@ class AIServiceCore:
                 "AIServiceCore.send_one_shot_extraction: `max_retries` must be at least 0."
             )
 
-        def _run_in_new_loop() -> str:
+        def _run_in_new_loop() -> OneShotResult:
             return asyncio.run(
                 self._send_one_shot_extraction_async(
                     messages, llm, temperature, timeout, max_tokens, max_retries
@@ -988,8 +1068,8 @@ class AIServiceCore:
         timeout: float,
         max_tokens: int | None = None,
         max_retries: int | None = None,
-    ) -> str:
-        """Async implementation of :meth:`send_one_shot_extraction`.
+    ) -> OneShotResult:
+        """Async implementation of :meth:`send_one_shot_extraction_result`.
 
         ``llm`` is this call's resolution (ADR-0112 §4b, ADR-0123,
         ADR-0142): it supplies both the client and the model.
@@ -1036,7 +1116,7 @@ class AIServiceCore:
             "AIServiceCore.send_one_shot_extraction: returned %d chars",
             len(result),
         )
-        return result
+        return OneShotResult(content=result, model=_answering_model(response, active_model))
 
     # ------------------------------------------------------------------
     # Non-streaming structured synthesis (Irene / ADR-0086)
@@ -1147,7 +1227,11 @@ class AIServiceCore:
             "AIServiceCore.run_synthesis: %d tool call(s) returned.",
             len(parsed),
         )
-        return SynthesisResult(tool_calls=parsed, raw_text=message.content or "")
+        return SynthesisResult(
+            tool_calls=parsed,
+            raw_text=message.content or "",
+            model=_answering_model(response, active_model),
+        )
 
     # ------------------------------------------------------------------
     # System prompt
@@ -1483,6 +1567,7 @@ def get_ai_service_core() -> AIServiceCore:
 __all__ = [
     "AIServiceCore",
     "EventType",
+    "OneShotResult",
     "ResolvedLLM",
     "StreamEvent",
     "SynthesisResult",

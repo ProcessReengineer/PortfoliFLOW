@@ -68,6 +68,35 @@ def core() -> AIServiceCore:
 
 
 @pytest.mark.asyncio
+async def test_run_synthesis_names_the_model_that_answered(
+    core: AIServiceCore, httpx_mock: Any
+) -> None:
+    """The result carries the response's model; the requested one when it names none."""
+    httpx_mock.add_response(
+        method="POST",
+        url=_COMPLETIONS_URL,
+        json=_completion(content="Calm book.") | {"model": "vendor/answered-1"},
+    )
+    httpx_mock.add_response(
+        method="POST",
+        url=_COMPLETIONS_URL,
+        json=_completion(content="Calm book.") | {"model": ""},
+    )
+    call = {
+        "system_prompt": "You are Irene.",
+        "context_messages": [{"role": "user", "content": "beat"}],
+        "tool": SURFACE_FINDING_TOOL_V0,
+        "llm": _LLM,
+    }
+
+    named = await core.run_synthesis(**call)
+    unnamed = await core.run_synthesis(**call)
+
+    assert named.model == "vendor/answered-1"
+    assert unnamed.model == _MODEL
+
+
+@pytest.mark.asyncio
 async def test_run_synthesis_sends_tool_choice_auto_non_streaming(
     core: AIServiceCore, httpx_mock: Any
 ) -> None:

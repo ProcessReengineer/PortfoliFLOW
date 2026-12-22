@@ -279,13 +279,16 @@ class ScraperService:
                 preselected=preselected is not None,
             )
 
-            raw_response = get_ai_service().send_one_shot_extraction(
+            answer = get_ai_service().send_one_shot_extraction_result(
                 messages=messages,
                 llm=llm,
                 timeout=_EXTRACTION_TIMEOUT_S,
                 max_tokens=_EXTRACTION_MAX_TOKENS,
                 max_retries=_EXTRACTION_MAX_RETRIES,
             )
+            raw_response = answer.content
+            # The model that answered, for the reading's provenance (ADR-0146).
+            extraction.model = answer.model
         except OutputBudgetExceeded:
             extraction.error = (
                 f"The reading exceeded the output budget of {_EXTRACTION_MAX_TOKENS} tokens."

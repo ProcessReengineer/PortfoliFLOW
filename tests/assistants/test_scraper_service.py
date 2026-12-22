@@ -38,7 +38,10 @@ def _llm(model: str = _MODEL) -> ResolvedLLM:
 
 @pytest.fixture
 def stub_ai_service(monkeypatch):
-    """Replace ``AIServiceCore.send_one_shot_extraction`` with a stub.
+    """Replace ``AIServiceCore.send_one_shot_extraction_result`` with a stub.
+
+    A queued string is answered as a :class:`OneShotResult` under the
+    requested model; a queued ``OneShotResult`` is answered as it is.
 
     Returns a dict with:
       - 'calls': list of dicts recording each invocation (messages, llm)
@@ -59,7 +62,9 @@ def stub_ai_service(monkeypatch):
         if kind == "raise":
             assert isinstance(value, BaseException)
             raise value
-        return value
+        if isinstance(value, ai_core_mod.OneShotResult):
+            return value
+        return ai_core_mod.OneShotResult(content=value, model=llm.model)
 
     # ADR-0038 split: services/scraper/service.py imports the Qt-free
     # core, not the legacy shim. Patch the core's class method.
@@ -67,7 +72,7 @@ def stub_ai_service(monkeypatch):
 
     monkeypatch.setattr(
         ai_core_mod.AIServiceCore,
-        "send_one_shot_extraction",
+        "send_one_shot_extraction_result",
         _fake_send,
     )
 
@@ -169,6 +174,26 @@ class TestLoadScraperPrompt:
 
 
 class TestScraperServiceHappyPath:
+    def test_extraction_names_the_model_that_answered(
+        self, stub_ai_service, two_keywords, pdf_attachment
+    ) -> None:
+        """The provider's name reaches the extraction, not the configured one (ADR-0146)."""
+        from services.ai_service_core import OneShotResult
+        from services.scraper.service import ScraperService
+
+        stub_ai_service["responses"].append(
+            ("return", OneShotResult(content=_valid_response(), model="vendor/answered-1"))
+        )
+
+        result = ScraperService().scrape_reports(
+            attachments=[pdf_attachment],
+            keywords=two_keywords,
+            llm=_llm(),
+        )
+
+        assert result.extractions[0].error is None
+        assert result.extractions[0].model == "vendor/answered-1"
+
     def test_scrape_single_file_happy_path(
         self, stub_ai_service, two_keywords, pdf_attachment
     ) -> None:

@@ -23,7 +23,7 @@ against, and what has shipped. It records no history — that lives in git and i
 - **Active** is in progress now. **Next** has two parts: a ranked list, whose
   order is the priority, and a stock of items that are decided but not yet
   ranked; an item of the stock gets its rank by an owner decision. A paused
-  item keeps its place and says so in its title. **Ideas** are unprioritised
+  item stays in the ranked list and says so in its title. **Ideas** are unprioritised
   future directions; an idea becomes an item in Next only by an owner
   decision, and a new Area or a wholly new functional area is not taken up
   while the feature-complete principle holds.

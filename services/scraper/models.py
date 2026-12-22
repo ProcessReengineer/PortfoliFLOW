@@ -147,6 +147,8 @@ class ReportExtraction:
         currency: The document's currency, or "".
         page_count: The page count as reported by the model, or ``None``.
         note: The reading note, or ``None``.
+        model: The model the provider named as having read the file
+            (ADR-0146), or "" when no call answered.
     """
 
     filename: str
@@ -162,6 +164,7 @@ class ReportExtraction:
     currency: str = ""
     page_count: int | None = None
     note: ReadingNote | None = None
+    model: str = ""
 
 
 @dataclass

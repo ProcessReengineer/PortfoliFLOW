@@ -101,7 +101,9 @@ class _StubCore:
         raise_exc: Exception | None = None,
         briefing_calls: list[dict[str, Any]] | None = None,
         briefing_raise: Exception | None = None,
+        briefing_model: str = "",
     ) -> None:
+        self._briefing_model = briefing_model
         self._tool_calls = tool_calls or []
         self._raise = raise_exc
         self._briefing_calls = (
@@ -147,10 +149,28 @@ class _StubCore:
         if tool["function"]["name"] == WRITE_BRIEFING_TOOL_NAME:
             if self._briefing_raise is not None:
                 raise self._briefing_raise
-            return SynthesisResult(tool_calls=self._briefing_calls, raw_text="")
+            return SynthesisResult(
+                tool_calls=self._briefing_calls, raw_text="", model=self._briefing_model
+            )
         if self._raise is not None:
             raise self._raise
         return SynthesisResult(tool_calls=self._tool_calls, raw_text="")
+
+
+async def test_briefing_records_the_model_that_answered(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    """The briefing row names the model of the response, not the one asked for (ADR-0146)."""
+    tenant_id = await seed_tenant("beat-answering-model")
+    core = _StubCore(tool_calls=[], briefing_model="vendor/answered-1")
+
+    async with tenant_context(app_engine, tenant_id) as session:
+        result = await run_beat(session, core, llm=_TEST_LLM, now=datetime.now(timezone.utc))
+
+        assert result.briefing_status == "written"
+        row = await IreneBriefingRepository(session).newest()
+        assert row is not None
+        assert row.model_id == "vendor/answered-1"
 
 
 async def test_beat_silence_writes_nothing(app_engine: AsyncEngine, seed_tenant) -> None:

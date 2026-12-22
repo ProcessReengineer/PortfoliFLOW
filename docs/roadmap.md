@@ -2,7 +2,7 @@
 
 **Status:** feature-complete since 2026-09-29 — refinement of the existing Areas;
 no new Areas and no wholly new functional areas.
-**Last updated:** 2026-12-21
+**Last updated:** 2026-12-22
 **Owner:** Soenke (ProcessReengineer)
 
 This is the steering document for PortfoliFLOW: what is being worked on, what
@@ -15,37 +15,47 @@ against, and what has shipped. It records no history — that lives in git and i
 **How to read it.**
 
 - Items carry a flat running number (`#001`, `#002`, …) that never encodes the
-  bucket and is never reused. **Next free ID: `#102`.**
+  bucket and is never reused. **Next free ID: `#104`.**
 - An ID sits in exactly one bucket. An item that shipped in part stays where its
   remaining scope is, and its block says what shipped; the Shipped record lists
   items with nothing left. Where a finished item left a separate remainder,
   that remainder is an unnumbered idea naming its origin.
-- **Active** is in progress now. **Next** is ranked: the order is the
-  priority. **Ideas** are unprioritised future directions; an idea becomes an
-  item in Next only by an owner decision, and a new Area or a wholly new
-  functional area is not taken up while the feature-complete principle holds.
+- **Active** is in progress now. **Next** has two parts: a ranked list, whose
+  order is the priority, and a stock of items that are decided but not yet
+  ranked; an item of the stock gets its rank by an owner decision. A paused
+  item keeps its place and says so in its title. **Ideas** are unprioritised
+  future directions; an idea becomes an item in Next only by an owner
+  decision, and a new Area or a wholly new functional area is not taken up
+  while the feature-complete principle holds.
 
 ---
 
 ## Active
 
-### #067 — Provider channel Stage B: directory, relay, portal
+### #025 — Hosted deployment (Hetzner)
 
-- **Purpose:** the operated half of the provider channel — the signed directory
-  published on portfoliflow.com, a zero-knowledge relay, a provider portal, and
-  the instance-side arming of the Stage A contract.
-- **Shipped so far (stage B-1):** the publishing-key ring, directory
-  verification by key id, the `provider_channel.enabled` setting, the
-  `x25519-sealed-box` export contract, and the directory fetch/cache client
-  with the `directory-refresh` / `directory-status` commands.
-- **Remaining:** the B-1 instance side (the `enabled` switch's consumer, the
-  refresh timer and gesture, the directory panel, the suggestion filter and
-  the export gesture), then B-2 relay and B-3 portal; the `engagements` object
-  last and droppable. Test providers only; real providers are the named
-  successor "Stage B.1"; no remuneration mechanics (Stage C is legal-gated).
-- **ADR:** ADR-0129; decisions of record in
-  [`docs/concepts/provider-channel-stage-b-decisions.md`](concepts/provider-channel-stage-b-decisions.md).
-- **Depends on:** #061 (shipped).
+- **Purpose:** a production instance for the first users other than the owner.
+  The local installer (ADR-0124) does not cover it.
+- **Shipped so far:** the platform database role (ADR-0143): the web process
+  reaches its cross-tenant paths as `portfoliflow_platform` and needs no
+  superuser credential, with `portfoliflow create-platform-role` for a
+  database that already exists; and the hosted deployment pack
+  ([`docs/deploy/hosted-deployment.md`](deploy/hosted-deployment.md)):
+  Postgres as a podman Quadlet unit, the web unit, the two environment files
+  and the `portfoliflow-admin` wrapper, a Caddy site block with named tenant
+  hosts (tenant routing is by subdomain), a fail2ban jail for failed logins,
+  encrypted backups with a restore check, and a health monitor. CI runs the
+  fast tier on Python 3.14 as well. Test tenants (HS-5):
+  `portfoliflow import-existing-portfolio` imports a workbook into a
+  tenant as its owner, through the import the web route uses
+  (`services/workbook_import.py`); the guide's "Adding a tenant" is one
+  checklist from the choice of subdomain to the login, and the handbook
+  carries the first-steps text for a tester (§3a).
+- **Remaining:** the first walk of the guide on the server (bring-up, restore,
+  monitor, upgrade rehearsal); then automatic deployment (CD), an application
+  container, on-demand TLS or a wildcard certificate, and narrow grants for
+  the platform role (the successor ADR-0143 names).
+- **ADR:** ADR-0143. **Depends on:** #015 (shipped).
 
 ### #070 — UX overhaul and user manual
 
@@ -58,78 +68,19 @@ against, and what has shipped. It records no history — that lives in git and i
   Cases (A-3: the Section built on the pf vocabulary by #078, accepted with it
   on 2026-11-18).
 - **Remaining, in order:** A-2 Back Office, A-4 Admin and My settings, A-5
-  Front Office and the shell, A-7 Assistants; then the user manual.
+  Front Office and the shell, A-7 Assistants, A-8 Planning Desk; then the
+  user manual. Investor Communication has one Section, the Portfolio Review,
+  and is brought to the standard with that Section's restructure (#046), not
+  in a strand of its own.
 - **ADR:** ADR-0134 (Section as one view); conventions in
   [`docs/ux/ui-standards.md`](ux/ui-standards.md).
 - **Depends on:** none; A-6 shipped 2026-10-10 on #069.
 
-### #076 — Voice providers, round 2
-
-- **Purpose:** Shirley's voice messages (web chat and Telegram) stop depending
-  on OpenAI, whose speech models retire on 2027-01-06 (text-to-speech) and
-  2027-02-26 (transcription). Speech-to-text and text-to-speech become two
-  ports with one adapter each, chosen per tenant and per half: any OpenAI-wire
-  server (a tenant's own, keyless), ElevenLabs natively, or OpenAI until its
-  shutdown. No provider default — with nothing chosen the half is inactive and
-  the Admin card says so; the program always starts. Telegram voice replies
-  are transcoded to Ogg/Opus with the host `ffmpeg` when needed.
-- **Shipped so far:** the implementation strand (ADR-0136): the two speech
-  ports with one adapter per half; provider selection per half on the Voice
-  cards with no provider default and a computed state line; the keyless
-  `openai_compatible` adapter, the native ElevenLabs adapter and the legacy
-  `openai` declaration; Ogg check and `ffmpeg` transcoding for Telegram voice
-  notes; boolean settings on the Admin cards as switches; operator
-  documentation and the local-engines deployment guide.
-- **Remaining:** the implementation walk on a real ElevenLabs key and a local
-  engine (deferred to the voice-call strand #077, which needs the same
-  credential session); the legacy `openai` declaration is removed after
-  2027-02-26. ElevenLabs' `opus_48000_64` was observed Ogg-containered on a
-  real account on 2026-10-14 — the adapter declares `audio/ogg` and Telegram
-  needs no transcode for it; the observation ADR-0136 §9 left open is closed.
-- **ADR:** ADR-0136.
-- **Depends on:** none. Must ship before 2027-01-06.
-
-### #077 — Shirley voice call
-
-- **Purpose:** the phone mode the website announces — a fluid spoken
-  conversation with Shirley in the browser, interruption included. A
-  vendor-hosted conversational agent (ElevenLabs Agents in v1, behind a call
-  port) carries Shirley's persona and knows nothing about the book; one
-  read-only client tool, `ask_shirley`, runs an ordinary Shirley turn through
-  the user's session and relays the answer, and the call's transcript lands
-  in the chat history. Per-tenant opt-in with its own key and no
-  deployment-wide switch; the vendor agent is provisioned from a definition
-  in the repository. Voice messages stay as they are; Telegram keeps voice
-  messages only.
-- **Shipped so far:** the implementation strand (ADR-0137): the `voice_call`
-  declaration and Admin card with its state line; the call package
-  (`services/voice_call/`: port, ElevenLabs provider, agent definition with
-  the composed call prompt and a generated capability block, read-only tool
-  allowlist, speakable rewrite, job records); the `ask_shirley` job behind
-  the turn lock with its relay and history lines; the session endpoint with
-  lazy, hash-compared agent provisioning; the browser panel and the vendored
-  SDK adapter; `/static` revalidation; operator documentation (handbook §8a).
-  Walked on a real account 2026-10-15/16 and 2026-10-24: calls, lookups with
-  charts, interruption, extending a pending request, timeouts, both languages,
-  the failure surfaces, mute, call end and reload; no code defect in the
-  record. Release hygiene after the build (key scrub in the voice adapter,
-  per-tenant first-start lock, same-name agent adoption, memo drop on a failed
-  mint); the Soul's character edit and the first-person call addendum with a
-  complete capability list; the card's model and voice lists on request; the
-  default conversation model chosen by ear.
-- **Remaining:** the conversation style — today the tool call blocks and an
-  interruption discards the running lookup — is a separate owner decision
-  (non-blocking delivery as sketched under the ADR's Alternatives; spike S-2
-  and a successor ADR pending), not part of this item; the vendor's
-  per-minute price and the EU-residency question before the first tenant.
-- **ADR:** ADR-0137.
-- **Depends on:** #076 (shipped). #071 (shipped) removed the wait behind
-  another person's turn: a lookup now waits only behind the same person's
-  own turn or the ceiling on concurrent turns, and the panel says which.
-
 ---
 
 ## Next
+
+**Ranked** — the order is the priority.
 
 | Rank | ID | Title | ADR |
 |---|---|---|---|
@@ -144,28 +95,36 @@ against, and what has shipped. It records no history — that lives in git and i
 | 9 | #063 | Market-data trading-hours awareness | ADR-0125 |
 | 10 | #042 | Live FX-rate supply | ADR-0099 §5, ADR-0091 |
 | 11 | #101 | Reading Desk: write each reading as its file completes | ADR-0139 |
-| 12 | #025 | Hosted deployment (Hetzner) | ADR-0143 |
-| 13 | #036 | Bloomberg live smoke | ADR-0090 – ADR-0093, ADR-0096 |
-| 14 | #007 | Investment sub-class field | — |
-| 15 | #031 | Sample-data fidelity follow-ups | ADR-0081 |
-| 16 | #073 | Scope the autouse `reset_schema` in `tests/services` | — |
-| 17 | #074 | Register default AI tools from the composition root | — |
-| 18 | #075 | Speed up the example-portfolio roundtrip test | — |
-| 19 | #079 | FX-rate series read tool for Shirley | — |
-| 20 | #080 | Manager view | — |
-| 21 | #081 | `nav_move` watch family for reported investments | ADR-0116 annex |
-| 22 | #082 | Press review per investment or manager | ADR-0022, ADR-0023 |
-| 23 | #083 | Document input for Shirley | ADR-0022, ADR-0023, ADR-0139 |
-| 24 | #084 | Reading room | ADR-0139 §10 |
-| 25 | #085 | Reading Desk: monthly-letter profile | ADR-0139 |
-| 26 | #086 | Stated-vs-book performance reconciliation | — |
-| 27 | #087 | Prospective-commitment impact | ADR-0104 |
-| 28 | #088 | Hedge ratio and currency exposure per fund | — |
-| 29 | #089 | Background Shirley jobs landing in a case | — |
-| 30 | #090 | Generated briefing documents | ADR-0073 §5 |
-| 31 | #091 | Dictated conversation notes | ADR-0136 |
-| 32 | #096 | Reading Desk as a data source for the book | ADR-0139, ADR-0092 |
-| 33 | #100 | Remove the deprecated environment bot-token path | ADR-0112 |
+| 12 | #036 | Bloomberg live smoke | ADR-0090 – ADR-0093, ADR-0096 |
+| 13 | #102 | Preqin connector | ADR-0090 – ADR-0093, ADR-0096 |
+| 14 | #103 | SimCorp Dimension connector | — |
+| 15 | #007 | Investment sub-class field | — |
+| 16 | #031 | Sample-data fidelity follow-ups | ADR-0081 |
+| 17 | #067 | Provider channel Stage B: directory, relay, portal (paused) | ADR-0129 |
+
+**Not yet ranked** — decided items, in ID order. Each gets its rank by an owner
+decision when it is taken up.
+
+| ID | Title | ADR |
+|---|---|---|
+| #073 | Scope the autouse `reset_schema` in `tests/services` | — |
+| #074 | Register default AI tools from the composition root | — |
+| #075 | Speed up the example-portfolio roundtrip test | — |
+| #079 | FX-rate series read tool for Shirley | — |
+| #080 | Manager view | — |
+| #081 | `nav_move` watch family for reported investments | ADR-0116 annex |
+| #082 | Press review per investment or manager | ADR-0022, ADR-0023 |
+| #083 | Document input for Shirley | ADR-0022, ADR-0023, ADR-0139 |
+| #084 | Reading room | ADR-0139 §10 |
+| #085 | Reading Desk: monthly-letter profile | ADR-0139 |
+| #086 | Stated-vs-book performance reconciliation | — |
+| #087 | Prospective-commitment impact | ADR-0104 |
+| #088 | Hedge ratio and currency exposure per fund | — |
+| #089 | Background Shirley jobs landing in a case | — |
+| #090 | Generated briefing documents | ADR-0073 §5 |
+| #091 | Dictated conversation notes | ADR-0136 |
+| #096 | Reading Desk as a data source for the book | ADR-0139, ADR-0092 |
+| #100 | Remove the deprecated environment bot-token path | ADR-0112 |
 
 ### #065 — openai SDK 3.x migration
 
@@ -229,7 +188,10 @@ against, and what has shipped. It records no history — that lives in git and i
   the portfolio aggregate, then one aggregate per sub-asset class, then one
   six-tile set per investment.
 - **Remaining:** everything; aggregation reuses the converted review seam
-  server-side (`investment_ids`). A short surface ADR at kickoff.
+  server-side (`investment_ids`). A short surface ADR at kickoff. The rebuilt
+  Section is also Investor Communication's part of the UX overhaul (#070): it
+  is built on the pf vocabulary and closes the Area's row of the acceptance
+  checklist in [`docs/ux/ui-standards.md`](ux/ui-standards.md).
 - **Depends on:** #013 (shipped). Starting basis for #047.
 
 ### #001 — Portfolio Review PDF export and detail areas
@@ -274,31 +236,6 @@ against, and what has shipped. It records no history — that lives in git and i
   of record for it.
 - **ADR:** ADR-0139 §5. **Depends on:** #098 (shipped).
 
-### #025 — Hosted deployment (Hetzner)
-
-- **Purpose:** a production instance for the first users other than the owner.
-  The local installer (ADR-0124) does not cover it.
-- **Shipped so far:** the platform database role (ADR-0143): the web process
-  reaches its cross-tenant paths as `portfoliflow_platform` and needs no
-  superuser credential, with `portfoliflow create-platform-role` for a
-  database that already exists; and the hosted deployment pack
-  ([`docs/deploy/hosted-deployment.md`](deploy/hosted-deployment.md)):
-  Postgres as a podman Quadlet unit, the web unit, the two environment files
-  and the `portfoliflow-admin` wrapper, a Caddy site block with named tenant
-  hosts (tenant routing is by subdomain), a fail2ban jail for failed logins,
-  encrypted backups with a restore check, and a health monitor. CI runs the
-  fast tier on Python 3.14 as well. Test tenants (HS-5):
-  `portfoliflow import-existing-portfolio` imports a workbook into a
-  tenant as its owner, through the import the web route uses
-  (`services/workbook_import.py`); the guide's "Adding a tenant" is one
-  checklist from the choice of subdomain to the login, and the handbook
-  carries the first-steps text for a tester (§3a).
-- **Remaining:** the first walk of the guide on the server (bring-up, restore,
-  monitor, upgrade rehearsal); then automatic deployment (CD), an application
-  container, on-demand TLS or a wildcard certificate, and narrow grants for
-  the platform role (the successor ADR-0143 names).
-- **ADR:** ADR-0143. **Depends on:** #015 (shipped).
-
 ### #036 — Bloomberg live smoke
 
 - **Purpose:** Live Data Import is built (identifiers, provider port and
@@ -308,6 +245,36 @@ against, and what has shipped. It records no history — that lives in git and i
 - **Remaining:** one live run against an entitled Terminal — install `blpapi`,
   enable the adapter, run a tenant-scoped manual tick. Operator-gated.
 - **ADR:** ADR-0090 – ADR-0093, ADR-0096.
+
+### #102 — Preqin connector
+
+- **Purpose:** private-markets reference data from Preqin, for the funds in
+  the book and for questions that come up in a conversation with Shirley:
+  where a fund stands against its peers, which cash flows Preqin projects for
+  it, which comparable funds are raising at the same time. Today `preqin` is
+  an identifier scheme only (ADR-0096); nothing reads from Preqin.
+- **Remaining:** everything, the concept first — which queries, where the
+  connector sits (an adapter behind the provider port of Live Data Import, a
+  read tool for Shirley, or both), and a tenant's own API key under Admin →
+  Providers & Credentials. No API key is at hand: the build is verified
+  against fixtures and finished on a live key when a tenant needs it, as for
+  #036.
+- **ADR:** ADR-0090 – ADR-0093 and ADR-0096 for the port and the identifier
+  scheme; a decision of record of its own at kickoff.
+- **Depends on:** none. Takes the Preqin adapter out of the idea
+  "Market-data breadth".
+
+### #103 — SimCorp Dimension connector
+
+- **Purpose:** a data connector to SimCorp Dimension, the investment
+  management system many institutional investors keep their book in. What it
+  is to carry is part of the concept.
+- **Remaining:** a feasibility check first — which interface SimCorp
+  Dimension offers a third party, under which licence, and what a tenant's IT
+  has to open; then the concept: what the connector carries (positions,
+  transactions, valuations), in which direction, and how it stands beside the
+  Excel import. No access is at hand.
+- **Depends on:** none.
 
 ### #007 — Investment sub-class field
 
@@ -325,6 +292,33 @@ against, and what has shipped. It records no history — that lives in git and i
   route listed funds to the total-return surface instead of private-markets
   multiples. (Cash treatment is settled by ADR-0100 and ADR-0103.)
 - **ADR:** ADR-0081.
+
+### #067 — Provider channel Stage B: directory, relay, portal (paused)
+
+- **Status:** paused since October 2026. No release since has carried the
+  directory publication, and the record names none for it (B-D-24, addendum
+  of 2026-10-27). The item resumes by an owner decision.
+- **Purpose:** the operated half of the provider channel — the signed directory
+  published on portfoliflow.com, a zero-knowledge relay, a provider portal, and
+  the instance-side arming of the Stage A contract.
+- **Shipped so far (stage B-1):** the publishing-key ring, directory
+  verification by key id, the `provider_channel.enabled` setting, the
+  `x25519-sealed-box` export contract, and the directory fetch/cache client
+  with the `directory-refresh` / `directory-status` commands.
+- **Remaining:** the B-1 instance side (the `enabled` switch's consumer, the
+  refresh timer and gesture, the directory panel, the suggestion filter and
+  the export gesture), then B-2 relay and B-3 portal; the `engagements` object
+  last and droppable. Test providers only; real providers are the named
+  successor "Stage B.1"; no remuneration mechanics (Stage C is legal-gated).
+- **Before it resumes:** the signed `directory_version 1` was never published
+  and its validity ended on 2026-12-09, so the first publication signs
+  `directory_version 2` (B-D-24). The successor key `portfoliflow-2027-01`
+  takes over on 2027-01-01 (B-D-16) and is already in the key ring: decide
+  which key signs the first publication, and check how the ring treats a
+  document signed by the earlier key after that date.
+- **ADR:** ADR-0129; decisions of record in
+  [`docs/concepts/provider-channel-stage-b-decisions.md`](concepts/provider-channel-stage-b-decisions.md).
+- **Depends on:** #061 (shipped).
 
 ### #073 — Scope the autouse `reset_schema` in `tests/services`
 
@@ -526,9 +520,10 @@ per-user trust setting and an audit log.
 
 **#018 — Shirley: full app control.** Shirley operates every function of every
 Area through tools, never beyond what the user may do. Carries the remainder of
-#015: role-bound tool trust (ADR-0022 §4) only has a subject once Shirley has
-write tools — today one is registered, `case_add` (ADR-0138 §10), scoped to a
-case's working file and additive only.
+#015: role-bound tool trust (the per-role overlay ADR-0022 names as a
+follow-up) only has a subject once Shirley has write tools — today one is
+registered, `case_add` (ADR-0138 §10), scoped to a case's working file and
+additive only.
 
 **#020 — Shirley: analysis reads, phase 2.** Deterministic read tools for the
 remaining surfaces a user sees — portfolio review, benchmark comparison,
@@ -576,8 +571,8 @@ positions, specified and deferred in ADR-0097 §8.
 pair sets, a configurable price direction, and a pacing family after #023.
 
 **Market-data breadth (from #036).** FIGI persistence, the weight-DTO successor
-ADR, a capability-based live-eligibility rule, Preqin and PitchBook adapters,
-credentialed Bloomberg variants.
+ADR, a capability-based live-eligibility rule, a PitchBook adapter,
+credentialed Bloomberg variants. The Preqin adapter became #102.
 
 **Limits surface extras (from #019).** PDF export of the limits view and a
 drill-down from asset class to investments.
@@ -669,6 +664,40 @@ tenant deactivated; its data stays in the database and in the backups.
 An operation that removes a tenant's data needs its own decision on audit
 rows, backups and the system tenant's records.
 
+**Voice providers: what #076 left (from #076).** The legacy `openai`
+declaration of the voice cards is removed once OpenAI's speech models are
+gone: text to speech retires on 2027-01-06, transcription on 2027-02-26
+(ADR-0136). The implementation walk on a real ElevenLabs key and on a local
+engine, which #076 deferred to the voice-call walk, is not on record as done.
+
+**Voice call: conversation style (from #077).** Today the `ask_shirley` tool
+call blocks, and an interruption discards the running lookup. Non-blocking
+delivery, as sketched under ADR-0137's Alternatives, is a separate owner
+decision; spike S-2 and a successor ADR come first.
+
+**Voice call: price and EU residency (from #077).** The vendor's per-minute
+price and the EU-residency question are settled before the first tenant uses
+the call.
+
+**Platform role: what ADR-0143 left open (from #025).** The two external tick
+commands still connect as the superuser; the guided installer does not create
+the platform role, so a local installation runs on the fallback of ADR-0143
+clause 2; and the name `audit_engine` describes one of the six uses of the
+privileged connection.
+
+**Per-loop engine cache for tools (from #071).** The optimisation ADR-0047
+names, which ADR-0144 calls more attractive now that turns run concurrently.
+Not built.
+
+**Staged lint rules (from #054).** Thirteen ruff rules are still parked in
+`pyproject.toml` as staged adoption (ADR-0109 §1); taking them off the list
+was to ride #054, which has shipped. A parked rule does not guard new code,
+so the hits have grown since.
+
+**Analytics typing island (from #054).** `services/analytics/` enters the
+pyright island set with the adoption of `pandas-stubs` (ADR-0110), tracked
+until now only in #054's post-release note.
+
 **#092 — Fee terms and fee drag.** Fee terms on the investment (management fee
 basis and rate, carry, hurdle, catch-up) and a fee-drag comparison across
 funds of one manager or vintage; the question behind every re-up that the
@@ -752,6 +781,8 @@ testing shows the need.
 | #069 | Watch Desk refinement: briefing artefact, watch-point scope, presets | 2026-10-12 | ADR-0133 |
 | #071 | Per-user / per-tenant AI turn lock | 2026-12-18 | ADR-0144 |
 | #072 | Tenant and credential resolution in the bot and the AI core | 2026-12-06 | ADR-0142 |
+| #076 | Voice providers, round 2 | 2026-10-27 | ADR-0136 |
+| #077 | Shirley voice call | 2026-10-27 | ADR-0137 |
 | #078 | Cases rework: the working file | 2026-11-18 | ADR-0138 |
 | #095 | Reading Desk v1 | 2026-11-30 | ADR-0139 – ADR-0141 |
 | #098 | Reading Desk hardening | 2026-12-21 | ADR-0139 |

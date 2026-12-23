@@ -48,6 +48,7 @@ from __future__ import annotations
 import logging
 from uuid import UUID
 
+from core.exceptions import PortfoliFlowError
 from services.ai_service_core import ResolvedLLM
 from services.investments.credential_resolver import (
     CredentialResolver,
@@ -75,12 +76,15 @@ NO_RESEARCH_LLM_MESSAGE = (
 )
 
 
-class ResearchLLMUnavailableError(Exception):
+class ResearchLLMUnavailableError(PortfoliFlowError):
     """This call's OpenRouter credential resolved to nothing.
 
     The web research twin of ``web.routes.scraper._ScraperUnconfiguredError``.
     The tool wrapper turns it into an in-band envelope body — web research is
     a ``READ_EXTERNAL_UNTRUSTED`` tool and never raises at the model.
+
+    A ``PortfoliFlowError`` (ADR-0151 §3): its message is the notice a person
+    is meant to read.
 
     Only the *credential* half raises it: the model chain always terminates in
     :data:`~services.llm_defaults.DEFAULT_MODEL`, so "no model" is not an

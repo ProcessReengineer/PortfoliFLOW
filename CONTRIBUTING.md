@@ -82,7 +82,8 @@ ones contributors most often trip over:
 - English everywhere in code, comments, and documentation (ADR-0008).
   German is permitted only as domain data values.
 - Python 3.11+ with modern type syntax; Google-style docstrings on all
-  public APIs; all exceptions subclass `PortfoliFlowError`.
+  public APIs; exceptions subclass `PortfoliFlowError` (the named
+  exceptions to that rule are in `AGENTS.md`, 'Code conventions').
 - `services/analytics/` is pure: no database access and no web-framework
   or other presentation coupling. This is enforced by a regression test.
 - Adding a module touches as few existing lines as possible, at the known

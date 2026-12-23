@@ -103,6 +103,7 @@ from core.exceptions import (
     MissingFxRateError,
     PlanHorizonInvalidError,
     PlanSeamMissingError,
+    ValidationError,
 )
 from core.repositories._case_common import _MUTABLE_STATES
 from core.repositories._session import tenant_context
@@ -260,7 +261,7 @@ _FAMILY_LABEL: dict[str, str] = {"saa": "SAA", "anlv": "AnlV"}
 _MILLIONS: float = 1_000_000.0
 
 
-class ViewParameterError(ValueError):
+class ViewParameterError(ValidationError):
     """Raised when a view toggle carries a value the surface never emits.
 
     The three toggles (periodisation, horizon, currency view, world view) are
@@ -269,6 +270,10 @@ class ViewParameterError(ValueError):
     like a malformed overlay parameter — a bad request that says which key is
     unreadable — rather than silently falling back to a default, which would
     answer a question the operator did not ask.
+
+    A ``ValidationError`` (ADR-0151 §3) and no longer a ``ValueError``: the
+    handlers of this module name the class, and its message is what the
+    Section's notice shows.
     """
 
 

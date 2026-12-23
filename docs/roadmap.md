@@ -636,11 +636,6 @@ markup comes apart, and `tests/web/test_reading_desk_routes.py` and
 One shared helper would replace both; the file is shared ground, so the
 change needs one full run of the fast tier.
 
-**`JsonParseError` in the exception hierarchy (from #098).**
-`JsonParseError` in `services/scraper/json_parser.py` derives from
-`Exception`, not from `PortfoliFlowError` (ADR-0044). The Reading Desk's
-extraction service and the web research service catch it.
-
 **Exception text inside tool bodies (from #098).** The registry no longer
 puts a tool's exception text into the answer the model reads (D-HS-4-11),
 but three places in tool bodies still do it themselves: one in

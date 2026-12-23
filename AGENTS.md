@@ -136,7 +136,20 @@ If a task asks you to break one of these rules, stop and say why.
   ```
 
 - Exceptions are typed and derive from `PortfoliFlowError`
-  (`core/exceptions.py`, ADR-0044).
+  (`core/exceptions.py`, ADR-0044). `web/errors.py` shows the message of a
+  `PortfoliFlowError` to the person as it is, so write it for a person.
+  Three kinds of class stand outside the hierarchy (ADR-0151), pinned by
+  `tests/regression/test_exceptions_derive_from_portfoliflow_error.py`:
+  - the roots of the self-contained packages, which import nothing from
+    `core/`: `services/voice`, `services/voice_call`, `services/market_data`,
+    `services/provider_channel`, `services/provider_directory` and
+    `services/openrouter_catalog.py`;
+  - a private control-flow class (`_Name`), raised and caught inside one
+    module;
+  - `JsonParseError`, whose message quotes a model's response.
+
+  A new exception class joins the hierarchy; the guard's lists grow only by
+  a decision. `tools/` is outside the rule.
 - No `print()` outside the CLI; log through `logging.getLogger(__name__)`.
 - `web/` reads no environment variable itself: web configuration is a
   `WebSettings` field read through `request.app.state.settings`

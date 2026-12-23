@@ -20,14 +20,20 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+from core.exceptions import PortfoliFlowError
+
 logger = logging.getLogger(__name__)
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _CAPABILITIES_PATH = _REPO_ROOT / "config" / "scraper_model_capabilities.json"
 
 
-class UnsupportedModelError(Exception):
-    """Raised when the selected model has no entry in the capability map."""
+class UnsupportedModelError(PortfoliFlowError):
+    """Raised when the selected model has no entry in the capability map.
+
+    A ``PortfoliFlowError`` (ADR-0151 §3): the message names the model and
+    the place to set another one, and a person may read it as it is.
+    """
 
 
 @dataclass(frozen=True)

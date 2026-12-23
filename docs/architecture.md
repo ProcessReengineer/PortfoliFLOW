@@ -97,7 +97,7 @@ Cross-cutting infrastructure that every other layer depends on. Kept minimal and
 | `base_module.py` | Abstract base class every Module subclasses. Enforces `module_name` and `module_area` at construction time (ADR-0003). |
 | `chart_helpers.py` | Shared matplotlib helpers for the DataStore-bound report builders and Shirley's chart tool. Never imported by `web/`. |
 | `config.py` | `Settings` dataclass loaded from environment / `.env`. Injected, not global. |
-| `exceptions.py` | `PortfoliFlowError` hierarchy. Every project exception subclasses it (ADR-0044, supersedes ADR-0005). |
+| `exceptions.py` | `PortfoliFlowError` hierarchy. Project exceptions subclass it (ADR-0044, supersedes ADR-0005); the three kinds that stand outside are named in ADR-0151 and pinned by a regression guard. |
 | `logging_setup.py` | Logging initialisation. Called once per process from each entry point. |
 | `data_store.py` | In-memory named-DataFrame store. A Stage-2 sunset artefact (ADR-0094 §5): still consumed by the DataStore-coupled reporting engine and a few module shells; not used by `web/` per ADR-0041 (ADR-0004). |
 | `decimal_input.py` | Server-side parsing of operator-typed numbers in German or English notation (`docs/ux/ui-standards.md` §2.5 R10). |

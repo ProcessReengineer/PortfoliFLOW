@@ -34,7 +34,13 @@ _JSON_FENCE_OPEN_RE = re.compile(r"```json", re.IGNORECASE)
 
 
 class JsonParseError(Exception):
-    """Raised when no JSON object can be extracted from the response."""
+    """Raised when no JSON object can be extracted from the response.
+
+    Deliberately not a ``PortfoliFlowError`` (ADR-0151 §2): the message quotes
+    the model's response, and ``web/errors.py`` would show that text to the
+    person wherever this exception reached it. Callers catch it and write a
+    message of their own.
+    """
 
 
 def _fenced_json(raw: str) -> str | None:

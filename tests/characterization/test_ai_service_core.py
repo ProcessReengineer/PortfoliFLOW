@@ -582,7 +582,7 @@ def test_context_files_appended_in_declared_order(tmp_path: Any, monkeypatch: An
     import services.ai_service_core as core_mod
 
     _seed_prompt_dir(tmp_path)
-    (tmp_path / "Shirley_ReadingDesk_Context.md").write_text("ANALYSIS_BODY", encoding="utf-8")
+    (tmp_path / "Shirley_ReadingDesk_Context.md").write_text("READINGS_BODY", encoding="utf-8")
     (tmp_path / "Shirley_ToolOrchestration_Context.md").write_text(
         "TOOLORCH_BODY", encoding="utf-8"
     )
@@ -594,11 +594,11 @@ def test_context_files_appended_in_declared_order(tmp_path: Any, monkeypatch: An
     monkeypatch.setattr("services.tool_registry.get_tool_registry", ToolRegistry)
     result = AIServiceCore().get_system_prompt("shirley")
 
-    assert result == _grounded("SOUL_BODY", "ANALYSIS_BODY", "TOOLORCH_BODY")
+    assert result == _grounded("SOUL_BODY", "READINGS_BODY", "TOOLORCH_BODY")
     soul_idx = result.index("SOUL_BODY")
-    analysis_idx = result.index("ANALYSIS_BODY")
+    readings_idx = result.index("READINGS_BODY")
     toolorch_idx = result.index("TOOLORCH_BODY")
-    assert soul_idx < analysis_idx < toolorch_idx
+    assert soul_idx < readings_idx < toolorch_idx
 
 
 def test_tool_orchestration_context_missing_falls_back_cleanly(
@@ -614,7 +614,7 @@ def test_tool_orchestration_context_missing_falls_back_cleanly(
     import services.ai_service_core as core_mod
 
     _seed_prompt_dir(tmp_path)
-    (tmp_path / "Shirley_ReadingDesk_Context.md").write_text("ANALYSIS_BODY", encoding="utf-8")
+    (tmp_path / "Shirley_ReadingDesk_Context.md").write_text("READINGS_BODY", encoding="utf-8")
     # No Shirley_ToolOrchestration_Context.md written.
 
     monkeypatch.setattr(core_mod, "_PROMPT_DIR", tmp_path)
@@ -623,7 +623,7 @@ def test_tool_orchestration_context_missing_falls_back_cleanly(
     monkeypatch.setattr("services.tool_registry.get_tool_registry", ToolRegistry)
     result = AIServiceCore().get_system_prompt("shirley")
 
-    assert result == _grounded("SOUL_BODY", "ANALYSIS_BODY")
+    assert result == _grounded("SOUL_BODY", "READINGS_BODY")
     assert "TOOLORCH_BODY" not in result
 
 
@@ -639,7 +639,7 @@ def test_empty_tool_orchestration_context_does_not_append_separator(
     import services.ai_service_core as core_mod
 
     _seed_prompt_dir(tmp_path)
-    (tmp_path / "Shirley_ReadingDesk_Context.md").write_text("ANALYSIS_BODY", encoding="utf-8")
+    (tmp_path / "Shirley_ReadingDesk_Context.md").write_text("READINGS_BODY", encoding="utf-8")
     (tmp_path / "Shirley_ToolOrchestration_Context.md").write_text("   \n   \n", encoding="utf-8")
 
     monkeypatch.setattr(core_mod, "_PROMPT_DIR", tmp_path)
@@ -648,7 +648,7 @@ def test_empty_tool_orchestration_context_does_not_append_separator(
     monkeypatch.setattr("services.tool_registry.get_tool_registry", ToolRegistry)
     result = AIServiceCore().get_system_prompt("shirley")
 
-    assert result == _grounded("SOUL_BODY", "ANALYSIS_BODY")
+    assert result == _grounded("SOUL_BODY", "READINGS_BODY")
     assert not result.endswith("\n\n")
 
 

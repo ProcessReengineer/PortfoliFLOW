@@ -265,6 +265,10 @@ If a task asks you to break one of these rules, stop and say why.
 6. **ADRs are immutable.** A correction is a successor or annex ADR, never an
    edit. Take the next number from `docs/adr/README.md`.
 7. **Roadmap items** are not implemented unless the task asks for them.
+8. **Decision registers.** A decision the code cites by ID has a row in its
+   register under `docs/concepts/`, and a strand's closing prompt files the
+   strand's register. The guard is
+   `tests/regression/test_decision_ids_have_a_register_row.py`.
 
 ## Git rules
 

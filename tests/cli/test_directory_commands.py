@@ -26,7 +26,6 @@ exercised only as the *public* half already shipped in the ring.
 from __future__ import annotations
 
 import json
-import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Final
@@ -46,6 +45,7 @@ from services.provider_directory import (
     RefreshStatus,
     signature_url_for,
 )
+from tests.cli._help import plain
 
 runner = CliRunner()
 
@@ -126,27 +126,6 @@ def _serve_the_published_fixture(httpx_mock: HTTPXMock) -> None:
     httpx_mock.add_response(url=SIGNATURE_URL, content=(FIXTURES / "directory-1.sig").read_bytes())
 
 
-#: Typer forces a Rich terminal under ``GITHUB_ACTIONS``/``FORCE_COLOR``, which
-#: styles option names in fragments — so ``--data-dir`` is no longer contiguous.
-_ANSI: Final[re.Pattern[str]] = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-
-
-def _plain(text: str) -> str:
-    """Strip ANSI escape sequences, so a help assertion holds in any terminal mode.
-
-    ``typer.rich_utils`` decides ``FORCE_TERMINAL`` when it is imported, so no
-    ``env=`` on the invocation can switch the styling off again — the assertion
-    side has to be the robust one.
-
-    Args:
-        text: Captured command output, styled or not.
-
-    Returns:
-        The same text with every CSI escape sequence removed.
-    """
-    return _ANSI.sub("", text)
-
-
 # ---------------------------------------------------------------------------
 # Help
 # ---------------------------------------------------------------------------
@@ -154,7 +133,7 @@ def _plain(text: str) -> str:
 
 def test_refresh_help_names_its_flags_and_carries_no_working_id() -> None:
     result = runner.invoke(app, ["directory-refresh", "--help"], env={"COLUMNS": "200"})
-    output = _plain(result.output)
+    output = plain(result.output)
 
     assert result.exit_code == 0, result.output
     assert "--url" in output
@@ -166,7 +145,7 @@ def test_refresh_help_names_its_flags_and_carries_no_working_id() -> None:
 
 def test_status_help_names_its_flags_and_carries_no_working_id() -> None:
     result = runner.invoke(app, ["directory-status", "--help"], env={"COLUMNS": "200"})
-    output = _plain(result.output)
+    output = plain(result.output)
 
     assert result.exit_code == 0, result.output
     assert "--data-dir" in output

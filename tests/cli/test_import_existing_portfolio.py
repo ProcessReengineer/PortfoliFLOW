@@ -38,6 +38,7 @@ from cli import app
 from core.exceptions import ConfigurationError, DataImportError
 from services.schema_revision import SchemaBehindError
 from services.super_admin.workbook_provisioning import ProvisioningRefusedError
+from tests.cli._help import plain
 
 runner = CliRunner()
 
@@ -122,10 +123,12 @@ def _install(
 
 
 def test_command_is_registered_with_its_options() -> None:
-    result = runner.invoke(app, ["import-existing-portfolio", "--help"])
+    result = runner.invoke(app, ["import-existing-portfolio", "--help"], env={"COLUMNS": "200"})
+    output = plain(result.output)
+
     assert result.exit_code == 0, result.output
     for option in ("--subdomain", "--workbook", "--owner-email"):
-        assert option in result.output
+        assert option in output
 
 
 def test_arguments_reach_the_provisioning_call(monkeypatch: pytest.MonkeyPatch) -> None:

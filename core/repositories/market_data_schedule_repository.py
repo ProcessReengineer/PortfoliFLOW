@@ -12,7 +12,7 @@ implicit in the session context (RLS WITH CHECK derives it from
 
 v0 configures cadence at the tenant level only: exactly one row per
 tenant with ``user_id IS NULL``. The cross-tenant due read (the claim on
-a superuser engine) deliberately does NOT live here — it belongs to the
+a privileged engine) deliberately does NOT live here — it belongs to the
 tick adapter (``services/investments/live_schedule.py`` / ADR-0093), not
 on a tenant-scoped repository. Only the scoped writes (upsert, enqueue,
 run-completion) live here.
@@ -200,7 +200,7 @@ class MarketDataScheduleRepository(BaseRepository):
         tenant-scoped session / transaction the refresh wrote its rows on —
         so the write is RLS-policed exactly like the ingest appends. The
         cross-tenant due *read* deliberately lives elsewhere (on the
-        superuser connection in ``services/investments/live_schedule.py``);
+        privileged connection in ``services/investments/live_schedule.py``);
         only this scoped *write* belongs on the repository.
 
         Args:

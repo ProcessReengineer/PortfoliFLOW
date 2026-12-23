@@ -67,7 +67,7 @@ from core.repositories.saa_correlation_repository import (
     SAACorrelationRepository,
 )
 from core.repositories.tenant_repository import TenantRepository
-from services.auth.session import SessionDTO, SessionRepository
+from services.auth.session import SessionDTO
 from services.benchmark_comparison import (
     AssetClassCompositesBundle,
     BenchmarkComparisonService,
@@ -361,7 +361,6 @@ async def get_benchmarks_attribution_section(
     engine = _engine(request)
     try:
         async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db_session:
-            await SessionRepository(db_session).touch_throttled(session.id)
             service = _build_service(db_session)
             stage_a_bundle = await service.get_investment_comparisons()
             portfolio_kpis = await service.get_portfolio_summary_kpis()
@@ -454,7 +453,6 @@ async def get_stage_a_investment_detail(
 
     engine = _engine(request)
     async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db_session:
-        await SessionRepository(db_session).touch_throttled(session.id)
         service = _build_service(db_session)
         detail = await service.get_investment_comparison_detail(parsed_id)
 
@@ -530,7 +528,6 @@ async def get_stage_c_hypothetical(
 
     engine = _engine(request)
     async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db_session:
-        await SessionRepository(db_session).touch_throttled(session.id)
         service = _build_service(db_session)
         bundle = await service.get_saa_hypothetical(
             saa_configuration_id=parsed_config,
@@ -572,7 +569,6 @@ async def get_stage_c_configuration_switch(
 
     engine = _engine(request)
     async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db_session:
-        await SessionRepository(db_session).touch_throttled(session.id)
         service = _build_service(db_session)
         bundle = await service.get_saa_hypothetical(
             saa_configuration_id=parsed_config,

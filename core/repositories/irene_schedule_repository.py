@@ -11,7 +11,7 @@ it from ``app.tenant_id``).
 
 v0 configures cadence at the tenant level only: exactly one row per
 tenant with ``user_id IS NULL``. The due-evaluation query (the
-cross-tenant claim on a superuser engine) deliberately does NOT live
+cross-tenant claim on a privileged engine) deliberately does NOT live
 here — it belongs to the tick adapter (Prompt 2 / ADR-0086), not on a
 tenant-scoped repository.
 """
@@ -196,7 +196,7 @@ class IreneScheduleRepository(BaseRepository):
         transaction the beat wrote its findings on — so the write is
         RLS-policed exactly like the beat's ``irene_finding`` appends.
         The cross-tenant due *read* deliberately lives elsewhere (on the
-        superuser connection in ``services/irene/scheduling.py``); only
+        privileged connection in ``services/irene/scheduling.py``); only
         this scoped *write* belongs on the repository.
 
         Args:

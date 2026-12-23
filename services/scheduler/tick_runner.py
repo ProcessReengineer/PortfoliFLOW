@@ -13,7 +13,7 @@ RLS-bypassing engine its **caller** supplies:
   runs the case wake-up;
 - the built-in in-process scheduler passes the web app's audit engine.
 
-The superuser-privileged surface (ADR-0117 §3) is the cross-tenant reads
+The privileged surface (ADR-0117 §3) is the cross-tenant reads
 on the two schedule tables, and nothing else: each domain reads its
 schedule table on ``engine.connect()`` and does all of its tenant work
 inside ``tenant_context``, RLS enforced. The third step's privileged

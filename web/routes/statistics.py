@@ -38,7 +38,7 @@ from core.repositories.investment_nav_repository import (
 )
 from core.repositories.investment_repository import InvestmentRepository
 from core.repositories.tenant_repository import TenantRepository
-from services.auth.session import SessionDTO, SessionRepository
+from services.auth.session import SessionDTO
 from services.chart_specs import (
     build_correlation_heatmap_spec,
     build_sparkline_spec,
@@ -101,7 +101,6 @@ async def get_statistics_section(
     engine = _engine(request)
     try:
         async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db:
-            await SessionRepository(db).touch_throttled(session.id)
             service = StatisticsService(
                 investments=InvestmentRepository(db),
                 navs=InvestmentNavRepository(db),

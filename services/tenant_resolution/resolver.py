@@ -87,8 +87,10 @@ class SubdomainTenantResolver(TenantResolver):
         """Construct against the audit (RLS-bypass) engine.
 
         Args:
-            audit_engine: The Postgres-superuser-bound engine already
-                used for ``login_audit`` writes. The sanctioned-usage
+            audit_engine: The privileged engine already used for
+                ``login_audit`` writes — bound to the platform role, or
+                to the superuser while ``DATABASE_URL_PLATFORM`` is
+                unset (ADR-0143). The sanctioned-usage
                 regression test lists tenant-resolution reads as one
                 of the named paths.
         """

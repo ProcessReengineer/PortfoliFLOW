@@ -86,7 +86,7 @@ from core.repositories.saa_correlation_repository import (
 )
 from core.repositories.sector_repository import SectorRepository
 from core.repositories.tenant_repository import TenantRepository
-from services.auth.session import SessionDTO, SessionRepository
+from services.auth.session import SessionDTO
 from services.benchmark_comparison import BenchmarkComparisonService
 from services.chart_specs import (
     build_benchmark_investment_total_return_spec,
@@ -450,7 +450,6 @@ async def get_charts_section(
     """
     engine = _engine(request)
     async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db_session:
-        await SessionRepository(db_session).touch_throttled(session.id)
         investments_repo = InvestmentRepository(db_session)
         investments = await investments_repo.list_active()
         asset_classes = await AssetClassRepository(db_session).list_all()

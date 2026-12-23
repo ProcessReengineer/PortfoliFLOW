@@ -78,7 +78,7 @@ class LocalPasswordAuthBackend(AuthBackend):
 
     The backend is constructed once at application startup with the
     application engine (``portfoliflow_app``) and the audit engine
-    (superuser). Both engines are owned by the caller; the backend
+    (the privileged engine, ADR-0143). Both engines are owned by the caller; the backend
     does not dispose them.
 
     Args:
@@ -231,7 +231,7 @@ class LocalPasswordAuthBackend(AuthBackend):
     async def _is_locked_out(self, email: str) -> bool:
         """Return True if ``email`` has too many recent failed attempts.
 
-        Queries ``login_audit`` via the audit engine (superuser) so
+        Queries ``login_audit`` via the audit engine (privileged) so
         the lockout check works even when no tenant can be resolved
         for the email (e.g. after the very first attempt against a
         wholly unknown email).

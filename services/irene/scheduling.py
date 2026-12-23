@@ -10,9 +10,10 @@ lives here in the domain layer, agnostic to what triggered the tick.
 Three concerns, deliberately kept thin:
 
 - :func:`find_due_tenants` — the **cross-tenant** due read. It runs on a
-  superuser connection with RLS intentionally bypassed (a platform-level
-  scheduler read, analogous to ``inspect-tenant``'s superuser metadata
-  reads), *before* entering any single tenant's context. That is why it
+  privileged connection with RLS intentionally bypassed — the platform
+  role's in the web process, the superuser's in the tick command
+  (ADR-0143) — as a platform-level scheduler read, analogous to
+  ``inspect-tenant``'s superuser metadata reads, *before* entering any single tenant's context. That is why it
   does NOT live on the tenant-scoped
   :class:`~core.repositories.irene_schedule_repository.IreneScheduleRepository`
   (Prompt 1 left it out on purpose). The scoped beat-completion *write*
@@ -115,13 +116,14 @@ async def find_due_tenants(conn: AsyncConnection) -> list[DueTenant]:
     """Return every enabled tenant whose next beat is due, DB-clock based.
 
     Runs ``SELECT ... WHERE enabled AND next_due_at <= now()`` on a
-    **superuser** connection: RLS is bypassed intentionally because this
+    **privileged** connection: RLS is bypassed intentionally because this
     is a platform-level scheduler read spanning all tenants, run before
     any tenant context exists (ADR-0086). ``now()`` is evaluated
     DB-side, so every tenant is compared against one clock.
 
     Args:
-        conn: A superuser :class:`AsyncConnection` (RLS-bypassing).
+        conn: A privileged :class:`AsyncConnection` (RLS-bypassing): the
+            platform role's or, in the tick command, the superuser's.
 
     Returns:
         A list of :class:`DueTenant`, one per due schedule row. Empty

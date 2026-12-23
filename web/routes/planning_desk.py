@@ -119,7 +119,7 @@ from core.repositories.investment_repository import (
 )
 from core.repositories.limits_repository import LimitsRepository
 from core.repositories.tenant_repository import TenantRepository
-from services.auth.session import SessionDTO, SessionRepository
+from services.auth.session import SessionDTO
 from services.chart_specs import (
     CurrencyView,
     WorldView,
@@ -2424,7 +2424,6 @@ async def get_cash_flow_planning_section(  # noqa: PLR0913 — one flat page sta
 
     engine = _engine(request)
     async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db_session:
-        await SessionRepository(db_session).touch_throttled(session.id)
         # The capture marker is resolved once, up front, so every render path
         # inside this context — the book-error strip included — threads it
         # through its links (ADR-0107 C5). ``case_marker`` is the string form the
@@ -2802,7 +2801,6 @@ async def get_scenario_composition_section(
 
     engine = _engine(request)
     async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db_session:
-        await SessionRepository(db_session).touch_throttled(session.id)
         try:
             inputs = await load_cash_flow_planning_inputs(
                 investments=InvestmentRepository(db_session),

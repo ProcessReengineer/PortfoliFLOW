@@ -221,7 +221,7 @@ def read_tick_scheduler_view(app_state: State) -> TickSchedulerView:
     """Report the scheduler's health off ``app.state`` (ADR-0117 §5).
 
     Total by construction: every read is defensive, because ``/health``
-    must answer even when startup left the state partial (no superuser
+    must answer even when startup left the state partial (no privileged
     URL, an unreachable database, a lifespan that has not run at all).
     "Enabled but no handle" is reported as ``external`` on purpose —
     whatever kept the task down, the deployment now factually depends on

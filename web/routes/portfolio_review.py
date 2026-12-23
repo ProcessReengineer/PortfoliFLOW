@@ -60,7 +60,7 @@ from core.repositories.investment_sector_weights_repository import (
 from core.repositories.region_repository import RegionRepository
 from core.repositories.sector_repository import SectorRepository
 from core.repositories.tenant_repository import TenantRepository
-from services.auth.session import SessionDTO, SessionRepository
+from services.auth.session import SessionDTO
 from services.chart_specs import (
     build_invested_capital_nav_spec,
     build_multiples_stacked_spec,
@@ -264,7 +264,6 @@ async def get_portfolio_review_section(
 
     engine = _engine(request)
     async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db_session:
-        await SessionRepository(db_session).touch_throttled(session.id)
         service = _build_service(db_session)
         try:
             bundle = await service.get_portfolio_overview(as_of_date=parsed)
@@ -369,7 +368,6 @@ async def get_portfolio_review_investment_section(
 
     engine = _engine(request)
     async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db_session:
-        await SessionRepository(db_session).touch_throttled(session.id)
         service = _build_service(db_session)
         bundle = await service.get_single_investment_review(investment_id, as_of_date=parsed)
 

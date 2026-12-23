@@ -73,7 +73,7 @@ from services.analytics.portfolio_aggregation import (
     compute_concentration,
     group_fund_composition,
 )
-from services.auth.session import SessionDTO, SessionRepository
+from services.auth.session import SessionDTO
 from services.chart_specs import (
     build_currency_exposure_spec,
     build_fund_composition_spec,
@@ -212,7 +212,6 @@ async def _render_overview_section(
     engine = _engine(request)
     try:
         async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db_session:
-            await SessionRepository(db_session).touch_throttled(session.id)
             service = _build_service(db_session)
             result = await service.get_overview()
             # Two indexed single-row reads for the freshness line (ADR-0125
@@ -360,8 +359,9 @@ async def poll_overview_refresh(
 
     ``require_session_without_touch``, not ``require_session``, for
     ADR-0120's reason (kept by ADR-0148 §2): a poll must not keep alive a
-    session the operator has stopped using. The session throttle is touched only on the landed
-    branch, because that is the branch that runs the shared render helper.
+    session the operator has stopped using. No branch resets the idle timer:
+    the shared render helper the landed branch runs writes nothing to the
+    session either.
 
     Args:
         request: The FastAPI request.

@@ -53,7 +53,7 @@ from core.repositories.investment_repository import InvestmentRepository
 from core.repositories.limits_repository import LimitsRepository
 from core.repositories.tenant_repository import TenantRepository
 from services.analytics.limit_coverage import FamilyCoverageResult
-from services.auth.session import SessionDTO, SessionRepository
+from services.auth.session import SessionDTO
 from services.chart_specs import build_limits_coverage_spec
 from services.limits import LimitsCoverageBundle, LimitsCoverageService
 from web.auth import require_session
@@ -259,7 +259,6 @@ async def get_limits_section(
 
     engine = _engine(request)
     async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db_session:
-        await SessionRepository(db_session).touch_throttled(session.id)
         service = _build_service(db_session)
         try:
             bundle = await service.get_coverage(
@@ -323,7 +322,6 @@ async def get_limit_set_detail(
     """
     engine = _engine(request)
     async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db_session:
-        await SessionRepository(db_session).touch_throttled(session.id)
         repo = LimitsRepository(db_session)
         set_dto = await repo.get_set_by_id(set_id)
         if set_dto is None:

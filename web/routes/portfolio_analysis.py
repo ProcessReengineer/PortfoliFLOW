@@ -43,7 +43,7 @@ from core.repositories.investment_nav_repository import (
 )
 from core.repositories.investment_repository import InvestmentRepository
 from core.repositories.tenant_repository import TenantRepository
-from services.auth.session import SessionDTO, SessionRepository
+from services.auth.session import SessionDTO
 from services.chart_specs import build_portfolio_analysis_frontier_spec
 from services.portfolio_analysis import (
     PortfolioAnalysisBundle,
@@ -165,7 +165,6 @@ async def post_portfolio_analysis_section_compute(
     engine = _engine(request)
     try:
         async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db:
-            await SessionRepository(db).touch_throttled(session.id)
             service = PortfolioAnalysisService(
                 investments=InvestmentRepository(db),
                 navs=InvestmentNavRepository(db),

@@ -8,7 +8,7 @@ This package holds the *execution and concurrency shape* of Irene
 migration ``b019`` established:
 
 - :mod:`services.irene.scheduling` — the cross-tenant due-evaluation
-  read (run on a superuser connection, RLS bypassed by design), the
+  read (run on a privileged connection, RLS bypassed by design), the
   pure ``compute_next_due_at`` cadence function, and the advisory-lock
   key derivation used to claim a tenant's beat.
 - :mod:`services.irene.beat` — the tenant-scoped beat handler that

@@ -9,7 +9,7 @@ refresh now" — lives here in the domain layer, mirroring Irene's
 ``services/irene/scheduling.find_due_tenants`` (ADR-0086) exactly.
 
 :func:`find_due_tenants` is the **cross-tenant** due read. It runs on a
-superuser connection with RLS intentionally bypassed (a platform-level
+privileged connection with RLS intentionally bypassed (a platform-level
 scheduler read spanning all tenants, run *before* entering any single
 tenant's context), so it does NOT live on the tenant-scoped
 :class:`~core.repositories.market_data_schedule_repository.MarketDataScheduleRepository`.
@@ -72,13 +72,14 @@ async def find_due_tenants(conn: AsyncConnection) -> list[DueMarketDataTenant]:
     """Return every enabled tenant whose next refresh is due, DB-clock based.
 
     Runs ``SELECT ... WHERE enabled AND next_due_at <= now()`` on a
-    **superuser** connection: RLS is bypassed intentionally because this is
+    **privileged** connection: RLS is bypassed intentionally because this is
     a platform-level scheduler read spanning all tenants, run before any
     tenant context exists (ADR-0093, mirroring ADR-0086). ``now()`` is
     evaluated DB-side, so every tenant is compared against one clock.
 
     Args:
-        conn: A superuser :class:`AsyncConnection` (RLS-bypassing).
+        conn: A privileged :class:`AsyncConnection` (RLS-bypassing): the
+            platform role's or, in the tick command, the superuser's.
 
     Returns:
         A list of :class:`DueMarketDataTenant`, one per due schedule row.

@@ -51,7 +51,7 @@ from core.repositories.case_repository import CaseRepository
 from core.repositories.document_reading_repository import DocumentReadingRepository
 from core.repositories.tenant_repository import TenantRepository
 from core.repositories.user_repository import UserRepository
-from services.auth.session import SessionDTO, SessionRepository
+from services.auth.session import SessionDTO
 from web.auth import require_session
 from web.routes.chat import resolve_active_brief_banner
 from web.routes.data_import import load_data_import_section_context
@@ -70,7 +70,7 @@ def _templates(request: Request) -> Jinja2Templates:
 async def _resolve_user_email(request: Request, session: SessionDTO) -> str:
     """Look up the authenticated user's email for the shell context.
 
-    The area pages do not otherwise touch the database, but the
+    The area pages do not otherwise read the database, but the
     sidebar's footer and the optional sign-out button render the
     email. Looking it up once per area render is cheap; falling
     through to a placeholder when the engine is unavailable keeps
@@ -94,7 +94,6 @@ async def _resolve_user_email(request: Request, session: SessionDTO) -> str:
         return ""
     try:
         async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db:
-            await SessionRepository(db).touch_throttled(session.id)
             user = await UserRepository(db).get_by_id(session.user_id)
             if user is not None:
                 request.state.user = user

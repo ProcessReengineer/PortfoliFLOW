@@ -158,10 +158,14 @@ decision when it is taken up.
 - **Purpose:** retire the in-memory DataStore complex left behind by the Qt
   sunset (`core/data_store.py`, `core/persistent_data_store.py`, the
   DataStore-bound report engine and its module shells).
+- **Done:** the Shirley-facing slice (ADR-0149): the four DataStore tools,
+  the DataStore source of `generate_chart` and
+  `services/results_serialization.py` are gone, and no prompt names the
+  store.
 - **Remaining:** a short ADR scoping the removal; relocate `load_excel` off the
   DataStore path; keep `compute_irr`; drop `data_store_entries` by forward
   migration; re-check the `matplotlib` / `squarify` dependencies.
-- **ADR:** ADR-0094 §5. **Depends on:** #001 confirming the bundle-based render
+- **ADR:** ADR-0094 §5, ADR-0149. **Depends on:** #001 confirming the bundle-based render
   path needs no DataStore.
 
 ### #041 — Functional-currency identifier renames (`*_eur`)
@@ -639,12 +643,10 @@ extraction service and the web research service catch it.
 
 **Exception text inside tool bodies (from #098).** The registry no longer
 puts a tool's exception text into the answer the model reads (D-HS-4-11),
-but five tool bodies still do it themselves:
-`services/tools/analysis_tools.py`, two places in
-`services/tools/chart_tools.py`, and — lower risk, the model's own rejected
-date argument — one more in `chart_tools.py` and one in
-`services/tools/datastore_tools.py`. Changing them changes strings the
-model sees in five tools; search the tests for the flowing text first.
+but three places in tool bodies still do it themselves: one in
+`services/tools/analysis_tools.py` and two in
+`services/tools/chart_tools.py`. Changing them changes strings the
+model sees in three tools; search the tests for the flowing text first.
 
 **"Superuser" names in the Telegram bot (from #098).** `bot/telegram_bot.py`
 logs "no superuser URL was injected", and its `superuser_url` /

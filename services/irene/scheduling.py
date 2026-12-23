@@ -13,8 +13,9 @@ Three concerns, deliberately kept thin:
   privileged connection with RLS intentionally bypassed — the platform
   role's in the web process, the superuser's in the tick command
   (ADR-0143) — as a platform-level scheduler read, analogous to
-  ``inspect-tenant``'s superuser metadata reads, *before* entering any single tenant's context. That is why it
-  does NOT live on the tenant-scoped
+  ``inspect-tenant``'s superuser metadata reads, *before* entering any
+  single tenant's context. That is why it does NOT live on the
+  tenant-scoped
   :class:`~core.repositories.irene_schedule_repository.IreneScheduleRepository`
   (Prompt 1 left it out on purpose). The scoped beat-completion *write*
   (``mark_beat_done``) does live on the repository.

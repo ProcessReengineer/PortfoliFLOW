@@ -6,13 +6,10 @@
 Two tools live here, one per rendering stack:
 
 * ``generate_chart`` — renders themed matplotlib charts to Base64 PNGs
-  (``chart_format="png"``), reading from the in-memory ``DataStore`` or
-  hand-typed inline data. It is registered for every consumer: the
-  Telegram bot sends the PNG, the web chat shows it as an image. No
-  runtime path fills the ``DataStore`` (ADR-0041; only the
-  ``front_office.data_import`` and ``back_office.saa`` module shells
-  write it, and only tests run them), so at runtime only the inline-data
-  source yields a chart.
+  (``chart_format="png"``) from data the model passes inline. It is
+  registered for every consumer: the Telegram bot sends the PNG, the web
+  chat shows it as an image. Until ADR-0149 it could also read the
+  in-memory ``DataStore``, which no runtime path fills (ADR-0041).
 * ``render_chart`` — the web-assistant path (ADR-0048, Axis 2).
   Consumes the structured-data envelope produced by the
   ``get_investment_data`` tool — looked up server-side by the *data
@@ -58,7 +55,6 @@ from matplotlib.patches import Circle
 
 from core.chart_helpers import apply_axes_theme, create_themed_figure, get_series_colour
 from core.chart_theme import get_chart_theme
-from core.data_store import get_data_store
 from services.chart_specs.base import get_chart_theme as get_plotly_chart_theme
 from services.chart_specs.base import layout_from_theme
 from services.tool_classes import ToolClass
@@ -68,7 +64,6 @@ from services.tools._tool_context import get_tool_data
 logger = logging.getLogger(__name__)
 
 _VALID_CHART_TYPES = frozenset({"line", "bar", "grouped_bar", "scatter", "pie", "donut"})
-_VALID_DATA_SOURCES = frozenset({"datastore", "inline"})
 
 # Structured-data envelope discriminators ``render_chart`` will resolve.
 # ``get_investment_data`` (investment_tools.py) produces "investment_data";
@@ -86,13 +81,9 @@ _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
 def generate_chart(
     chart_type: str,
     title: str,
-    data_source: str,
+    inline_data: dict | None = None,
     x_label: str = "",
     y_label: str = "",
-    datastore_key: str = "",
-    columns: list[str] | None = None,
-    inline_data: dict | None = None,
-    date_range: dict | None = None,
 ) -> str:
     """Generate a themed matplotlib chart and return it as a Base64 PNG artefact.
 
@@ -104,20 +95,13 @@ def generate_chart(
         chart_type: One of ``"line"``, ``"bar"``, ``"grouped_bar"``,
             ``"scatter"``, ``"pie"``, ``"donut"``.
         title: Chart title displayed above the chart.
-        data_source: ``"datastore"`` to read from the DataStore, or
-            ``"inline"`` to use data provided directly.
-        x_label: Label for the X axis (ignored for pie/donut).
-        y_label: Label for the Y axis (ignored for pie/donut).
-        datastore_key: DataStore key to fetch data from.  Required when
-            ``data_source`` is ``"datastore"``.
-        columns: Column names to plot from the DataStore dataset.  If omitted,
-            all numeric columns are used.
-        inline_data: Data provided as a dict.  Required when ``data_source`` is
-            ``"inline"``.  For line/bar/scatter: ``{"x": [...], "y": [...]}``
+        inline_data: The data to plot, as a dict.  Required; the default
+            only lets a call without it answer with a message the model can
+            act on.  For line/bar/scatter: ``{"x": [...], "y": [...]}``
             or ``{"x": [...], "series": {"Name1": [...], "Name2": [...]}}``.
             For pie/donut: ``{"labels": [...], "values": [...]}``.
-        date_range: Optional date range filter for DataStore datasets with a
-            DatetimeIndex.  Dict with ``"start"`` and/or ``"end"`` ISO date strings.
+        x_label: Label for the X axis (ignored for pie/donut).
+        y_label: Label for the Y axis (ignored for pie/donut).
 
     Returns:
         JSON string with ``__artifact__`` key on success, or a plain error
@@ -128,89 +112,39 @@ def generate_chart(
     # ------------------------------------------------------------------
     if chart_type not in _VALID_CHART_TYPES:
         return f"Invalid chart_type '{chart_type}'. Valid types: {sorted(_VALID_CHART_TYPES)}."
-    if data_source not in _VALID_DATA_SOURCES:
-        return f"Invalid data_source '{data_source}'. Must be 'datastore' or 'inline'."
-    if data_source == "datastore" and not datastore_key:
-        return (
-            "data_source is 'datastore' but datastore_key was not provided. "
-            "Use the list_datasets tool to discover available keys."
-        )
-    if data_source == "inline" and inline_data is None:
-        return (
-            "data_source is 'inline' but inline_data was not provided. "
-            "Supply the data as a JSON object."
-        )
+    if inline_data is None:
+        return "inline_data was not provided. Supply the data as a JSON object."
 
     # ------------------------------------------------------------------
     # 2. Load data
     # ------------------------------------------------------------------
-    df: pd.DataFrame | None = None
     x_data: list | None = None
     series_data: dict[str, list] | None = None
     pie_labels: list[str] | None = None
     pie_values: list[float] | None = None
 
-    if data_source == "datastore":
-        store = get_data_store()
-        df = store.get(datastore_key)
-        if df is None:
+    if chart_type in {"pie", "donut"}:
+        pie_labels = inline_data.get("labels")
+        raw_values = inline_data.get("values")
+        if pie_labels is None or raw_values is None:
             return (
-                f"Dataset '{datastore_key}' not found in the DataStore. "
-                "Use list_datasets to see available datasets."
+                "inline_data for pie/donut must have 'labels' and 'values' keys. "
+                f"Got: {list(inline_data.keys())}."
             )
-
-        # Column filter
-        if columns is not None:
-            missing = [c for c in columns if c not in df.columns]
-            if missing:
-                return (
-                    f"Columns not found in '{datastore_key}': {missing}. "
-                    f"Available columns: {list(df.columns[:20])}."
-                )
-            df = df[columns]
-
-        # Keep only numeric columns (after optional column filter)
-        numeric_cols = df.select_dtypes(include="number").columns.tolist()
-        if not numeric_cols:
-            return f"Dataset '{datastore_key}' has no numeric columns to plot."
-        df = df[numeric_cols]
-
-        # Date range filter
-        if date_range and isinstance(df.index, pd.DatetimeIndex):
-            try:
-                start = pd.to_datetime(date_range.get("start")) if date_range.get("start") else None
-                end = pd.to_datetime(date_range.get("end")) if date_range.get("end") else None
-                df = df.loc[start:end]
-            except (ValueError, KeyError) as exc:
-                return f"Invalid date_range: {exc}. Use ISO format (YYYY-MM-DD)."
-
-        if df.empty:
-            return f"No data remaining after applying filters to '{datastore_key}'."
-
-    else:  # inline
-        assert inline_data is not None  # already validated above
-        if chart_type in {"pie", "donut"}:
-            pie_labels = inline_data.get("labels")
-            raw_values = inline_data.get("values")
-            if pie_labels is None or raw_values is None:
-                return (
-                    "inline_data for pie/donut must have 'labels' and 'values' keys. "
-                    f"Got: {list(inline_data.keys())}."
-                )
-            pie_values = [float(v) for v in raw_values]
+        pie_values = [float(v) for v in raw_values]
+    else:
+        x_data = inline_data.get("x")
+        if x_data is None:
+            return f"inline_data must have an 'x' key. Got: {list(inline_data.keys())}."
+        if "series" in inline_data:
+            series_data = {k: list(v) for k, v in inline_data["series"].items()}
+        elif "y" in inline_data:
+            series_data = {"": list(inline_data["y"])}
         else:
-            x_data = inline_data.get("x")
-            if x_data is None:
-                return f"inline_data must have an 'x' key. Got: {list(inline_data.keys())}."
-            if "series" in inline_data:
-                series_data = {k: list(v) for k, v in inline_data["series"].items()}
-            elif "y" in inline_data:
-                series_data = {"": list(inline_data["y"])}
-            else:
-                return (
-                    "inline_data must have a 'y' key (single series) or a 'series' key "
-                    f"(multi-series dict). Got: {list(inline_data.keys())}."
-                )
+            return (
+                "inline_data must have a 'y' key (single series) or a 'series' key "
+                f"(multi-series dict). Got: {list(inline_data.keys())}."
+            )
 
     # ------------------------------------------------------------------
     # 3. Render chart
@@ -256,26 +190,14 @@ def generate_chart(
             handles = []
             labels = []
 
-            if df is not None:
-                for i, col in enumerate(df.columns):
-                    colour = get_series_colour(theme, i)
-                    (line,) = ax.plot(
-                        df.index,
-                        df[col].values,
-                        color=colour,
-                        linewidth=theme["line"]["width_primary"],
-                    )
-                    handles.append(line)
-                    labels.append(str(col))
-            else:
-                assert x_data is not None and series_data is not None
-                for i, (name, y_vals) in enumerate(series_data.items()):
-                    colour = get_series_colour(theme, i)
-                    (line,) = ax.plot(
-                        x_data, y_vals, color=colour, linewidth=theme["line"]["width_primary"]
-                    )
-                    handles.append(line)
-                    labels.append(name)
+            assert x_data is not None and series_data is not None
+            for i, (name, y_vals) in enumerate(series_data.items()):
+                colour = get_series_colour(theme, i)
+                (line,) = ax.plot(
+                    x_data, y_vals, color=colour, linewidth=theme["line"]["width_primary"]
+                )
+                handles.append(line)
+                labels.append(name)
 
             if len(labels) > 1 or (len(labels) == 1 and labels[0]):
                 ax.legend(
@@ -291,92 +213,50 @@ def generate_chart(
         elif chart_type == "bar":
             ax = fig.add_subplot(111)
             apply_axes_theme(ax, theme)
-            if df is not None:
-                col = df.columns[0]
-                ax.bar(
-                    range(len(df)),
-                    df[col].values,
-                    color=theme["colours"]["primary"],
-                    alpha=theme["bar"]["alpha"],
-                    linewidth=theme["bar"]["edge_width"],
-                )
-                ax.set_xticks(range(len(df)))
-                ax.set_xticklabels(
-                    [str(idx) for idx in df.index],
-                    rotation=theme["axis"]["x_label_rotation"],
-                    ha=theme["axis"]["x_label_ha"],
-                    fontsize=theme["font"]["tick_label_size"],
-                    color=theme["colours"]["text"],
-                )
-            else:
-                assert x_data is not None and series_data is not None
-                y_vals = next(iter(series_data.values()))
-                ax.bar(
-                    range(len(x_data)),
-                    y_vals,
-                    color=theme["colours"]["primary"],
-                    alpha=theme["bar"]["alpha"],
-                )
-                ax.set_xticks(range(len(x_data)))
-                ax.set_xticklabels(
-                    [str(x) for x in x_data],
-                    rotation=theme["axis"]["x_label_rotation"],
-                    ha=theme["axis"]["x_label_ha"],
-                    fontsize=theme["font"]["tick_label_size"],
-                    color=theme["colours"]["text"],
-                )
+            assert x_data is not None and series_data is not None
+            y_vals = next(iter(series_data.values()))
+            ax.bar(
+                range(len(x_data)),
+                y_vals,
+                color=theme["colours"]["primary"],
+                alpha=theme["bar"]["alpha"],
+            )
+            ax.set_xticks(range(len(x_data)))
+            ax.set_xticklabels(
+                [str(x) for x in x_data],
+                rotation=theme["axis"]["x_label_rotation"],
+                ha=theme["axis"]["x_label_ha"],
+                fontsize=theme["font"]["tick_label_size"],
+                color=theme["colours"]["text"],
+            )
             _set_axis_labels(ax, title, x_label, y_label, theme)
 
         elif chart_type == "grouped_bar":
             ax = fig.add_subplot(111)
             apply_axes_theme(ax, theme)
-            if df is not None:
-                n_series = len(df.columns)
-                n_groups = len(df)
-                bar_width = 0.8 / n_series
-                x_pos = np.arange(n_groups)
-                for i, col in enumerate(df.columns):
-                    offset = (i - n_series / 2 + 0.5) * bar_width
-                    ax.bar(
-                        x_pos + offset,
-                        df[col].values,
-                        width=bar_width,
-                        color=get_series_colour(theme, i),
-                        alpha=theme["bar"]["alpha"],
-                        label=str(col),
-                    )
-                ax.set_xticks(x_pos)
-                ax.set_xticklabels(
-                    [str(idx) for idx in df.index],
-                    rotation=theme["axis"]["x_label_rotation"],
-                    ha=theme["axis"]["x_label_ha"],
-                    fontsize=theme["font"]["tick_label_size"],
-                    color=theme["colours"]["text"],
+            assert x_data is not None and series_data is not None
+            n_series = len(series_data)
+            n_groups = len(x_data)
+            bar_width = 0.8 / n_series
+            x_pos = np.arange(n_groups)
+            for i, (name, y_vals) in enumerate(series_data.items()):
+                offset = (i - n_series / 2 + 0.5) * bar_width
+                ax.bar(
+                    x_pos + offset,
+                    y_vals,
+                    width=bar_width,
+                    color=get_series_colour(theme, i),
+                    alpha=theme["bar"]["alpha"],
+                    label=name,
                 )
-            else:
-                assert x_data is not None and series_data is not None
-                n_series = len(series_data)
-                n_groups = len(x_data)
-                bar_width = 0.8 / n_series
-                x_pos = np.arange(n_groups)
-                for i, (name, y_vals) in enumerate(series_data.items()):
-                    offset = (i - n_series / 2 + 0.5) * bar_width
-                    ax.bar(
-                        x_pos + offset,
-                        y_vals,
-                        width=bar_width,
-                        color=get_series_colour(theme, i),
-                        alpha=theme["bar"]["alpha"],
-                        label=name,
-                    )
-                ax.set_xticks(x_pos)
-                ax.set_xticklabels(
-                    [str(x) for x in x_data],
-                    rotation=theme["axis"]["x_label_rotation"],
-                    ha=theme["axis"]["x_label_ha"],
-                    fontsize=theme["font"]["tick_label_size"],
-                    color=theme["colours"]["text"],
-                )
+            ax.set_xticks(x_pos)
+            ax.set_xticklabels(
+                [str(x) for x in x_data],
+                rotation=theme["axis"]["x_label_rotation"],
+                ha=theme["axis"]["x_label_ha"],
+                fontsize=theme["font"]["tick_label_size"],
+                color=theme["colours"]["text"],
+            )
             ax.legend(
                 loc=theme["legend"]["location"],
                 frameon=theme["legend"]["frame_on"],
@@ -388,33 +268,16 @@ def generate_chart(
         elif chart_type == "scatter":
             ax = fig.add_subplot(111)
             apply_axes_theme(ax, theme)
-            if df is not None:
-                for i, col in enumerate(df.columns):
-                    ax.scatter(
-                        df.index,
-                        df[col].values,
-                        color=get_series_colour(theme, i),
-                        s=40,
-                        label=str(col),
-                    )
-                if len(df.columns) > 1:
-                    ax.legend(
-                        loc=theme["legend"]["location"],
-                        frameon=theme["legend"]["frame_on"],
-                        fontsize=theme["font"]["legend_size"],
-                        labelcolor=theme["colours"]["text"],
-                    )
-            else:
-                assert x_data is not None and series_data is not None
-                for i, (name, y_vals) in enumerate(series_data.items()):
-                    ax.scatter(x_data, y_vals, color=get_series_colour(theme, i), s=40, label=name)
-                if len(series_data) > 1:
-                    ax.legend(
-                        loc=theme["legend"]["location"],
-                        frameon=theme["legend"]["frame_on"],
-                        fontsize=theme["font"]["legend_size"],
-                        labelcolor=theme["colours"]["text"],
-                    )
+            assert x_data is not None and series_data is not None
+            for i, (name, y_vals) in enumerate(series_data.items()):
+                ax.scatter(x_data, y_vals, color=get_series_colour(theme, i), s=40, label=name)
+            if len(series_data) > 1:
+                ax.legend(
+                    loc=theme["legend"]["location"],
+                    frameon=theme["legend"]["frame_on"],
+                    fontsize=theme["font"]["legend_size"],
+                    labelcolor=theme["colours"]["text"],
+                )
             _set_axis_labels(ax, title, x_label, y_label, theme)
 
         fig.tight_layout()
@@ -1082,12 +945,8 @@ _registry.register_tool(
     description=(
         "Generate a themed chart and display it in the chat. "
         "Supports line, bar, grouped_bar, scatter, pie, and donut chart types. "
-        "Data can come from the DataStore (use list_datasets to discover available data) "
-        "or be provided inline as JSON. "
-        "Always provide a descriptive title. "
-        "For DataStore data, specify the datastore_key and optionally filter by columns "
-        "and date_range. "
-        "For inline data, provide the data directly in inline_data."
+        "The data is provided inline as JSON in inline_data. "
+        "Always provide a descriptive title."
     ),
     parameters={
         "type": "object",
@@ -1101,14 +960,6 @@ _registry.register_tool(
                 "type": "string",
                 "description": "Chart title displayed above the chart.",
             },
-            "data_source": {
-                "type": "string",
-                "enum": ["datastore", "inline"],
-                "description": (
-                    "Where the data comes from: 'datastore' to read from a loaded "
-                    "dataset, 'inline' to use data provided directly."
-                ),
-            },
             "x_label": {
                 "type": "string",
                 "description": "Label for the X axis. Ignored for pie/donut charts.",
@@ -1117,49 +968,17 @@ _registry.register_tool(
                 "type": "string",
                 "description": "Label for the Y axis. Ignored for pie/donut charts.",
             },
-            "datastore_key": {
-                "type": "string",
-                "description": (
-                    "DataStore key to fetch data from. Required when data_source is "
-                    "'datastore'. Use the list_datasets tool to discover available keys."
-                ),
-            },
-            "columns": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": (
-                    "Column names to plot from the DataStore dataset. "
-                    "If omitted, all numeric columns are used."
-                ),
-            },
             "inline_data": {
                 "type": "object",
                 "description": (
-                    "Data provided directly as JSON. Required when data_source is 'inline'. "
+                    "Data provided directly as JSON. "
                     'For line/bar/scatter: {"x": [...], "y": [...]} or '
                     '{"x": [...], "series": {"Name1": [...], "Name2": [...]}}'
                     '. For pie/donut: {"labels": [...], "values": [...]}.'
                 ),
             },
-            "date_range": {
-                "type": "object",
-                "properties": {
-                    "start": {
-                        "type": "string",
-                        "description": "Start date (ISO format YYYY-MM-DD, inclusive).",
-                    },
-                    "end": {
-                        "type": "string",
-                        "description": "End date (ISO format YYYY-MM-DD, inclusive).",
-                    },
-                },
-                "description": (
-                    "Optional date range filter. Only applies when data_source is "
-                    "'datastore' and the dataset has a DatetimeIndex."
-                ),
-            },
         },
-        "required": ["chart_type", "title", "data_source"],
+        "required": ["chart_type", "title", "inline_data"],
     },
     tool_class=ToolClass.READ_INTERNAL,
 )

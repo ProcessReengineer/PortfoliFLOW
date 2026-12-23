@@ -191,9 +191,25 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
   `external_content` tag gets a space after it; in the block's `source` and
   `fetched_at`, a `"`, `<` or `>` is written as `&quot;`, `&lt;` or `&gt;`.
   The format of the block does not change.
+- **Documentation.** `README.md`, `AGENTS.md`, `CONTRIBUTING.md`,
+  `SECURITY.md`, the architecture document, the glossary, the deploy guides
+  and the roadmap were checked against the code before this release and
+  corrected. On the roadmap, Active holds only what is being worked on, and
+  items not yet ranked are kept apart from the ranked ones.
 
 ### Removed
 
+- **Shirley's tools** (ADR-0149): `list_datasets`, `get_dataset_summary`,
+  `get_dataset_slice` and `list_analysis_results` are gone, and
+  `generate_chart` takes inline data only. The four tools read the in-memory
+  DataStore of the desktop version, which nothing in the web application
+  fills, so they could only answer that it was empty. Shirley has 19 tools,
+  and her prompt no longer describes analysis-result datasets; the context
+  file is now `prompts/Shirley_ReadingDesk_Context.md`.
+- **Voice call** (ADR-0149): the call prompt no longer offers "Uploaded
+  datasets and saved analysis results". The prompt's hash changes, so each
+  call agent is provisioned again at its next call start.
+- `services/results_serialization.py`. Only its tests used it.
 - **AI service core** (ADR-0142, roadmap #072): the stored-credential path.
   `configure`, `fetch_models`, `reset`, the status and model accessors
   (`get_status`, `set_status`, `get_available_models`,

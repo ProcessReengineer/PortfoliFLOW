@@ -38,7 +38,7 @@ from tests.fixtures.openrouter_responses import SIMPLE_TEXT_RESPONSE
 from tests.fixtures.sse_helpers import encode_sse_events
 
 _PROMPTS = Path(core_mod.__file__).resolve().parents[1] / "prompts"
-_CONTEXT_FILES = ("Shirley_AnalysisResults_Context.md", "Shirley_ToolOrchestration_Context.md")
+_CONTEXT_FILES = ("Shirley_ReadingDesk_Context.md", "Shirley_ToolOrchestration_Context.md")
 _INVENTORY_HEADING = "## Your currently available tools"
 
 # One sentence unique to each Soul_Irene block (the opening line is shared).
@@ -130,7 +130,7 @@ def test_call_prompt_is_soul_block_addendum_block_and_capabilities() -> None:
 def test_call_prompt_hash_is_pinned() -> None:
     """An edit to either prompt file or a capability line is a conscious change."""
     digest = hashlib.sha256(load_call_prompt().encode("utf-8")).hexdigest()
-    assert digest == "8c03cb39edededa1f99342c2172d8890232824f6f4a463a752700207ca5dac0d"
+    assert digest == "735af6e904df7bab2883e788dbbd97b73403273c0e542bc8890448d5294a72e7"
 
 
 def test_call_addendum_rule_4_allows_the_one_announced_write() -> None:

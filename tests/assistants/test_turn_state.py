@@ -242,7 +242,7 @@ async def test_an_abandoned_turn_leaves_nothing_behind(httpx_mock: Any) -> None:
 
     reg = ToolRegistry()
     reg.register_tool(
-        name="list_datasets",  # the name SINGLE_TOOL_CALL_RESPONSE calls
+        name="stand_in_tool",  # the name SINGLE_TOOL_CALL_RESPONSE calls
         function=probe,
         description="probe",
         parameters=_NO_PARAMS,

@@ -23,15 +23,15 @@ Usage::
 
     reg = get_tool_registry()
     reg.register_tool(
-        name="list_datasets",
-        function=list_datasets,
-        description="List all datasets currently loaded in the DataStore.",
+        name="list_investments",
+        function=list_investments,
+        description="List every investment of the active tenant.",
         parameters={"type": "object", "properties": {}, "required": []},
         tool_class=ToolClass.READ_INTERNAL,
     )
 
     tool_defs = reg.get_tool_definitions()
-    result = reg.execute_tool("list_datasets", {})
+    result = reg.execute_tool("list_investments", {})
 
 Per-turn gating (ADR-0022)
 --------------------------
@@ -241,7 +241,7 @@ class ToolRegistry:
         """Register a tool that the AI can call.
 
         Args:
-            name: Unique tool name (snake_case, e.g. ``"list_datasets"``).
+            name: Unique tool name (snake_case, e.g. ``"list_investments"``).
             function: The callable to execute. Must accept keyword arguments
                 matching the parameter schema and return a string result.
             description: Human-readable description shown to the model.

@@ -70,9 +70,7 @@ argument would force the model to read every row as input tokens and
 then re-emit every row token-by-token as output — slow, expensive, and
 corruption-prone. Instead ``get_investment_data`` stores the envelope
 here and returns the model only a handle plus a compact summary;
-``render_chart`` looks the rows back up by handle. This is
-``generate_chart``'s ``datastore_key`` principle adapted to Postgres
-data — the model
+``render_chart`` looks the rows back up by handle. The model
 decides *which* data and *how* to chart it, but never transports the
 data. See ADR-0048 (amended).
 

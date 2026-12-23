@@ -74,10 +74,6 @@ CALL_CAPABILITIES: tuple[CallCapability, ...] = (
         ("get_saa_configuration", "get_saa_hypothetical_comparison"),
     ),
     CallCapability(
-        "Uploaded datasets and saved analysis results.",
-        ("list_datasets", "get_dataset_summary", "get_dataset_slice", "list_analysis_results"),
-    ),
-    CallCapability(
         "The cases: the open, waiting and closed cases of the book — what each is about, "
         "where it stands, its threads, figures, conversations, open points and decisions; "
         "and whether something has come up in an earlier case.",

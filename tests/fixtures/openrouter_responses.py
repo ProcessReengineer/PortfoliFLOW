@@ -95,7 +95,7 @@ SINGLE_TOOL_CALL_RESPONSE: list[dict[str, Any]] = [
                     "index": 0,
                     "id": "call_1",
                     "type": "function",
-                    "function": {"name": "list_datasets", "arguments": ""},
+                    "function": {"name": "stand_in_tool", "arguments": ""},
                 }
             ],
         }
@@ -112,7 +112,7 @@ SINGLE_TOOL_CALL_RESPONSE: list[dict[str, Any]] = [
     ),
     _chunk({}, finish_reason="tool_calls"),
 ]
-"""One ``list_datasets()`` tool call, no text."""
+"""One ``stand_in_tool()`` tool call, no text."""
 
 
 MULTI_TOOL_CALL_RESPONSE: list[dict[str, Any]] = [

@@ -67,7 +67,7 @@ def _registered_descriptions() -> dict[str, str]:
     """Return ``{tool_name: description}`` for every registered tool.
 
     Constructing the AI service core registers the full default tool set
-    (datastore, chart, web-research, investment, analysis) on the
+    (chart, web-research, investment, analysis, case, reading) on the
     singleton registry, so sibling cross-references can resolve against
     any real tool name.
     """

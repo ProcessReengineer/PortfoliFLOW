@@ -164,7 +164,7 @@ async def test_C_07_tool_loop_runs_second_request_after_execution(
     _add_stream_response(httpx_mock, SINGLE_TOOL_CALL_RESPONSE)
     _add_stream_response(httpx_mock, TOOL_CALL_THEN_TEXT_RESPONSE)
 
-    fresh = _register_mock_tool("list_datasets", lambda **_: "ok")
+    fresh = _register_mock_tool("stand_in_tool", lambda **_: "ok")
     with patch("services.tool_registry.get_tool_registry", return_value=fresh):
         events = await _drain(core.stream_response(_make_conv("trigger"), llm=_LLM))
 
@@ -254,7 +254,7 @@ async def test_C_09_tool_failure_returned_as_error_string_not_event(
     def boom(**_kwargs: Any) -> str:
         raise RuntimeError("kaboom")
 
-    fresh = _register_mock_tool("list_datasets", boom)
+    fresh = _register_mock_tool("stand_in_tool", boom)
     with patch("services.tool_registry.get_tool_registry", return_value=fresh):
         events = await _drain(core.stream_response(_make_conv("trigger failing tool"), llm=_LLM))
 
@@ -320,7 +320,7 @@ async def test_C_15_conversation_history_preserved_across_turns(
     _add_stream_response(httpx_mock, SINGLE_TOOL_CALL_RESPONSE)
     _add_stream_response(httpx_mock, TOOL_CALL_THEN_TEXT_RESPONSE)
 
-    fresh = _register_mock_tool("list_datasets", lambda **_: "tool_result")
+    fresh = _register_mock_tool("stand_in_tool", lambda **_: "tool_result")
     with patch("services.tool_registry.get_tool_registry", return_value=fresh):
         await _drain(core.stream_response(_make_conv("the original prompt"), llm=_LLM))
 
@@ -397,7 +397,7 @@ async def test_tool_context_set_during_turn_and_cleared_after(
         observed.append(get_tool_context())
         return "ok"
 
-    fresh = _register_mock_tool("list_datasets", record_ctx)
+    fresh = _register_mock_tool("stand_in_tool", record_ctx)
     with patch("services.tool_registry.get_tool_registry", return_value=fresh):
         events = await _drain(
             core.stream_response(_make_conv("trigger"), tool_context=ctx, llm=_LLM)
@@ -582,7 +582,7 @@ def test_context_files_appended_in_declared_order(tmp_path: Any, monkeypatch: An
     import services.ai_service_core as core_mod
 
     _seed_prompt_dir(tmp_path)
-    (tmp_path / "Shirley_AnalysisResults_Context.md").write_text("ANALYSIS_BODY", encoding="utf-8")
+    (tmp_path / "Shirley_ReadingDesk_Context.md").write_text("ANALYSIS_BODY", encoding="utf-8")
     (tmp_path / "Shirley_ToolOrchestration_Context.md").write_text(
         "TOOLORCH_BODY", encoding="utf-8"
     )
@@ -614,7 +614,7 @@ def test_tool_orchestration_context_missing_falls_back_cleanly(
     import services.ai_service_core as core_mod
 
     _seed_prompt_dir(tmp_path)
-    (tmp_path / "Shirley_AnalysisResults_Context.md").write_text("ANALYSIS_BODY", encoding="utf-8")
+    (tmp_path / "Shirley_ReadingDesk_Context.md").write_text("ANALYSIS_BODY", encoding="utf-8")
     # No Shirley_ToolOrchestration_Context.md written.
 
     monkeypatch.setattr(core_mod, "_PROMPT_DIR", tmp_path)
@@ -639,7 +639,7 @@ def test_empty_tool_orchestration_context_does_not_append_separator(
     import services.ai_service_core as core_mod
 
     _seed_prompt_dir(tmp_path)
-    (tmp_path / "Shirley_AnalysisResults_Context.md").write_text("ANALYSIS_BODY", encoding="utf-8")
+    (tmp_path / "Shirley_ReadingDesk_Context.md").write_text("ANALYSIS_BODY", encoding="utf-8")
     (tmp_path / "Shirley_ToolOrchestration_Context.md").write_text("   \n   \n", encoding="utf-8")
 
     monkeypatch.setattr(core_mod, "_PROMPT_DIR", tmp_path)

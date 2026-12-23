@@ -12,7 +12,7 @@ Layers, mirroring ``tests/assistants/test_case_tools.py``:
    case is unknown (CA-08), no kind for a ``reading_excerpt`` (CA-12,
    ADR-0141 §2).
 2. **No database** — the ADR-0022 lock on the real tool (CA-09), the
-   registry at twenty-three with the description carrying the behaviour (CA-10),
+   registry at nineteen with the description carrying the behaviour (CA-10),
    and the core's ``case_write`` side channel (CA-11).
 
 The DB fixtures are defined locally (not imported from
@@ -587,13 +587,11 @@ def test_ca09_the_real_tool_is_locked_after_an_untrusted_fetch() -> None:
     assert ToolClass.WRITE_INTERNAL in _LOCKED_AFTER_UNTRUSTED_FETCH
 
 
-def test_ca10_a_bare_core_registers_twenty_three_and_the_description_carries_the_behaviour() -> (
-    None
-):
-    """CA-10 (D-CS-B-119): twenty-three tools; additive, correctable, the number, never on her own."""
+def test_ca10_a_bare_core_registers_nineteen_and_the_description_carries_the_behaviour() -> None:
+    """CA-10 (D-CS-B-119): nineteen tools; additive, correctable, the number, never on her own."""
     AIServiceCore()
     registry = get_tool_registry()
-    assert len(registry.list_tools()) == 23
+    assert len(registry.list_tools()) == 19
     definition = next(
         d["function"]
         for d in registry.get_tool_definitions()
@@ -660,7 +658,7 @@ async def test_ca11_the_core_turns_the_envelope_into_a_case_write_event(httpx_mo
         )
     fresh = build_fresh_registry(include_success=False)
     fresh.register_tool(
-        name="list_datasets",  # the name SINGLE_TOOL_CALL_RESPONSE calls
+        name="stand_in_tool",  # the name SINGLE_TOOL_CALL_RESPONSE calls
         function=lambda **_: json.dumps(envelope, ensure_ascii=False),
         description="mock",
         parameters={"type": "object", "properties": {}, "required": []},

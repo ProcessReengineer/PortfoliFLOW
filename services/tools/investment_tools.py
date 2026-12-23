@@ -63,14 +63,12 @@ the handle and resolves the envelope from the cache. The model decides
 :data:`_DATA_ROW_CAP` is therefore now only a memory guard — the rows
 no longer pass through the model's context.
 
-Relationship to ``datastore_tools.py``
---------------------------------------
-The four ``datastore_tools.py`` tools (``list_datasets`` &c.) read the
-in-memory ``DataStore`` singleton, which the web Excel-import path
-does not populate (ADR-0041); the singleton stays until roadmap #035.
+Relationship to the ``DataStore``
+--------------------------------
 These tools read what the web Excel-import path actually wrote —
-Postgres. Both families are registered; neither replaces the other
-here.
+Postgres. The four tools that read the in-memory ``DataStore``
+singleton, which that path never populated (ADR-0041), were
+unregistered by ADR-0149; the singleton itself stays until roadmap #035.
 
 How the async repository layer is reached from a sync tool
 ----------------------------------------------------------
@@ -144,12 +142,10 @@ _CONTEXT_NOT_SET_MSG = (
     "database and are only available from the web chat surface.)"
 )
 
-# Output cap for the per-investment detail block, mirroring the ~2000
-# character cap ``datastore_tools.py`` applies to its summaries.
+# Output cap for the per-investment detail block, in characters.
 _DETAIL_CHAR_CAP = 2000
 
-# Row cap for the NAV history table, mirroring ``get_dataset_slice``'s
-# 50-row head/tail split in ``datastore_tools.py``.
+# Row cap for the NAV history table.
 _NAV_ROW_CAP = 50
 
 # Defensive row cap for the structured-data envelope. Since the
@@ -404,7 +400,7 @@ def get_investment_nav_history(investment_name: str, nav_kind: str | None = None
     )
 
     # ``list_by_investment*`` already returns rows sorted by
-    # ``as_of_date`` ascending; the row cap mirrors ``get_dataset_slice``.
+    # ``as_of_date`` ascending.
     if len(rows) > _NAV_ROW_CAP:
         head = rows[:25]
         tail = rows[-25:]
@@ -1089,9 +1085,6 @@ _registry.register_tool(
         "database (the Postgres-backed catalogue the web Excel import "
         "writes to). Returns each investment's name, type, manager, "
         "currency, vintage year, commitment amount, and active flag. "
-        "Prefer this over list_datasets when the user asks about "
-        "investments, funds, NAVs, or cashflows — list_datasets reads a "
-        "separate in-memory store that the web app does not populate. "
         "Use this tool to discover the exact investment names accepted "
         "by get_investment_detail and get_investment_nav_history."
     ),

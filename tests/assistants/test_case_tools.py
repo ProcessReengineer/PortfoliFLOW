@@ -8,8 +8,8 @@ Layers, mirroring ``tests/assistants/test_analysis_tools.py``:
 1. **Registration / contract** (no database) — the three tools register as
    ``READ_INTERNAL`` (CT-01), degrade gracefully without a context (CT-02),
    bring a bare ``AIServiceCore`` — with the module's write tool
-   ``case_add``, tested in ``test_case_add.py`` — and the seventh module,
-   ``reading_tools``, to twenty-three tools (CT-03),
+   ``case_add``, tested in ``test_case_add.py`` — and the sixth module,
+   ``reading_tools``, to nineteen tools (CT-03),
    and describe themselves as read-only — ``search_cases`` naming the closed
    cases (CT-09).
 2. **DB-backed** — each tool reads a seeded tenant end to end, building its
@@ -121,13 +121,13 @@ def test_ct02_each_tool_degrades_without_a_context() -> None:
         assert "web chat surface" in result
 
 
-def test_ct03_a_bare_core_registers_twenty_three_tools() -> None:
-    """CT-03: the sixth module (three reads, ``case_add``) and the seventh make twenty-three.
+def test_ct03_a_bare_core_registers_nineteen_tools() -> None:
+    """CT-03: the fifth module (three reads, ``case_add``) and the sixth make nineteen.
 
-    The seventh tool module is ``reading_tools``: three untrusted reading reads.
+    The sixth tool module is ``reading_tools``: three untrusted reading reads.
     """
     AIServiceCore()
-    assert len(get_tool_registry().list_tools()) == 23
+    assert len(get_tool_registry().list_tools()) == 19
 
 
 def test_ct09_every_description_is_read_only_and_search_names_closed_cases() -> None:

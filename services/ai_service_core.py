@@ -1321,7 +1321,7 @@ class AIServiceCore:
                 prompt = prompt + "\n\n" + inventory
 
             context_files = [
-                _PROMPT_DIR / "Shirley_AnalysisResults_Context.md",
+                _PROMPT_DIR / "Shirley_ReadingDesk_Context.md",
                 _PROMPT_DIR / "Shirley_ToolOrchestration_Context.md",
             ]
             for ctx_path in context_files:
@@ -1511,7 +1511,7 @@ class AIServiceCore:
     def _register_default_tools(self) -> None:
         """Import tool modules to trigger their registry.register_tool calls.
 
-        Seven tool modules: the three DataStore / chart / web research
+        Six tool modules: the chart and web research
         modules, plus ``investment_tools`` (the Postgres-native
         investment read tools for the web chat surface, ADR-0047) and
         ``analysis_tools`` (the back-office analysis tools —
@@ -1520,10 +1520,10 @@ class AIServiceCore:
         here but only become *reachable* once a consumer populates
         the tool-execution context — when no context is set they degrade
         gracefully (see ``services/tools/investment_tools.py`` and
-        ``services/tools/analysis_tools.py``). The sixth, ``case_tools``,
+        ``services/tools/analysis_tools.py``). The fifth, ``case_tools``,
         registers the three case reads — ``list_cases``, ``get_case`` and
         ``search_cases`` — and the one write, ``case_add`` (ADR-0138 §10),
-        and degrades the same way. The seventh, ``reading_tools``,
+        and degrades the same way. The sixth, ``reading_tools``,
         registers the three reading reads — ``list_readings``,
         ``get_reading`` and ``search_readings`` (ADR-0139 §8) — as
         untrusted external reads, and degrades the same way.
@@ -1537,7 +1537,6 @@ class AIServiceCore:
         load the tool modules only once it exists itself. Registering the
         tools from the composition root instead is a roadmap item.
         """
-        import services.tools.datastore_tools  # noqa: PLC0415 - see docstring
         import services.tools.chart_tools  # noqa: PLC0415 - see docstring
         import services.tools.web_research_tool  # noqa: PLC0415 - see docstring
         import services.tools.investment_tools  # noqa: PLC0415 - see docstring

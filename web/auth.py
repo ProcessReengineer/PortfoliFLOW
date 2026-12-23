@@ -63,6 +63,7 @@ from services.auth.session import (
     TOUCH_THROTTLE_SECONDS,
     SessionDTO,
     SessionRepository,
+    hash_session_token,
 )
 from web.settings import WebSettings
 
@@ -127,7 +128,9 @@ async def get_optional_session(request: Request) -> SessionDTO | None:
 
     Per ADR-0063 §4, the pre-tenant session-token resolve runs
     against the **audit engine** (the existing RLS-bypass surface
-    used for ``login_audit`` writes). The query reads only the
+    used for ``login_audit`` writes). The row is found by the hash of
+    the cookie's value (ADR-0150); the token itself is not sent to the
+    database. The query reads only the
     minimum required fields plus the idle and absolute timeouts
     inlined as SQL — keeping the filter at the DB layer means we
     don't have to load and reject expired rows in Python.
@@ -152,12 +155,12 @@ async def get_optional_session(request: Request) -> SessionDTO | None:
                 SELECT id, tenant_id, user_id, csrf_token, created_at,
                        last_seen_at, expires_at
                 FROM sessions
-                WHERE session_token = :token
+                WHERE session_token_hash = :token_hash
                   AND expires_at > NOW()
                   AND last_seen_at + INTERVAL '8 hours' > NOW()
                 """
             ),
-            {"token": cookie},
+            {"token_hash": hash_session_token(cookie)},
         )
         row = result.first()
     if row is None:

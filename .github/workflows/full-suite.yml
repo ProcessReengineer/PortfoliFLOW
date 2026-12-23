@@ -77,6 +77,10 @@ jobs:
           cache-dependency-path: pyproject.toml
       - name: Install
         run: pip install -e ".[dev]"
+      - name: Installed versions
+        # What this run is green on. The dependency floors in pyproject.toml
+        # are raised from this list (register item TD-7).
+        run: pip freeze --exclude-editable
       - name: Create application role
         # Same script the compose container applies on first start; the
         # role password is the dev literal referenced by DATABASE_URL.

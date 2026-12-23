@@ -55,6 +55,7 @@ from core.repositories.irene_finding_repository import IreneFindingRepository
 from core.repositories.limits_repository import LimitsRepository
 from core.repositories.watch_family_scope_repository import WatchFamilyScopeRepository
 from core.tenant_constants import SENTINEL_TENANT_ID
+from services.auth.session import hash_session_token
 from services.password_hashing import hash_password
 from services.web_research.allowlist import _KNOWN_TAGS
 from tests.web.conftest import wd, wd_attr, wd_block, wd_blocks, wd_count, wd_text
@@ -209,8 +210,8 @@ async def _session_csrf(client: AsyncClient, engine: AsyncEngine) -> str:
     async with engine.connect() as conn:
         row = (
             await conn.execute(
-                text("SELECT csrf_token FROM sessions WHERE session_token = :t"),
-                {"t": cookie},
+                text("SELECT csrf_token FROM sessions WHERE session_token_hash = :t"),
+                {"t": hash_session_token(cookie)},
             )
         ).first()
     assert row is not None

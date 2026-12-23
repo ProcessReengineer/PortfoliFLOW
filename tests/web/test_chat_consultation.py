@@ -79,6 +79,7 @@ from core.tenant_constants import SENTINEL_TENANT_ID
 from core.repositories.case_working_file_repository import CaseProposalRepository
 from services.ai_models import Message, MessageRole
 from services.ai_service_core import StreamEvent, SynthesisResult
+from services.auth.session import hash_session_token
 from services.irene.briefing_material import MATERIAL_VERSION
 from services.password_hashing import hash_password
 from services.tools import case_tools
@@ -1791,7 +1792,8 @@ async def _session_id(client: AsyncClient, superuser_engine: AsyncEngine) -> str
     async with superuser_engine.connect() as conn:
         row = (
             await conn.execute(
-                text("SELECT id FROM sessions WHERE session_token = :t"), {"t": cookie}
+                text("SELECT id FROM sessions WHERE session_token_hash = :t"),
+                {"t": hash_session_token(cookie)},
             )
         ).first()
     assert row is not None

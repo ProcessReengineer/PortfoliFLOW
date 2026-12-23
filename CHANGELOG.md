@@ -73,6 +73,12 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
   reset it, so a tab left open does not keep its session alive. The 8-hour
   idle and 24-hour absolute limits are unchanged. A sign-in now also deletes
   the tenant's expired sessions, which were never removed before.
+- **Sessions** (ADR-0150). The database no longer holds session tokens. The
+  `sessions` table keeps the SHA-256 of each token in `session_token_hash`;
+  the token itself exists only in the person's cookie, so a read of the
+  table or of a dump yields no usable session. **Upgrading:** migration
+  `b039` ends every session. Run `alembic -c db/alembic.ini upgrade head`
+  and restart; everybody signs in once more.
 - **Hosted monitoring.** `GET /health` reports `last_error_at` and
   `consecutive_failures` of the built-in tick scheduler, and the monitor
   script alerts when the scheduler has stopped or its ticks fail. `status`

@@ -164,6 +164,7 @@ import modules  # noqa: F401 — importing the package populates the ModuleRegis
 import services.cases.stand as stand_module
 import web.routes.cases as cases_module
 from modules.module_registry import registry
+from services.auth.session import hash_session_token
 from services.cases.proposals import items_from_tool_calls
 from services.cases.stand import StandContext, book_values_for, compose, to_snapshot
 from services.money_format import format_money_compact
@@ -328,8 +329,8 @@ async def _session_csrf(client: AsyncClient, engine: AsyncEngine) -> str:
     async with engine.connect() as conn:
         row = (
             await conn.execute(
-                text("SELECT csrf_token FROM sessions WHERE session_token = :t"),
-                {"t": cookie},
+                text("SELECT csrf_token FROM sessions WHERE session_token_hash = :t"),
+                {"t": hash_session_token(cookie)},
             )
         ).first()
     assert row is not None

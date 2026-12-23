@@ -49,6 +49,7 @@ from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from core.tenant_constants import SENTINEL_TENANT_ID
+from services.auth.session import hash_session_token
 from services.password_hashing import hash_password
 from web.main import create_app
 from web.settings import WebSettings
@@ -203,8 +204,8 @@ async def _session_csrf(client: AsyncClient, engine: AsyncEngine) -> str:
     async with engine.connect() as conn:
         row = (
             await conn.execute(
-                text("SELECT csrf_token FROM sessions WHERE session_token = :t"),
-                {"t": cookie},
+                text("SELECT csrf_token FROM sessions WHERE session_token_hash = :t"),
+                {"t": hash_session_token(cookie)},
             )
         ).first()
     assert row is not None

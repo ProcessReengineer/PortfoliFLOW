@@ -4,11 +4,14 @@
 """Session storage for the local auth backend.
 
 Implements the Phase-2 session model from ADR-0036 §1: server-side
-sessions persisted in Postgres, identified by a 256-bit random
-``session_token`` stored in plaintext (rotation, not hashing, is the
-protection — OWASP session-management guidance is explicit). A second
-random token bound to the session, ``csrf_token``, is the value the
-CSRF dependency compares against on every mutating request.
+sessions persisted in Postgres, identified by a 256-bit random session
+token. The token travels in the cookie and nowhere else: the table holds
+its SHA-256 in ``session_token_hash`` (ADR-0150), so a read of the table
+or of a dump yields no usable session. :func:`hash_session_token` is the
+one place that computes the hash. A second random token bound to the
+session, ``csrf_token``, is the value the CSRF dependency compares
+against on every mutating request; it is stored as it is, because it is
+useless without the session token.
 
 Sessions have two timeouts:
 
@@ -35,6 +38,7 @@ already bound to its tenant via this row.
 
 from __future__ import annotations
 
+import hashlib
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -61,8 +65,10 @@ class SessionDTO:
 
     Returned by every repository method so callers do not depend on
     SQLAlchemy lifecycle. The ``session_token`` is the value placed
-    in the user's session cookie; ``csrf_token`` is embedded in
-    forms / sent via the ``X-CSRF-Token`` header.
+    in the user's session cookie. It is the caller's own value and is
+    never read back from the row, which holds only its hash (ADR-0150).
+    ``csrf_token`` is embedded in forms / sent via the ``X-CSRF-Token``
+    header.
     """
 
     id: UUID
@@ -78,6 +84,18 @@ class SessionDTO:
 def _now() -> datetime:
     """Return the current UTC time with timezone info attached."""
     return datetime.now(timezone.utc)
+
+
+def hash_session_token(session_token: str) -> str:
+    """Return the value ``sessions.session_token_hash`` holds for a token.
+
+    The SHA-256 of the token's UTF-8 bytes as 64 lowercase hex digits
+    (ADR-0150 §1). No salt and no slow hash: the token is 256 random bits,
+    so there is nothing to guess, and a lookup needs the same value on
+    every request. Every read and write of the column goes through this
+    function.
+    """
+    return hashlib.sha256(session_token.encode("utf-8")).hexdigest()
 
 
 class SessionRepository(BaseRepository):
@@ -102,9 +120,11 @@ class SessionRepository(BaseRepository):
         """Create a fresh session for ``user`` and persist it.
 
         ``session_token`` and ``csrf_token`` are 256-bit random values
-        from :func:`secrets.token_urlsafe`. ``expires_at`` is set to
-        ``NOW() + ABSOLUTE_TIMEOUT``; the idle bound is enforced
-        independently by :meth:`get_by_token`.
+        from :func:`secrets.token_urlsafe`. The row receives the hash of
+        the session token (ADR-0150); the token itself exists only in the
+        returned DTO, from where the login route puts it into the cookie.
+        ``expires_at`` is set to ``NOW() + ABSOLUTE_TIMEOUT``; the idle
+        bound is enforced independently by :meth:`get_by_token`.
         """
         session_token = secrets.token_urlsafe(32)
         csrf_token = secrets.token_urlsafe(32)
@@ -116,20 +136,20 @@ class SessionRepository(BaseRepository):
             text(
                 """
                 INSERT INTO sessions (
-                    tenant_id, user_id, session_token, csrf_token,
+                    tenant_id, user_id, session_token_hash, csrf_token,
                     expires_at, ip_address, user_agent
                 ) VALUES (
-                    :tenant_id, :user_id, :session_token, :csrf_token,
+                    :tenant_id, :user_id, :session_token_hash, :csrf_token,
                     :expires_at, :ip, :ua
                 )
-                RETURNING id, tenant_id, user_id, session_token,
-                          csrf_token, created_at, last_seen_at, expires_at
+                RETURNING id, tenant_id, user_id, csrf_token,
+                          created_at, last_seen_at, expires_at
                 """
             ),
             {
                 "tenant_id": str(user.tenant_id),
                 "user_id": str(user.id),
-                "session_token": session_token,
+                "session_token_hash": hash_session_token(session_token),
                 "csrf_token": csrf_token,
                 "expires_at": expires_at,
                 "ip": ip,
@@ -137,10 +157,13 @@ class SessionRepository(BaseRepository):
             },
         )
         row = result.mappings().one()
-        return _row_to_dto(row)
+        return _row_to_dto(row, session_token)
 
     async def get_by_token(self, session_token: str) -> SessionDTO | None:
         """Return the session matching ``session_token`` or ``None``.
+
+        The row is found by the token's hash (ADR-0150); the returned DTO
+        carries the token the caller presented.
 
         Returns ``None`` when:
 
@@ -157,13 +180,13 @@ class SessionRepository(BaseRepository):
         result = await self._session.execute(
             text(
                 """
-                SELECT id, tenant_id, user_id, session_token, csrf_token,
+                SELECT id, tenant_id, user_id, csrf_token,
                        created_at, last_seen_at, expires_at
                 FROM sessions
-                WHERE session_token = :session_token
+                WHERE session_token_hash = :session_token_hash
                 """
             ),
-            {"session_token": session_token},
+            {"session_token_hash": hash_session_token(session_token)},
         )
         row = result.mappings().one_or_none()
         if row is None:
@@ -174,7 +197,7 @@ class SessionRepository(BaseRepository):
             return None
         if row["last_seen_at"] + IDLE_TIMEOUT <= now:
             return None
-        return _row_to_dto(row)
+        return _row_to_dto(row, session_token)
 
     async def touch(self, session_id: UUID) -> None:
         """Bump ``last_seen_at`` to NOW() — the idle-timeout reset.
@@ -256,12 +279,12 @@ class SessionRepository(BaseRepository):
         )
 
 
-def _row_to_dto(row) -> SessionDTO:  # type: ignore[no-untyped-def]
+def _row_to_dto(row, session_token: str) -> SessionDTO:  # type: ignore[no-untyped-def]
     return SessionDTO(
         id=row["id"],
         tenant_id=row["tenant_id"],
         user_id=row["user_id"],
-        session_token=row["session_token"],
+        session_token=session_token,
         csrf_token=row["csrf_token"],
         created_at=row["created_at"],
         last_seen_at=row["last_seen_at"],

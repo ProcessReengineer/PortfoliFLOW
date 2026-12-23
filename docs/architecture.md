@@ -345,7 +345,7 @@ The rules that follow from this design — LLM access only through the core, eve
 
 The Postgres schema is built migration by migration; `alembic heads` names the current head. The high-level shape:
 
-**Identity and tenancy.** `tenants`, `users`, `sessions`, `login_audit`. The `users` table carries `password_hash` (argon2), `is_active`, `roles` (one or more of `owner`, `member`, `auditor` — ADR-0063 §2) and `is_super_admin`. Sessions are server-side; the session cookie is the only client-side state.
+**Identity and tenancy.** `tenants`, `users`, `sessions`, `login_audit`. The `users` table carries `password_hash` (argon2), `is_active`, `roles` (one or more of `owner`, `member`, `auditor` — ADR-0063 §2) and `is_super_admin`. Sessions are server-side; the session cookie is the only client-side state. The `sessions` table holds the SHA-256 of the session token, never the token (ADR-0150).
 
 **Audit substrate (ADR-0019).** Domain tables carry `created_by`, `created_at`, `modified_by`, `modified_at`, `source`, populated by a trigger on insert and update from the `app.tenant_id` and `app.user_id` GUCs set per request. The append-style Irene and Cases tables deliberately install no audit triggers (the `b019` idiom).
 

@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.testclient import TestClient
 
 from core.tenant_constants import PRIMARY_TENANT_ID, SYSTEM_TENANT_ID
+from services.auth.session import hash_session_token
 from services.password_hashing import hash_password
 from web.tick_scheduler import TickSchedulerHandle, TickSchedulerStatus
 
@@ -172,7 +173,7 @@ async def super_admin_client(monkeypatch, superuser_engine: AsyncEngine, _seed_b
         await conn.execute(
             text(
                 "INSERT INTO sessions "
-                "(tenant_id, user_id, session_token, csrf_token, "
+                "(tenant_id, user_id, session_token_hash, csrf_token, "
                 " created_at, last_seen_at, expires_at) "
                 "VALUES (:tid, :uid, :tok, :csrf, "
                 " NOW(), NOW(), NOW() + INTERVAL '8 hours')"
@@ -180,7 +181,7 @@ async def super_admin_client(monkeypatch, superuser_engine: AsyncEngine, _seed_b
             {
                 "tid": str(SYSTEM_TENANT_ID),
                 "uid": str(row.id),
-                "tok": _SUPER_ADMIN_SESSION_TOKEN,
+                "tok": hash_session_token(_SUPER_ADMIN_SESSION_TOKEN),
                 "csrf": _SUPER_ADMIN_CSRF_TOKEN,
             },
         )
@@ -216,7 +217,7 @@ async def tenant_owner_client(monkeypatch, superuser_engine: AsyncEngine, _seed_
         await conn.execute(
             text(
                 "INSERT INTO sessions "
-                "(tenant_id, user_id, session_token, csrf_token, "
+                "(tenant_id, user_id, session_token_hash, csrf_token, "
                 " created_at, last_seen_at, expires_at) "
                 "VALUES (:tid, :uid, :tok, :csrf, "
                 " NOW(), NOW(), NOW() + INTERVAL '8 hours')"
@@ -224,7 +225,7 @@ async def tenant_owner_client(monkeypatch, superuser_engine: AsyncEngine, _seed_
             {
                 "tid": str(PRIMARY_TENANT_ID),
                 "uid": str(row.id),
-                "tok": _TENANT_OWNER_SESSION_TOKEN,
+                "tok": hash_session_token(_TENANT_OWNER_SESSION_TOKEN),
                 "csrf": _TENANT_OWNER_CSRF_TOKEN,
             },
         )
@@ -470,7 +471,7 @@ def test_reset_owner_password_invalidates_owner_sessions(
             await conn.execute(
                 text(
                     "INSERT INTO sessions "
-                    "(tenant_id, user_id, session_token, csrf_token, "
+                    "(tenant_id, user_id, session_token_hash, csrf_token, "
                     " created_at, last_seen_at, expires_at) "
                     "VALUES (:tid, :uid, :tok, :csrf, "
                     " NOW(), NOW(), NOW() + INTERVAL '8 hours')"

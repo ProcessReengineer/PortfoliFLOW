@@ -6,6 +6,8 @@
 Covers:
 
 - create + get_by_token round-trip.
+- The row holds the SHA-256 of the token, and the hash is not accepted
+  as a token (ADR-0150).
 - Idle-timeout: a session whose ``last_seen_at`` is older than
   :data:`IDLE_TIMEOUT` is not returned.
 - Absolute-timeout: a session past ``expires_at`` is not returned.
@@ -15,6 +17,7 @@ Covers:
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import text
@@ -24,6 +27,7 @@ from core.repositories import UserRepository, tenant_context
 from services.auth.session import (
     IDLE_TIMEOUT,
     SessionRepository,
+    hash_session_token,
 )
 
 
@@ -45,6 +49,37 @@ async def test_create_and_retrieve_session(app_engine: AsyncEngine, seed_tenant)
     assert fetched.id == created.id
     assert fetched.user_id == user.id
     assert fetched.tenant_id == tenant_id
+    assert fetched.session_token == created.session_token
+
+
+async def test_the_table_holds_the_hash_and_not_the_token(
+    app_engine: AsyncEngine, seed_tenant, superuser_engine: AsyncEngine
+) -> None:
+    """ADR-0150 §1: the row carries the SHA-256 of the token, the DTO the token."""
+    tenant_id = await seed_tenant()
+
+    async with tenant_context(app_engine, tenant_id) as session:
+        user = await UserRepository(session).create(
+            email="hashed@example.com", password_hash="x" * 8
+        )
+        created = await SessionRepository(session).create_session(user, ip=None, ua=None)
+
+    async with superuser_engine.connect() as conn:
+        stored = (
+            await conn.execute(
+                text("SELECT session_token_hash FROM sessions WHERE id = :id"),
+                {"id": str(created.id)},
+            )
+        ).scalar_one()
+
+    assert stored == hashlib.sha256(created.session_token.encode("utf-8")).hexdigest()
+    assert stored == hash_session_token(created.session_token)
+    assert len(stored) == 64
+    assert stored != created.session_token
+
+    # The hash is not a token: whoever reads the table cannot present it.
+    async with tenant_context(app_engine, tenant_id) as session:
+        assert await SessionRepository(session).get_by_token(stored) is None
 
 
 async def test_idle_timeout_hides_session(

@@ -485,7 +485,7 @@ async def test_deactivate_tenant_deletes_user_sessions(
         await conn.execute(
             text(
                 "INSERT INTO sessions "
-                "(tenant_id, user_id, session_token, csrf_token, "
+                "(tenant_id, user_id, session_token_hash, csrf_token, "
                 " created_at, last_seen_at, expires_at) "
                 "VALUES (:tid, :uid, :tok, :csrf, "
                 " NOW(), NOW(), NOW() + INTERVAL '8 hours')"
@@ -559,7 +559,7 @@ async def test_reset_owner_password_picks_first_owner_and_clears_sessions(
         await conn.execute(
             text(
                 "INSERT INTO sessions "
-                "(tenant_id, user_id, session_token, csrf_token, "
+                "(tenant_id, user_id, session_token_hash, csrf_token, "
                 " created_at, last_seen_at, expires_at) "
                 "VALUES (:tid, :uid, :tok, :csrf, "
                 " NOW(), NOW(), NOW() + INTERVAL '8 hours')"

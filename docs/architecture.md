@@ -215,7 +215,7 @@ The FastAPI + Jinja2 + HTMX presentation layer (ADR-0037). Server-side rendering
 | Subdirectory / file | Responsibility |
 |---|---|
 | `main.py` | App factory + the `portfoliflow-web` runner. Manages two engines: `app.state.engine` bound to `DATABASE_URL` (unprivileged) for tenant-scoped request handling, and the privileged `app.state.audit_engine` bound to the role `portfoliflow_platform` through `DATABASE_URL_PLATFORM` (RLS bypass and nothing else), and to the superuser only as a fallback when that variable is unset (ADR-0143 clause 2); its six sanctioned consumers are enumerated in ADR-0143 clause 3 and the module docstring. Its lifespan starts the Telegram bot and the built-in tick scheduler (ADR-0117). It configures no AI client: model and credentials are resolved per call (ADR-0112). |
-| `auth.py`, `dependencies.py`, `permissions.py`, `settings.py` | Session-cookie auth, FastAPI dependency wiring, role-based authorisation dependencies, web settings. |
+| `auth.py`, `permissions.py`, `settings.py` | Session-cookie auth, role-based authorisation dependencies, web settings. |
 | `shell.py` | The static Area and Section catalogue (`_AREAS`, `_SECTIONS_BY_AREA`, ADR-0134 §4) and the sidebar and status-bar context every render needs. |
 | `tick_scheduler.py` | The built-in in-process tick source (ADR-0117). |
 | `brief_stash.py`, `case_keep.py` | The session's active brief (`ActiveBrief(kind, id, thread_id)` — which case and thread Shirley is docked on and Keep writes to) and the Keep helpers: target resolution and picker options, `keep_artifact`, the undo of a keep and of a `case_add` write (ADR-0138 §8, §9). Three surfaces keep through it: the chat, the Planning Desk and the Reading Desk (ADR-0141). |
@@ -490,7 +490,8 @@ The following decisions are made or scoped but not yet built. **Do not implement
 
 | Topic | Source |
 |---|---|
-| Provider channel Stage B — directory arming, relay, portal | ADR-0129; roadmap #067 |
+| Provider channel Stage B — directory arming, relay, portal (paused) | ADR-0129; roadmap #067 |
+| Data connectors — Preqin (concept first) and SimCorp Dimension (feasibility check first) | roadmap #102, #103 |
 | DataStore complex decommission (Qt-sunset Stage 2) | ADR-0094 §5; roadmap #035 |
 | Limit-set editing | ADR-0055 – ADR-0057; roadmap #019 |
 | Portfolio Review PDF export and the three-layer reporting design | ADR-0020 (Proposed); roadmap #001 |

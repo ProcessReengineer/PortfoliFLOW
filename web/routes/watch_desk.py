@@ -1029,7 +1029,7 @@ def _project_journal_case(case: CaseDTO, actor_names: dict[UUID, str]) -> dict[s
 # ---------------------------------------------------------------------------
 # Irene's briefing — the newest row, its sources line, the D-WD-17 standing
 # notes and the watch strip (ADR-0133 §1.4–1.5, §2.5). Route data for the
-# D-WD-25 stop-gap partial; A-6 restyles, nothing here is designed.
+# Briefing view's partials, which UX strand A-6 styled.
 # ---------------------------------------------------------------------------
 
 
@@ -1618,7 +1618,7 @@ async def resolve_finding(
                         "Acted / Dismissed / Acknowledged."
                     )
                 },
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
             ),
         )
 
@@ -1648,7 +1648,7 @@ async def resolve_finding(
                     request,
                     "_partials/watch_desk_resolve_error.html",
                     {"message": user_msg},
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=422,
                 ),
             )
         findings = await repo.list_open()
@@ -1743,7 +1743,7 @@ async def open_case(
                 request,
                 "Informational findings are acknowledged, not opened as cases. "
                 "Open a case manually from the Cases area if this needs one.",
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
             )
 
         case_repo = CaseRepository(db_session)
@@ -1817,8 +1817,8 @@ async def open_case(
 
 # ---------------------------------------------------------------------------
 # Journal — three kinds by day, paged by instant (ADR-0133 §5; D-WD-9,
-# D-WD-10). Route data for the D-WD-25 stop-gap partials; A-6 restyles,
-# nothing here is designed. UI-023 holds: no persona in the rendered copy.
+# D-WD-10). Route data for the Journal view's partials, which UX strand A-6
+# styled. UI-023 holds: no persona in the rendered copy.
 # ---------------------------------------------------------------------------
 
 #: The Journal's kind filter, in the order the control lists it.
@@ -2474,7 +2474,7 @@ def _calibration_context(
 # ---------------------------------------------------------------------------
 # Watch points — the seven family rows: switch, preset and the R7 switch-off
 # confirmation (ADR-0133 §2.2–2.5, §3.3; D-WD-17, D-WD-18). Route data for
-# the D-WD-25 stop-gap partial; A-6 restyles, nothing here is designed.
+# the Watch points view's partials, which UX strand A-6 styled.
 # UI-023 holds: no persona is named in the rendered copy.
 # ---------------------------------------------------------------------------
 
@@ -2654,7 +2654,7 @@ async def switch_family(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown watch point.")
     if enabled not in ("on", "off"):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=422,
             detail="enabled must be 'on' or 'off'.",
         )
     wanted = enabled == "on"
@@ -2695,7 +2695,7 @@ async def switch_family(
                 _family_rows(
                     resolution, csrf_token=session.csrf_token, owner=True, error=exc.message
                 ),
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                status_code=422,
             )
         resolution = await resolve_watch_desk(db_session, as_of=now)
 
@@ -2760,7 +2760,7 @@ async def apply_family_preset(
                 _family_rows(
                     resolution, csrf_token=session.csrf_token, owner=True, error=exc.message
                 ),
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                status_code=422,
             )
         resolution = await resolve_watch_desk(db_session, as_of=now)
 
@@ -3003,7 +3003,7 @@ async def save_calibration(
                     request,
                     "_partials/watch_desk_calibration_editor.html",
                     context,
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=422,
                 ),
             )
 
@@ -3173,7 +3173,7 @@ def _overlay_error(request: Request, message: str) -> HTMLResponse:
             request,
             "_partials/watch_desk_resolve_error.html",
             {"message": message},
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=422,
         ),
     )
 
@@ -4305,7 +4305,7 @@ async def save_cadence(
                 request,
                 "_partials/watch_desk_cadence_panel.html",
                 context,
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
             ),
         )
 

@@ -3,8 +3,9 @@
 
 """Logging configuration for PortfoliFLOW.
 
-Call ``configure_logging()`` once at application startup (in ``main.py``)
-before any other imports that might emit log records.
+Call ``configure_logging()`` once per process, from the entry point that owns
+it — ``web.main.run`` for ``portfoliflow-web``, each ``cli/`` command for
+itself — before anything emits a log record.
 
 Usage::
 

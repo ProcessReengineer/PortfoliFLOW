@@ -334,7 +334,7 @@ async def save_schedule(
                 request,
                 "_partials/market_data_panel.html",
                 context,
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
             ),
         )
 

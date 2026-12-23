@@ -14,15 +14,16 @@ Present adapters:
   ``httpx.AsyncClient``. No bridging.
 - :mod:`services.market_data.adapters.synthetic` — fixture-driven,
   fully deterministic; the test-event injection seam.
+- :mod:`services.market_data.adapters.bloomberg` — the Bloomberg Desktop API
+  over the synchronous ``blpapi`` SDK; ``enabled: false`` in
+  ``config/market_data_capabilities.yaml`` until a Terminal machine is
+  available.
 
-**The Bloomberg bridge seam (not yet built).** A future ``bloomberg.py`` will
-wrap the synchronous ``blpapi`` C++ extension. Async is the rule on this
-platform, so the bridge belongs *locally inside that one adapter*, never in
-the port: its ``fetch_series`` stays ``async def`` and offloads the blocking
-work with ``return await asyncio.to_thread(self._blocking_fetch, ...)`` —
-keeping the event loop free while the worker thread waits on Bloomberg. No
-speculative Bloomberg code is written here; this note marks where the
-``asyncio.to_thread`` seam goes when the adapter lands.
+**Where a synchronous SDK is bridged.** Async is the rule on this platform,
+so a blocking SDK is bridged *locally inside its one adapter*, never in the
+port: ``fetch_series`` stays ``async def`` and the blocking work is offloaded
+with :func:`asyncio.to_thread`. The Bloomberg adapter does this at a single
+site, ``BloombergAdapter._run``.
 """
 
 from __future__ import annotations

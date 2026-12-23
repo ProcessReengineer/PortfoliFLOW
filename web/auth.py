@@ -132,8 +132,8 @@ async def get_optional_session(request: Request) -> SessionDTO | None:
     Once ``tenant_id`` is known, downstream consumers
     (:func:`require_authenticated_session`) open a normal
     tenant-scoped session via :func:`tenant_context`. The audit
-    engine is **never** used for anything beyond the three sanctioned
-    paths enforced by
+    engine is **never** used for anything beyond the six sanctioned
+    paths (ADR-0143 clause 3) enforced by
     ``tests/regression/test_audit_engine_only_writes_login_audit.py``.
     """
     settings = _settings(request)

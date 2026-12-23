@@ -21,13 +21,14 @@ another interpreter and report installed packages as unresolved imports.
 
 | Tier | Where it runs | What it covers |
 |---|---|---|
-| Fast tier | `.github/workflows/ci.yml` — every push and pull request | `ruff check`, `ruff format --check`, the pyright typing islands, and every test that needs no database. `tests/repositories`, `tests/services`, `tests/auth` and `tests/web` are ignored; any other database-bound test skips itself. `tests/regression` stays in: its purity guards need no database, and only the migration roundtrips skip. |
+| Fast tier | `.github/workflows/ci.yml` — every push and pull request | `ruff check`, `ruff format --check`, the check that the generated files (`web/static/css/theme.css`, `docs/tools.md`) are current, the pyright typing islands, and every test that needs no database. `tests/repositories`, `tests/services`, `tests/auth` and `tests/web` are ignored; any other database-bound test skips itself. `tests/regression` stays in: its purity guards need no database, and only the migration roundtrips skip. |
 | Full suite | `.github/workflows/full-suite.yml` — pushes to `main` and manual dispatch | Everything except the two opt-in markers below, against a PostgreSQL 16 service container migrated to head. Two steps; the regression guards and migration roundtrips run last, as the public architectural contract (ADR-0109 §4). |
 | `integration` marker | on demand only | Tests that call a live external service (the model routing eval). Deselected by default through `addopts = "-m 'not integration'"` in `pyproject.toml`; run deliberately with `pytest -m integration` and valid credentials. |
 | `timing` marker | on demand only | Tests that depend on wall-clock timing and are flaky under shared load. Excluded by the selection string of both workflows. |
 
 Lint, the typing islands and the full suite run once, on Ubuntu 24.04 with
-Python 3.11 (the `requires-python` floor). The fast tier runs on the
+Python 3.11 (the `requires-python` floor). A manual dispatch of the full
+suite can name Python 3.13 or 3.14 instead. The fast tier runs on the
 reference platforms: Ubuntu 24.04 with Python 3.11 and 3.13, and macOS 26
 with Python 3.13. It also runs on Ubuntu 24.04 with Python 3.14, because
 the hosted reference instance runs on Ubuntu 26.04, which ships 3.14; that

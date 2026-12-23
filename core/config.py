@@ -8,7 +8,7 @@ Usage::
     from core.config import get_config
 
     cfg = get_config()
-    print(cfg.app_name)
+    print(cfg.log_level)
 
 The singleton is initialised on first call to ``get_config()`` and the same
 instance is returned on every subsequent call within the process.
@@ -67,11 +67,8 @@ class Settings:
     the application can run without a .env file during development.
 
     Attributes:
-        app_name: Display name shown in the window title.
-        debug: Enable verbose debug output when True.
         log_level: Standard Python logging level string (e.g. "INFO").
         data_dir: Path to the directory used for data storage.
-        db_url: Optional SQLAlchemy-compatible database URL.
         APP_DB_ROLE: Name of the unprivileged PostgreSQL application
             role (ADR-0040). ``tenant_context`` switches to this role
             for the duration of a tenant-scoped transaction so RLS is
@@ -90,11 +87,8 @@ class Settings:
             ``_DEFAULT_CASE_ATTACHMENT_TYPES``.
     """
 
-    app_name: str = field(default_factory=lambda: os.getenv("APP_NAME", "PortfoliFLOW"))
-    debug: bool = field(default_factory=lambda: os.getenv("DEBUG", "false").lower() == "true")
     log_level: str = field(default_factory=lambda: os.getenv("LOG_LEVEL", "INFO"))
     data_dir: str = field(default_factory=lambda: os.getenv("DATA_DIR", "data"))
-    db_url: str | None = field(default_factory=lambda: os.getenv("DB_URL"))
     APP_DB_ROLE: str = field(default_factory=lambda: os.getenv("APP_DB_ROLE", "portfoliflow_app"))
     # Case-attachment caps (ADR-0107 §7). Configuration, not schema: the caps
     # live here and are enforced at the attach route, never hard-coded at

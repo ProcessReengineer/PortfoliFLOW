@@ -95,7 +95,6 @@ ignore = [
     "UP017",  # 235 hits — staged adoption, ADR-0109 §1
     "I001",   # 155 hits — staged adoption, ADR-0109 §1
     "E501",   # 131 hits — staged adoption, ADR-0109 §1
-    "B008",   # 130 hits — staged adoption, ADR-0109 §1
     "RUF003", # 96 hits — staged adoption, ADR-0109 §1
     "RUF001", # 89 hits — staged adoption, ADR-0109 §1
     # Under the threshold, but the fix demands restructuring or a per-site
@@ -116,10 +115,22 @@ ignore = [
               # signature change) or hoisting the closure out of the loop.
 ]
 
+[tool.ruff.lint.flake8-bugbear]
+# B008 left the staged list with P-CQ-5. The dependency markers of FastAPI and
+# Typer are calls in argument defaults by design, and `require_role` returns
+# the dependency a route hands to `Depends`; none of them builds mutable state.
+extend-immutable-calls = [
+    "fastapi.Depends",
+    "fastapi.File",
+    "fastapi.Form",
+    "fastapi.Query",
+    "typer.Option",
+    "web.permissions.require_role",
+]
+
 [tool.ruff.lint.per-file-ignores]
 # The DataStore-coupled surface is scheduled for decommission, not
 # modernisation (#035, ADR-0094 §5). Findings here are recorded, not fixed.
-"core/data_store.py" = []                            # all findings already covered by staged adoption
 "modules/**" = ["RUF022", "RUF100", "SIM102", "SIM910"]
 "services/reporting/**" = ["RUF022", "SIM103", "SIM108"]
 # Tests import inside test functions on purpose (fixtures, monkeypatched
@@ -127,8 +138,9 @@ ignore = [
 "tests/**" = ["PLC0415"]
 
 [tool.pyright]
-# Typing islands per ADR-0109 §3 as amended by ADR-0110; analytics enters
-# via pandas-stubs (#054 post-release typing note).
+# Typing islands per ADR-0109 §3 as amended by ADR-0110. `services/analytics`
+# is not among them yet: it enters with the adoption of pandas-stubs (roadmap
+# idea "Analytics typing island").
 pythonVersion = "3.11"
 typeCheckingMode = "basic"
 include = [

@@ -4,9 +4,9 @@
 """Report Scraper service — orchestrates LLM-based extraction from PDFs.
 
 Strictly sequential. Qt-free. Calls
-:meth:`services.ai_service_core.AIServiceCore.send_one_shot_extraction` which
-is synchronous and tool-free. This method blocks; the web surface drives it
-through ``asyncio.to_thread`` (``web/routes/scraper.py``).
+:meth:`services.ai_service_core.AIServiceCore.send_one_shot_extraction_result`,
+which is synchronous and tool-free. This method blocks; the web surface
+drives it through ``asyncio.to_thread`` (``web/routes/scraper.py``).
 
 The endpoint, credential and model arrive as a
 :class:`~services.ai_service_core.ResolvedLLM` the *caller* resolved for its

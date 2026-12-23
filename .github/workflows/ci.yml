@@ -1,8 +1,9 @@
 # Fast tier — the merge contract (ADR-0109 §4, §6).
 #
-# Runs on every push and PR: lint, format check, pyright islands, and the
-# fast test tier. Lint and typecheck run once, on Ubuntu 24.04 with Python
-# 3.11 (the requires-python floor). The fast tier runs on the reference
+# Runs on every push and PR: lint, format check, the check that the generated
+# files are current, pyright islands, and the fast test tier. Lint and
+# typecheck run once, on Ubuntu 24.04 with Python 3.11 (the requires-python
+# floor). The fast tier runs on the reference
 # platforms the README names: Ubuntu 24.04 with Python 3.11 and 3.13, and
 # macOS 26 with Python 3.13 (Windows is supported through WSL2 only).
 # Python 3.14 on Ubuntu 24.04 is tested as well because the hosted
@@ -50,6 +51,13 @@ jobs:
         run: ruff check .
       - name: Ruff format check
         run: ruff format --check .
+      - name: Generated files are current
+        # web/static/css/theme.css and docs/tools.md are generated. The
+        # pre-commit hooks regenerate them; this step catches a commit made
+        # without the hooks.
+        run: |
+          python -m scripts.generate_theme_artifacts --check
+          python -m scripts.generate_tool_docs --check
 
   typecheck:
     runs-on: ubuntu-24.04

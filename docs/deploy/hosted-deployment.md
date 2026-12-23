@@ -73,9 +73,11 @@ sudo apt install podman python3-venv git age fail2ban rsync jq
 ```
 
 **Python.** The instance uses the system Python (3.14 on Ubuntu 26.04).
-Continuous integration runs the fast test tier on Python 3.14, and that tier
-runs *without a database*: the database driver on 3.14 is proven by the first
-walk on the server, not by CI. If the system Python turns out not to work,
+Continuous integration runs the fast test tier on Python 3.14 on every push,
+and that tier runs *without a database*. The full suite meets 3.14 only when
+it is dispatched by hand with that version (`full-suite.yml`); without such a
+run the database driver on 3.14 is proven by the first walk on the server,
+not by CI. If the system Python turns out not to work,
 the fallback is a Python 3.13 managed by `uv`, installed where the service
 account can read it:
 

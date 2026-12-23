@@ -185,6 +185,9 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
   registry no longer carries a turn's gating state, and
   `services/tools/_tool_context.py` no longer holds the tool context and the
   data cache as module state; all three live in the turn's own state.
+- The settings `APP_NAME`, `DEBUG` and `DB_URL` and their lines in
+  `.env.example`. Nothing read them; an `.env` that still names them works
+  as before.
 
 ### Fixed
 

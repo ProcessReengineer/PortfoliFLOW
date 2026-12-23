@@ -88,8 +88,8 @@ def _buy(
     *,
     investment_id: UUID = _PE,
     trade_date: date = date(2026, 9, 30),
-    units: Decimal = _D("10"),
-    price_per_unit: Decimal | None = _D("11"),
+    units: Decimal = Decimal("10"),
+    price_per_unit: Decimal | None = Decimal("11"),
     consideration: Decimal | None = None,
     currency: str = "EUR",
 ) -> InsertTransaction:
@@ -435,7 +435,7 @@ def test_the_re_pacing_date_arithmetic_is_deterministic(
 def _shock(
     *,
     archetype: Archetype = Archetype.CAPITAL_ACCOUNT,
-    magnitude: Decimal = _D("-20"),
+    magnitude: Decimal = Decimal("-20"),
 ) -> MarketShock:
     """A market shock, with both fields overridable."""
     return MarketShock(archetype=archetype, magnitude=magnitude)

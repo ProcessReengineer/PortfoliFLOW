@@ -140,7 +140,7 @@ built enters with that build.
 | Spelling | Usage |
 |---|---|
 | `portfoliflow` | **Canonical.** Package name, console scripts (`portfoliflow`, `portfoliflow-web`), Postgres role (`portfoliflow_app`), logger hierarchies, deployment paths (`/opt/portfoliflow`, `/etc/portfoliflow`), Python identifier (`PortfoliFlowError`). |
-| `PortfoliFLOW` | Brand name in prose — docstrings, ADR body text, README, `APP_NAME`, user-facing strings. |
+| `PortfoliFLOW` | Brand name in prose — docstrings, ADR body text, README, user-facing strings. |
 | `portfolioflow` | **Obsolete.** Earlier misspelling with a redundant second "o". Must not be used in new code. See ADR-0044. |
 
 ## Terminology mistakes to avoid

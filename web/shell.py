@@ -222,16 +222,6 @@ def all_areas() -> tuple[AreaMeta, ...]:
     return _AREAS
 
 
-def get_area_meta(slug: str | None) -> AreaMeta | None:
-    """Look up area metadata by slug; ``None`` for unknown slugs."""
-    if slug is None:
-        return None
-    for area in _AREAS:
-        if area.slug == slug:
-            return area
-    return None
-
-
 def all_sections(area_slug: str) -> tuple[SectionMeta, ...]:
     """Return the full section catalogue for ``area_slug`` in module order.
 

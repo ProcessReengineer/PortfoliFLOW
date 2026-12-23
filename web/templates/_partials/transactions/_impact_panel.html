@@ -167,7 +167,7 @@
                     {% set tightest = kpis.get("tightest_anlv_headroom") %}
                     {% if tightest %}
                         {{ delta(
-                            ("Tightest headroom <small>" ~ currency ~ "</small>")|safe,
+                            ("Tightest headroom <small>"|safe) ~ currency ~ ("</small>"|safe),
                             tightest.before,
                             tightest.after,
                             "< 0" if tightest.negative else "",
@@ -187,7 +187,7 @@
                 <p class="pf-lens__title"><span>Liquidity · {{ ccy }} cash</span><span>plan path</span></p>
                 <div class="pf-delta">
                     {{ delta(
-                        ("On trade date <small>" ~ effective_date ~ "</small>")|safe,
+                        ("On trade date <small>"|safe) ~ effective_date ~ ("</small>"|safe),
                         cash_before,
                         cash_after,
                         "< 0" if cash_after_negative else "",
@@ -196,7 +196,7 @@
                     {% set cash4q = kpis.get("functional_cash_t0_plus_4q") %}
                     {% if cash4q %}
                         {{ delta(
-                            ("At t&#8320; + 4 Q <small>" ~ currency ~ "</small>")|safe,
+                            ("At t&#8320; + 4 Q <small>"|safe) ~ currency ~ ("</small>"|safe),
                             cash4q.before,
                             cash4q.after,
                             "< 0" if cash4q.negative else "",

@@ -110,9 +110,11 @@ def _client_ip(request: Request) -> str | None:
     INET and rejects non-IP strings (e.g. Starlette's TestClient
     reports ``'testclient'``).
 
-    A future reverse-proxy deployment will need ``X-Forwarded-For``
-    parsing against a trusted-proxy list (roadmap C0 item); for now
-    the direct, validated value is the right thing.
+    Behind the reverse proxy of a hosted instance this is already the
+    client's address: uvicorn rewrites it from the forwarded headers,
+    which it trusts from 127.0.0.1 only (its default) — the address
+    the proxy connects from (``docs/deploy/hosted/Caddyfile.example``).
+    The application itself parses no ``X-Forwarded-For``.
     """
     raw = request.client.host if request.client else None
     if not raw:

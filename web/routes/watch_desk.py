@@ -189,7 +189,7 @@ from services.watch_desk.seeding import (
 )
 from services.watch_desk.signal_observation import SIGNAL_FAMILY_ORDER
 from services.web_research.allowlist import _KNOWN_TAGS
-from web.auth import require_session, verify_csrf
+from web.auth import require_session, require_session_without_touch, verify_csrf
 from web.errors import user_safe_error
 from web.htmx_poll import (
     POLL_HORIZON,
@@ -1423,7 +1423,7 @@ async def get_briefing(
 async def poll_briefing(
     request: Request,
     since: str | None = None,
-    session: SessionDTO = Depends(require_session),
+    session: SessionDTO = Depends(require_session_without_touch),
 ) -> Response:
     """Answer "has a beat landed since ``since``" for the enqueue's poller.
 
@@ -1447,8 +1447,9 @@ async def poll_briefing(
       horizon is what caps a tab left open on a beat that never runs; the
       client carries no timeout of its own.
 
-    Read-only throughout, and deliberately on ``require_session`` rather
-    than ``require_authenticated_session``: a poll must not keep a session
+    Read-only throughout, and deliberately on
+    ``require_session_without_touch`` rather than ``require_session``
+    (ADR-0148 §2): a poll must not keep a session
     alive that the operator has stopped using. A session that expires
     mid-poll gets that dependency's 401 + ``HX-Redirect``, which navigates
     the tab to ``/login`` instead of polling on unauthenticated.

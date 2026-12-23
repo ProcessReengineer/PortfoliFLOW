@@ -167,3 +167,52 @@ async def test_delete_all_for_user_clears_every_session(
         repo = SessionRepository(session)
         assert await repo.get_by_token(a.session_token) is None
         assert await repo.get_by_token(b.session_token) is None
+
+
+async def test_delete_expired_removes_the_dead_sessions_of_the_tenant_only(
+    app_engine: AsyncEngine, seed_tenant, superuser_engine: AsyncEngine
+) -> None:
+    """ADR-0148 §3: idle-expired and absolutely expired rows go, live ones stay.
+
+    A second tenant's dead session survives: the delete runs under the
+    first tenant's row-level security.
+    """
+    tenant_id = await seed_tenant()
+    other_tenant_id = await seed_tenant()
+
+    async with tenant_context(app_engine, tenant_id) as session:
+        user = await UserRepository(session).create(
+            email="sweep@example.com", password_hash="x" * 8
+        )
+        repo = SessionRepository(session)
+        live = await repo.create_session(user, ip=None, ua=None)
+        idle = await repo.create_session(user, ip=None, ua=None)
+        ended = await repo.create_session(user, ip=None, ua=None)
+
+    async with tenant_context(app_engine, other_tenant_id) as session:
+        other_user = await UserRepository(session).create(
+            email="sweep-other@example.com", password_hash="x" * 8
+        )
+        foreign = await SessionRepository(session).create_session(other_user, ip=None, ua=None)
+
+    now = datetime.now(timezone.utc)
+    idle_at = now - (IDLE_TIMEOUT + timedelta(minutes=1))
+    async with superuser_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE sessions SET last_seen_at = :ts WHERE id IN (:idle, :foreign)"),
+            {"ts": idle_at, "idle": str(idle.id), "foreign": str(foreign.id)},
+        )
+        await conn.execute(
+            text("UPDATE sessions SET expires_at = :ts WHERE id = :id"),
+            {"ts": now - timedelta(minutes=1), "id": str(ended.id)},
+        )
+
+    async with tenant_context(app_engine, tenant_id) as session:
+        await SessionRepository(session).delete_expired()
+
+    async with superuser_engine.connect() as conn:
+        rows = await conn.execute(text("SELECT id FROM sessions"))
+        left = {str(row.id) for row in rows}
+
+    created = {str(live.id), str(idle.id), str(ended.id), str(foreign.id)}
+    assert left & created == {str(live.id), str(foreign.id)}

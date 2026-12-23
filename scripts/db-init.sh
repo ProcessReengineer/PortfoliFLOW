@@ -220,12 +220,12 @@ fi
 
 # If the container is running AND has any user tables, this is not a
 # first-time init — direct the user to db-reset.sh instead.
-if "${ENGINE_CMD[@]}" ps --format '{{.Names}}' | grep -q "^${COMPOSE_SERVICE}\$"; then
+if "${ENGINE_CMD[@]}" ps --format '{{.Names}}' | grep "^${COMPOSE_SERVICE}\$" >/dev/null; then
     log_warn "Container '$COMPOSE_SERVICE' is already running. Checking for existing data…"
     if "${ENGINE_CMD[@]}" exec "$COMPOSE_SERVICE" psql -h 127.0.0.1 -U postgres -d "$DEV_DB_NAME" \
             -tAc "SELECT COUNT(*) FROM information_schema.tables
                   WHERE table_schema = 'public';" 2>/dev/null \
-            | grep -qv '^0$'; then
+            | grep -v '^0$' >/dev/null; then
         log_error "Database '$DEV_DB_NAME' already has tables."
         log_error "This script is for FIRST-TIME init only."
         log_error "If you want a clean slate, use:  ./scripts/db-reset.sh"
@@ -270,7 +270,7 @@ sleep 1  # let init scripts settle
 log_step "Verifying init scripts ran…"
 if ! "${ENGINE_CMD[@]}" exec "$COMPOSE_SERVICE" psql -h 127.0.0.1 -U postgres -d "$DEV_DB_NAME" \
         -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'portfoliflow_app';" \
-        | grep -q '^1$'; then
+        | grep '^1$' >/dev/null; then
     log_error "portfoliflow_app role was not created."
     log_error "Either db/init/01-create-app-role.sh is missing, or the volume"
     log_error "was not freshly created on container start."

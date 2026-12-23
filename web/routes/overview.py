@@ -88,7 +88,7 @@ from services.money_format import format_money_compact
 from services.portfolio_review.portfolio_review_service import (
     PortfolioReviewService,
 )
-from web.auth import require_session
+from web.auth import require_session, require_session_without_touch
 from web.htmx_poll import (
     POLL_HORIZON,
     POLL_STOP_STATUS,
@@ -329,7 +329,7 @@ def _live_data_context(
 async def poll_overview_refresh(
     request: Request,
     since: str | None = None,
-    session: SessionDTO = Depends(require_session),
+    session: SessionDTO = Depends(require_session_without_touch),
 ) -> Response:
     """Answer "has a refresh landed since ``since``" for the Overview poller.
 
@@ -358,9 +358,9 @@ async def poll_overview_refresh(
     copy does not — the ``outerHTML`` swap still replaces the old body with
     what came back, which is the honest result.
 
-    ``require_session``, not ``require_authenticated_session``, for
-    ADR-0120's reason: a poll must not keep alive a session the operator has
-    stopped using. The session throttle is touched only on the landed
+    ``require_session_without_touch``, not ``require_session``, for
+    ADR-0120's reason (kept by ADR-0148 §2): a poll must not keep alive a
+    session the operator has stopped using. The session throttle is touched only on the landed
     branch, because that is the branch that runs the shared render helper.
 
     Args:

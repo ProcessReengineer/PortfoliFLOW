@@ -24,7 +24,10 @@ the CLI.
 The response also carries the built-in tick scheduler's health
 (ADR-0117 §5) — read from in-process state, so it costs no query and
 survives the database being down exactly as the rest of the endpoint
-does. ``readings_in_flight`` is the number of Reading Desk runs whose
+does. Its ``consecutive_failures`` is how a database that went away
+after start becomes visible without a query: every tick then fails, the
+count rises, and the hosted monitor alerts on it. ``status`` stays the
+schema verdict alone (D-HS-1-7). ``readings_in_flight`` is the number of Reading Desk runs whose
 worker is not done (D-HS-4-5), likewise read from process memory, so an
 operator can look before a stop; it never changes ``status``.
 """
@@ -61,6 +64,8 @@ def _tick_scheduler_payload(view: TickSchedulerView) -> dict[str, object]:
         "alive": view.alive,
         "last_tick_at": view.last_tick_at.isoformat() if view.last_tick_at else None,
         "interval_seconds": view.interval_seconds,
+        "last_error_at": view.last_error_at.isoformat() if view.last_error_at else None,
+        "consecutive_failures": view.consecutive_failures,
     }
 
 

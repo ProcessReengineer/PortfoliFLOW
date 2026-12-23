@@ -13,8 +13,10 @@ CSRF dependency compares against on every mutating request.
 Sessions have two timeouts:
 
 - :data:`IDLE_TIMEOUT` — the session expires when ``last_seen_at`` is
-  older than the idle window. ``last_seen_at`` is bumped via
-  :meth:`SessionRepository.touch` on every authenticated request.
+  older than the idle window. ``last_seen_at`` is bumped, at most once per
+  :data:`TOUCH_THROTTLE_SECONDS`, by the session dependency of every
+  request a person makes (``web.auth.require_session``, ADR-0148 §1); the
+  three background polls do not bump it.
 - :data:`ABSOLUTE_TIMEOUT` — the session expires at ``expires_at``
   regardless of activity. Set to ``created_at + ABSOLUTE_TIMEOUT`` at
   creation time and never extended; rotation requires a fresh login.
@@ -148,10 +150,9 @@ class SessionRepository(BaseRepository):
           :data:`IDLE_TIMEOUT` (idle timeout).
 
         The caller treats every ``None`` return as "session absent"
-        and redirects to login. Hard-deleting expired rows is left
-        to the Phase-3 cleanup job that sweeps the
-        ``ix_sessions_expires_at`` index — the read path simply
-        ignores them.
+        and redirects to login. The read path simply ignores an expired
+        row; the next sign-in of the tenant deletes it
+        (:meth:`delete_expired`, ADR-0148 §3).
         """
         result = await self._session.execute(
             text(
@@ -218,6 +219,27 @@ class SessionRepository(BaseRepository):
         await self._session.execute(
             text("DELETE FROM sessions WHERE id = :session_id"),
             {"session_id": str(session_id)},
+        )
+
+    async def delete_expired(self) -> None:
+        """Delete the tenant's sessions that can no longer be used.
+
+        Per ADR-0148 §3. A row is dead once its absolute bound has passed
+        or it has not been seen for :data:`IDLE_TIMEOUT` — the two
+        conditions under which :meth:`get_by_token` and the cookie resolve
+        already treat it as absent. Runs inside the caller's
+        ``tenant_context``, so row-level security confines the delete to
+        that tenant. Called by the login route before it creates the new
+        session: rows are only ever created there, so the table cannot
+        grow without this running.
+        """
+        await self._session.execute(
+            text(
+                "DELETE FROM sessions "
+                "WHERE expires_at <= NOW() "
+                "OR last_seen_at <= NOW() - make_interval(secs => :idle)"
+            ),
+            {"idle": int(IDLE_TIMEOUT.total_seconds())},
         )
 
     async def delete_all_for_user(self, user_id: UUID) -> None:

@@ -11,6 +11,7 @@ sentinel tenant and a user under it, then drive the FastAPI app via
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -299,3 +300,64 @@ async def test_post_logout_without_csrf_returns_403(
 
     response = await web_client.post("/logout", follow_redirects=False)
     assert response.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# The hosted fail2ban filter counts what a failed login answers
+# ---------------------------------------------------------------------------
+
+_FAIL2BAN_FILTER = (
+    Path(__file__).resolve().parents[2] / "docs" / "deploy" / "hosted" / "fail2ban-filter.conf"
+)
+
+
+def _statuses_the_filter_counts() -> set[int]:
+    """The HTTP statuses the filter's ``failregex`` counts as a failed login."""
+    failregex = next(
+        line
+        for line in _FAIL2BAN_FILTER.read_text(encoding="utf-8").splitlines()
+        if line.startswith("failregex")
+    )
+    match = re.search(r'"status":\(\?:([0-9|]+)\)', failregex)
+    assert match is not None, f"no status list in the filter's failregex: {failregex}"
+    return {int(code) for code in match.group(1).split("|")}
+
+
+async def test_the_fail2ban_filter_counts_the_statuses_of_a_failed_login(
+    web_client: AsyncClient,
+    seeded_user: tuple[UUID, str, str],
+) -> None:
+    """Nothing but this test ties the filter file to the login route.
+
+    A changed failure status would leave the jail of a hosted instance
+    counting nothing, silently. The statuses come from the filter file.
+    """
+    _user_id, email, password = seeded_user
+    counted = _statuses_the_filter_counts()
+
+    no_csrf = await web_client.post(
+        "/login",
+        data={"email": email, "password": password},
+        follow_redirects=False,
+    )
+    assert no_csrf.status_code in counted
+
+    get_response = await web_client.get("/login")
+    csrf = get_response.cookies.get("portfoliflow_csrf_pre_session")
+    assert csrf is not None
+
+    wrong_password = await web_client.post(
+        "/login",
+        data={"email": email, "password": "wrong", "csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert wrong_password.status_code in counted
+
+    csrf = wrong_password.cookies.get("portfoliflow_csrf_pre_session")
+    assert csrf is not None
+    signed_in = await web_client.post(
+        "/login",
+        data={"email": email, "password": password, "csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert signed_in.status_code not in counted

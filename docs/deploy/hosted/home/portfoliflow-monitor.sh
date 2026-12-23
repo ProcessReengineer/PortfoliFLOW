@@ -7,7 +7,11 @@
 # Runs on a machine that is NOT the server (the one that pulls the backups),
 # from portfoliflow-monitor.timer. It reads the BODY of GET /health: the
 # endpoint always answers 200, so the HTTP status says nothing; the instance
-# is fine only when the body's "status" is "ok".
+# is fine only when the body's "status" is "ok" and the built-in tick
+# scheduler, where one runs, is alive and its last tick did not fail.
+# "status" is the schema verdict taken at start and costs no query, so it
+# stays "ok" when the database goes away later; the tick reads the database
+# every interval and fails then.
 #
 # It alerts through ntfy on a change, not on every run:
 #   * red   — after PF_MONITOR_FAILURES consecutive bad checks (default 2, so
@@ -63,7 +67,16 @@ reason=""
 if body="$(curl -fsS --max-time "$TIMEOUT" "$URL" 2>&1)"; then
     status="$(jq -r '.status // "missing"' <<<"$body" 2>/dev/null || echo "unreadable")"
     if [[ "$status" == "ok" ]]; then
-        verdict="ok"
+        tick_mode="$(jq -r '.tick_scheduler.mode // "external"' <<<"$body" 2>/dev/null || echo "external")"
+        tick_alive="$(jq -r '.tick_scheduler.alive | tostring' <<<"$body" 2>/dev/null || echo "null")"
+        tick_failures="$(jq -r '.tick_scheduler.consecutive_failures // 0' <<<"$body" 2>/dev/null || echo 0)"
+        if [[ "$tick_mode" == "internal" && "$tick_alive" == "false" ]]; then
+            reason="status is \"ok\", but the tick scheduler has stopped"
+        elif [[ "$tick_mode" == "internal" && "$tick_failures" =~ ^[1-9][0-9]*$ ]]; then
+            reason="status is \"ok\", but the last $tick_failures tick(s) failed (is the database reachable?)"
+        else
+            verdict="ok"
+        fi
     else
         schema="$(jq -r '.schema // "?"' <<<"$body" 2>/dev/null || echo "?")"
         reason="status is \"$status\" (schema: $schema)"
@@ -85,7 +98,7 @@ fi
 rc=0
 if [[ "$verdict" == "ok" ]]; then
     if [[ "$alerted" -eq 1 ]]; then
-        if notify "PortfoliFLOW is back" default white_check_mark "$URL reports status ok again."; then
+        if notify "PortfoliFLOW is back" default white_check_mark "$URL reports status ok again, and its ticks run."; then
             alerted=0
         else
             rc=1

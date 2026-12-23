@@ -173,6 +173,8 @@ async def test_health_reports_the_internal_scheduler_before_its_first_tick() -> 
         "alive": True,
         "last_tick_at": None,
         "interval_seconds": _NEVER_TICKS_SECONDS,
+        "last_error_at": None,
+        "consecutive_failures": 0,
     }
 
 
@@ -190,6 +192,29 @@ async def test_health_reports_the_timestamp_of_the_last_completed_tick() -> None
         payload = (await client.get("/health")).json()
 
     assert payload["tick_scheduler"]["last_tick_at"] == ticked_at.isoformat()
+
+
+@pytest.mark.asyncio
+async def test_health_reports_failing_ticks_while_status_stays_ok() -> None:
+    """A tick that keeps failing is visible; ``status`` is the schema verdict alone.
+
+    This is how a database that went away after start shows without a
+    query: the hosted monitor reads ``consecutive_failures``.
+    """
+    failed_at = datetime(2026, 12, 23, 9, 0, 0, tzinfo=timezone.utc)
+
+    async with _running_app(
+        database_url=os.getenv("DATABASE_URL"),
+        database_url_superuser=_require_superuser_url(),
+        tick_scheduler_enabled=True,
+    ) as (client, app):
+        app.state.tick_scheduler.status.last_error_at = failed_at
+        app.state.tick_scheduler.status.consecutive_failures = 3
+        payload = (await client.get("/health")).json()
+
+    assert payload["status"] == ("ok" if payload["schema"] == "ok" else "degraded")
+    assert payload["tick_scheduler"]["last_error_at"] == failed_at.isoformat()
+    assert payload["tick_scheduler"]["consecutive_failures"] == 3
 
 
 @pytest.mark.asyncio

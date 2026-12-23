@@ -184,7 +184,7 @@ class TickSchedulerHandle:
 
 @dataclass(frozen=True)
 class TickSchedulerView:
-    """The three reportable facts of ADR-0117 §5, plus the interval.
+    """The three reportable facts of ADR-0117 §5, the interval and the failure state.
 
     One shape for both surfaces — ``/health`` serialises it, the Super
     Admin platform card renders it — so the JSON and the page state the
@@ -201,12 +201,20 @@ class TickSchedulerView:
             first tick and in external mode.
         interval_seconds: How often the loop asks "who is due?"; ``None``
             in external mode, where the external timer sets the rhythm.
+        last_error_at: When a domain of a tick last raised; ``None`` if
+            none has, and in external mode.
+        consecutive_failures: Ticks in a row in which a domain raised,
+            ``0`` after a tick in which none did. A database that went
+            away after start shows here: every tick then fails at its
+            first read. ``None`` in external mode.
     """
 
     mode: Literal["internal", "external"]
     alive: bool | None = None
     last_tick_at: datetime | None = None
     interval_seconds: int | None = None
+    last_error_at: datetime | None = None
+    consecutive_failures: int | None = None
 
 
 def read_tick_scheduler_view(app_state: State) -> TickSchedulerView:
@@ -235,6 +243,8 @@ def read_tick_scheduler_view(app_state: State) -> TickSchedulerView:
         alive=not handle.task.done(),
         last_tick_at=handle.status.last_tick_at,
         interval_seconds=handle.interval_seconds,
+        last_error_at=handle.status.last_error_at,
+        consecutive_failures=handle.status.consecutive_failures,
     )
 
 

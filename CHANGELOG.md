@@ -66,6 +66,18 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
 
 ### Changed
 
+- **Sessions** (ADR-0148). Working in any Area now keeps a session alive.
+  Until now only some pages reset the 8-hour idle timer, so a person who
+  worked a whole day inside Cases, the chat, Transactions or the Watch Desk
+  could be signed out while active. The three background polls still do not
+  reset it, so a tab left open does not keep its session alive. The 8-hour
+  idle and 24-hour absolute limits are unchanged. A sign-in now also deletes
+  the tenant's expired sessions, which were never removed before.
+- **Hosted monitoring.** `GET /health` reports `last_error_at` and
+  `consecutive_failures` of the built-in tick scheduler, and the monitor
+  script alerts when the scheduler has stopped or its ticks fail. `status`
+  alone stayed `ok` when the database went away after start. Copy the new
+  `portfoliflow-monitor.sh` to the home machine to get the alert.
 - **Image input** (ADR-0147). Whether a model can read an image is no longer
   decided by a list of model names in the repository. Shirley asks the model
   list of the tenant's endpoint and refuses an image only for a model that
@@ -208,6 +220,10 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
 - Comments and docstrings that still named the Report Scraper Section or
   the superuser engine where the Reading Desk or the privileged engine is
   meant.
+- `scripts/install.sh` and `scripts/db-init.sh`: six checks piped into
+  `grep -q` while `pipefail` is on. `grep -q` stops reading at the first
+  match, which can end the command before it with a broken pipe and turn a
+  match into a failure.
 
 ## [2026.11.1] — 2026-11-30
 

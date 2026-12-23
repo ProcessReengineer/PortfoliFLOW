@@ -65,7 +65,7 @@ from core.repositories.market_data_schedule_repository import (
 from core.repositories.user_repository import UserDTO
 from services.auth.session import SessionDTO
 from services.irene.scheduling import compute_next_due_at
-from web.auth import require_session, verify_csrf
+from web.auth import require_session, require_session_without_touch, verify_csrf
 from web.errors import user_safe_error
 from web.htmx_poll import (
     POLL_HORIZON,
@@ -485,7 +485,7 @@ async def refresh_now(
 async def poll_refresh(
     request: Request,
     since: str | None = None,
-    session: SessionDTO = Depends(require_session),
+    session: SessionDTO = Depends(require_session_without_touch),
 ) -> Response:
     """Answer "has a refresh landed since ``since``" for the Admin poller.
 
@@ -510,8 +510,9 @@ async def poll_refresh(
       horizon is what caps a tab left open on a run that never happens; the
       client carries no timeout of its own.
 
-    Read-only throughout, and deliberately on ``require_session`` rather
-    than ``require_authenticated_session`` for the reason ADR-0120 gives: a
+    Read-only throughout, and deliberately on
+    ``require_session_without_touch`` rather than ``require_session`` for
+    the reason ADR-0120 gives and ADR-0148 §2 keeps: a
     poll must not keep alive a session the operator has stopped using. A
     session that expires mid-poll gets that dependency's 401 +
     ``HX-Redirect``, which navigates the tab to ``/login``.
@@ -519,7 +520,7 @@ async def poll_refresh(
     That is also why this endpoint stays **ungated** while the rest of the
     Market Data surface became owner-only — the documented exception in
     ADR-0126 Decision 4: gating it through :func:`web.permissions.require_role`
-    would route every poll through ``require_authenticated_session`` and its
+    would route every poll through ``require_session`` and its
     idle-timer touch, so an abandoned tab's poller would keep the session
     alive. What a member could read by calling the URL by hand is
     configuration cosmetics (cadence, enabled flag, last-run stamp), not

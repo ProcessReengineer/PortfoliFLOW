@@ -405,8 +405,13 @@ as shown, and put the saved vault key into `.env`.
 `GET /health` always answers 200; whether the instance is fine is in the
 body. [`hosted/home/portfoliflow-monitor.sh`](hosted/home/portfoliflow-monitor.sh)
 runs on the home machine every five minutes, reads the body and alerts
-through [ntfy](https://ntfy.sh) when `status` is not `ok` twice in a row,
-and once more when it is `ok` again. The pull script alerts the same way
+through [ntfy](https://ntfy.sh) when the instance is not fine twice in a
+row, and once more when it is fine again. Not fine is: `status` is not
+`ok`, or the built-in tick scheduler has stopped (`tick_scheduler.alive`
+is `false`), or its ticks fail (`tick_scheduler.consecutive_failures` is
+above 0). `status` is the schema verdict taken at start and stays `ok`
+when the database goes away later; the tick reads the database every
+interval, so a database that is gone shows as failing ticks. The pull script alerts the same way
 when a pull fails or the newest dump is older than 36 hours.
 
 Settings for both are in one file, from

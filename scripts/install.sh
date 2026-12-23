@@ -849,15 +849,15 @@ pf_check_markers() {
     if [ -f "$TARGET_DIR/.env" ]; then HAS_ENV=1; fi
     if [ -d "$TARGET_DIR/.venv" ]; then HAS_VENV=1; fi
 
-    if "${ENGINE_CMD[@]}" ps --format '{{.Names}}' 2>/dev/null | grep -q "^${CONTAINER_NAME}\$"; then
+    if "${ENGINE_CMD[@]}" ps --format '{{.Names}}' 2>/dev/null | grep "^${CONTAINER_NAME}\$" >/dev/null; then
         CONTAINER_STATE="running"
-    elif "${ENGINE_CMD[@]}" ps -a --format '{{.Names}}' 2>/dev/null | grep -q "^${CONTAINER_NAME}\$"; then
+    elif "${ENGINE_CMD[@]}" ps -a --format '{{.Names}}' 2>/dev/null | grep "^${CONTAINER_NAME}\$" >/dev/null; then
         CONTAINER_STATE="stopped"
     else
         CONTAINER_STATE="absent"
     fi
 
-    if "${ENGINE_CMD[@]}" volume ls --format '{{.Name}}' 2>/dev/null | grep -q "^${VOLUME_NAME}\$"; then
+    if "${ENGINE_CMD[@]}" volume ls --format '{{.Name}}' 2>/dev/null | grep "^${VOLUME_NAME}\$" >/dev/null; then
         HAS_VOLUME=1
     fi
 

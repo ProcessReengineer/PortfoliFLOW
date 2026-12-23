@@ -46,6 +46,7 @@ from services.ai_service_core import StreamEvent
 from services.password_hashing import hash_password
 from web.main import create_app
 from web.settings import WebSettings
+from tests._vision_catalog import stub_vision_catalog  # noqa: F401 — autouse fixture
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
@@ -56,8 +57,8 @@ DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 # type and size are inspected, so the header is enough to be realistic.
 _PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 
-# A vision-capable model id (matches the allowlist) so image validation
-# proceeds past the gate in the happy-path tests.
+# A model the stub list of ``tests/_vision_catalog.py`` does not name, so image
+# validation proceeds past the gate in the happy-path tests.
 _VISION_MODEL = "anthropic/claude-sonnet-4.5"
 
 

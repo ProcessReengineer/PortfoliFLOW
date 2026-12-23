@@ -1439,7 +1439,9 @@ async def _handle_text_message(
             except Exception:  # noqa: BLE001
                 logger.exception("Telegram bot: failed to send no-LLM reply.")
             return
-        if not supports_vision(resolved.model):
+        if not await supports_vision(
+            resolved.model, base_url=resolved.base_url, api_key=resolved.api_key
+        ):
             try:
                 await aiobot.send_message(
                     chat_id=chat_id,

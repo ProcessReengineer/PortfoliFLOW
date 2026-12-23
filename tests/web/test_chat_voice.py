@@ -73,6 +73,7 @@ from services.voice import (
 from web.main import create_app
 from web.routes import chat as chat_routes
 from web.settings import WebSettings
+from tests._vision_catalog import stub_vision_catalog  # noqa: F401 — autouse fixture
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
@@ -83,8 +84,8 @@ DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 # bytes; only the MIME type and size are inspected.
 _PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 
-# A vision-capable model id (matches the allowlist) so mixed-mode image
-# validation proceeds past the gate.
+# A model the stub list of ``tests/_vision_catalog.py`` does not name, so
+# mixed-mode image validation proceeds past the gate.
 _VISION_MODEL = "anthropic/claude-sonnet-4.5"
 
 # Arbitrary recorded-audio stand-in. The fake provider ignores it.

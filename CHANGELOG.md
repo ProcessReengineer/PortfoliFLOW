@@ -66,6 +66,14 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
 
 ### Changed
 
+- **Image input** (ADR-0147). Whether a model can read an image is no longer
+  decided by a list of model names in the repository. Shirley asks the model
+  list of the tenant's endpoint and refuses an image only for a model that
+  list names without image input. A model the list does not name, and any
+  model while the list cannot be read, gets the image; the provider's answer
+  then decides. Current models of any vendor work without a release. The
+  list is kept per endpoint for six hours. `config/vision_capable_models.json`
+  is gone.
 - **Default model** (ADR-0145). One built-in default now ends every model
   chain: the OpenRouter alias `~anthropic/claude-sonnet-latest`, which
   OpenRouter resolves to the newest Claude Sonnet. It replaces the model name

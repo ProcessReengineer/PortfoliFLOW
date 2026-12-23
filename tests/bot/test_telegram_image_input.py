@@ -36,6 +36,7 @@ import pytest
 
 from services.ai_models import Conversation, Message, MessageRole
 from services.ai_service_core import AIServiceCore, StreamEvent
+from tests._vision_catalog import stub_vision_catalog  # noqa: F401 — autouse fixture
 
 
 _BOT_ENV_VARS = (

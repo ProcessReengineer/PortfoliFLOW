@@ -1913,7 +1913,7 @@ async def root_redirect(
 
 
 async def _validate_uploads(
-    request: Request, model: str, uploads: list[UploadFile]
+    request: Request, llm: ResolvedLLM, uploads: list[UploadFile]
 ) -> tuple[list[Attachment], HTMLResponse | None]:
     """Validate image uploads (ADR-0075 order).
 
@@ -1925,9 +1925,9 @@ async def _validate_uploads(
     Args:
         request: The active request (carries the Jinja environment for
             the error fragment).
-        model: The model **this turn resolved** (ADR-0112 §4b), which the
-            vision gate is asked about. The gate takes the model this turn
-            resolved because the model is per tenant and per user: no
+        llm: What **this turn resolved** (ADR-0112 §4b). The vision gate is
+            asked about its model, at its endpoint and with its key
+            (ADR-0147): the model is per tenant and per user, and no
             process-wide model exists that could stand in for it.
         uploads: The non-empty-filename uploads to validate.
 
@@ -1937,7 +1937,7 @@ async def _validate_uploads(
     """
     if not uploads:
         return [], None
-    if not supports_vision(model):
+    if not await supports_vision(llm.model, base_url=llm.base_url, api_key=llm.api_key):
         return [], _chat_error(request, _VISION_GATE_MESSAGE)
     attachments: list[Attachment] = []
     for img in uploads:
@@ -2100,7 +2100,7 @@ async def post_message(
 
     # Validate and materialise image attachments before any history
     # mutation, in the ADR-0075 order: vision gate, then MIME, then size.
-    attachments, error = await _validate_uploads(request, llm.model, uploads)
+    attachments, error = await _validate_uploads(request, llm, uploads)
     if error is not None:
         return error
 
@@ -2168,7 +2168,7 @@ async def post_voice(
         return _chat_error(request, _VOICE_STT_FAIL_MESSAGE)
 
     uploads = [img for img in images if img is not None and img.filename]
-    attachments, error = await _validate_uploads(request, llm.model, uploads)
+    attachments, error = await _validate_uploads(request, llm, uploads)
     if error is not None:
         return error
     return await _begin_turn(

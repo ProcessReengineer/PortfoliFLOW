@@ -24,9 +24,10 @@ This module imports nothing from the project, so every layer may import it.
 
 from __future__ import annotations
 
-#: The model every ``openrouter`` model chain ends at. It has to pass both
-#: capability gates — ``config/scraper_model_capabilities.json`` (the Reading
-#: Desk reads PDFs with it) and ``config/vision_capable_models.json`` (Shirley
-#: reads images with it); ``tests/regression/test_one_built_in_default_model.py``
+#: The model every ``openrouter`` model chain ends at. It has to pass the
+#: Reading Desk's capability gate — ``config/scraper_model_capabilities.json``
+#: (PDFs are read with it); ``tests/regression/test_one_built_in_default_model.py``
 #: holds that, and that this is the only runtime module that spells the value.
+#: Whether it reads images is the provider's statement, asked per turn
+#: (ADR-0147).
 DEFAULT_MODEL: str = "~anthropic/claude-sonnet-latest"

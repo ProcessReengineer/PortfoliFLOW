@@ -6,9 +6,10 @@
 ``services/llm_defaults.py`` is the only runtime module that spells the
 built-in default, and whatever it names has to serve every function that
 falls back to it: the Reading Desk sends it PDFs (the capability map of
-ADR-0027), Shirley sends it images (the allowlist of ADR-0075). A default
-that one of the two lists does not know would fail only at run time, and
-only for tenants who configured nothing.
+ADR-0027). A default that map does not know would fail only at run time,
+and only for tenants who configured nothing. Whether the default reads
+images is no longer a list in the repository: the vision gate asks the
+provider's model list per turn (ADR-0147).
 
 Pure: no database, no network, no model.
 """
@@ -19,7 +20,6 @@ from pathlib import Path
 
 from services.llm_defaults import DEFAULT_MODEL
 from services.scraper.capabilities import lookup_capability
-from services.vision_capabilities import supports_vision
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -56,10 +56,6 @@ def test_the_default_passes_the_reading_desk_gate() -> None:
     """``lookup_capability`` raises for a model outside the capability map."""
     capability = lookup_capability(DEFAULT_MODEL)
     assert capability.max_pdf_mb > 0
-
-
-def test_the_default_passes_the_vision_gate() -> None:
-    assert supports_vision(DEFAULT_MODEL) is True
 
 
 def test_the_default_is_spelled_in_one_runtime_module_only() -> None:

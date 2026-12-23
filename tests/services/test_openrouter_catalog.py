@@ -91,6 +91,40 @@ async def test_unusable_entries_are_skipped_not_fatal(httpx_mock) -> None:
     assert [m.id for m in models] == ["good/one"]
 
 
+async def test_the_inputs_a_model_states_are_read(httpx_mock) -> None:
+    """``architecture.input_modalities`` reaches the entry, lower-cased (ADR-0147)."""
+    httpx_mock.add_response(
+        json=_payload(
+            {"id": "a/sees", "architecture": {"input_modalities": ["text", "Image"]}},
+            {"id": "b/reads", "architecture": {"input_modalities": ["text"]}},
+        )
+    )
+
+    models = await fetch_models(_BASE_URL, None)
+
+    assert [m.input_modalities for m in models] == [("text", "image"), ("text",)]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"id": "a/b"},
+        {"id": "a/b", "architecture": "text->text"},
+        {"id": "a/b", "architecture": {"modality": "text->text"}},
+        {"id": "a/b", "architecture": {"input_modalities": []}},
+        {"id": "a/b", "architecture": {"input_modalities": "text"}},
+    ],
+)
+async def test_an_entry_that_states_no_inputs_has_none(
+    httpx_mock, entry: dict[str, object]
+) -> None:
+    httpx_mock.add_response(json=_payload(entry))
+
+    models = await fetch_models(_BASE_URL, None)
+
+    assert models[0].input_modalities is None
+
+
 async def test_empty_catalog_is_an_empty_list_not_an_error(httpx_mock) -> None:
     httpx_mock.add_response(json=_payload())
 

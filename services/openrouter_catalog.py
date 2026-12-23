@@ -4,10 +4,12 @@
 """OpenRouter model-catalog client — the live ``GET /models`` list.
 
 A small, DB-free and FastAPI-free reader for the OpenAI-compatible
-``/models`` endpoint of whatever base URL a tenant has configured. Its one
-consumer is the Providers & Credentials surface (ADR-0112 §6), which offers
+``/models`` endpoint of whatever base URL a tenant has configured. It has two
+consumers: the Providers & Credentials surface (ADR-0112 §6), which offers
 the result as a ``<datalist>`` autocomplete behind the OpenRouter *model*
-and *Watch Desk model* inputs.
+and *Watch Desk model* inputs, and the vision gate
+(:mod:`services.vision_capabilities`, ADR-0147), which reads the inputs a
+model takes.
 
 Three disciplines this module exists to keep:
 
@@ -31,9 +33,10 @@ Three disciplines this module exists to keep:
   userinfo part; keeping it out of the message keeps that impossible by
   construction.
 
-There is no fallback and no cache: a failed fetch raises, and the caller
-renders the failure rather than an empty list that would read as "this
-endpoint offers no models".
+There is no fallback and no cache here: a failed fetch raises, and the caller
+decides what a failure means. The Admin surface renders it rather than an
+empty list that would read as "this endpoint offers no models"; the vision
+gate keeps a list it has read, in its own module.
 """
 
 from __future__ import annotations
@@ -60,10 +63,14 @@ class CatalogModel:
             This is the value written into the field.
         name: The human-readable display name, falling back to :attr:`id`
             when the provider states none.
+        input_modalities: The inputs the provider states for the model
+            (``architecture.input_modalities``, e.g. ``("text", "image")``),
+            lower-cased; ``None`` when the entry states none (ADR-0147).
     """
 
     id: str
     name: str
+    input_modalities: tuple[str, ...] | None = None
 
 
 class CatalogFetchError(Exception):
@@ -73,6 +80,16 @@ class CatalogFetchError(Exception):
     to an operator and to log: it names a status code or an exception
     class, never the API key and never the base URL.
     """
+
+
+def _input_modalities(entry: dict[str, Any]) -> tuple[str, ...] | None:
+    """Return the inputs an entry states, lower-cased, or ``None`` for none."""
+    architecture = entry.get("architecture")
+    raw = architecture.get("input_modalities") if isinstance(architecture, dict) else None
+    if not isinstance(raw, list):
+        return None
+    stated = tuple(item.strip().lower() for item in raw if isinstance(item, str) and item.strip())
+    return stated or None
 
 
 async def fetch_models(
@@ -160,7 +177,9 @@ async def fetch_models(
             continue
         raw_name = entry.get("name")
         name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else identifier
-        by_id[identifier] = CatalogModel(id=identifier, name=name)
+        by_id[identifier] = CatalogModel(
+            id=identifier, name=name, input_modalities=_input_modalities(entry)
+        )
 
     models = [by_id[identifier] for identifier in sorted(by_id)]
     logger.debug("openrouter catalog: %d model(s) parsed (keyed=%s).", len(models), bool(api_key))

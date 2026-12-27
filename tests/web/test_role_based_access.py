@@ -74,9 +74,9 @@ def rbac_client(monkeypatch) -> Iterator[TestClient]:
 async def _seed_users(reset_schema, superuser_engine: AsyncEngine):
     """Seed the RBAC tenant and three role-specific users.
 
-    Depends on ``reset_schema`` so the truncate-before always runs
-    first; otherwise (pytest autouse ordering) the truncation can fire
-    after this seed and wipe the RBAC tenant, leaving ``/login`` unable
+    Depends on ``reset_schema``, itself and through
+    ``superuser_engine``, so the truncate always runs first. Run after
+    this seed it would wipe the RBAC tenant and leave ``/login`` unable
     to resolve subdomain ``minathena-capital`` (404 tenant not found).
     """
     hashed = hash_password(_PASSWORD)

@@ -197,9 +197,10 @@ async def login_submit(
         )
 
     # Create the session inside a tenant-scoped DB session bound to
-    # the just-authenticated user. ``app.user_id`` is set so the
-    # audit-trigger captures who created the session row. The same
-    # transaction first deletes the tenant's dead sessions (ADR-0148 §3).
+    # the just-authenticated user. No audit trigger reads ``app.user_id``
+    # here: ``sessions`` carries none, and ``login_audit`` records the
+    # sign-in. The same transaction first deletes the tenant's dead
+    # sessions (ADR-0148 §3).
     async with tenant_context(engine, user.tenant_id, user_id=user.id) as db:
         sessions = SessionRepository(db)
         await sessions.delete_expired()

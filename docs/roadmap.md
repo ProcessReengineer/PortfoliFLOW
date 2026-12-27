@@ -2,7 +2,7 @@
 
 **Status:** feature-complete since 2026-09-29 — refinement of the existing Areas;
 no new Areas and no wholly new functional areas.
-**Last updated:** 2026-12-22
+**Last updated:** 2026-12-27
 **Owner:** Soenke (ProcessReengineer)
 
 This is the steering document for PortfoliFLOW: what is being worked on, what
@@ -15,7 +15,7 @@ against, and what has shipped. It records no history — that lives in git and i
 **How to read it.**
 
 - Items carry a flat running number (`#001`, `#002`, …) that never encodes the
-  bucket and is never reused. **Next free ID: `#104`.**
+  bucket and is never reused. **Next free ID: `#106`.**
 - An ID sits in exactly one bucket. An item that shipped in part stays where its
   remaining scope is, and its block says what shipped; the Shipped record lists
   items with nothing left. Where a finished item left a separate remainder,
@@ -124,6 +124,8 @@ decision when it is taken up.
 | #091 | Dictated conversation notes | ADR-0136 |
 | #096 | Reading Desk as a data source for the book | ADR-0139, ADR-0092 |
 | #100 | Remove the deprecated environment bot-token path | ADR-0112 |
+| #104 | View-model layer for the large route modules | — |
+| #105 | Split the investment import service | — |
 
 ### #065 — openai SDK 3.x migration
 
@@ -161,9 +163,18 @@ decision when it is taken up.
   the DataStore source of `generate_chart` and
   `services/results_serialization.py` are gone, and no prompt names the
   store.
-- **Remaining:** a short ADR scoping the removal; relocate `load_excel` off the
-  DataStore path; keep `compute_irr`; drop `data_store_entries` by forward
-  migration; re-check the `matplotlib` / `squarify` dependencies.
+- **Decided:** the DataStore is retired, will not come back, and no part of it
+  stays in use (owner, 2026-12-23).
+- **Remaining:** about 5,800 lines: `services/reporting/` (3,600), the module
+  shells under `modules/` (1,700) and the two DataStore modules (450). First a
+  short ADR scoping the removal; its open question is the `modules/` registry,
+  which the web surface does not consult: keep it as a record of the Areas, or
+  retire it together with step 2 of "Adding a module or a view" in
+  `AGENTS.md`. Then move out of `services/reporting/` what the application
+  still imports from it — `compute_irr` (three importers) and
+  `attributes_partition.py` (the workbook extractor); relocate `load_excel`
+  off the DataStore path; drop `data_store_entries` by forward migration;
+  re-check the `matplotlib` / `squarify` dependencies.
 - **ADR:** ADR-0094 §5, ADR-0149. **Depends on:** #001 confirming the bundle-based render
   path needs no DataStore.
 
@@ -328,12 +339,19 @@ decision when it is taken up.
 - **Purpose:** removes the last sanctioned lazy import
   (`_register_default_tools`, Q-CL-D-9).
 - **Remaining:** move the default-tool registration to the composition root.
+  The order of the six imports is the order in which the model is offered the
+  tools; keep it, and keep the fence that stops ruff from sorting them until
+  the order is stated some other way.
 
 ### #075 — Speed up the example-portfolio roundtrip test
 
 - **Purpose:** `test_example_portfolio_roundtrip_lands_investments_and_limits`
-  takes ~550 s — DB import, not parsing (Q-CL-D-16).
-- **Remaining:** a slow marker or a smaller fixture.
+  takes more than six minutes — DB import, not parsing (Q-CL-D-16). Two web
+  tests import the same workbook and take as long or half as long:
+  `test_web_import_persists_limits_and_anlv` and
+  `test_upload_endpoint_persists_benchmarks_when_sheets_present`. Together the
+  three took 17 minutes on 2026-12-27.
+- **Remaining:** a slow marker or a smaller fixture, for all three.
 
 ### #079 — FX-rate series read tool for Shirley
 
@@ -496,6 +514,31 @@ decision when it is taken up.
   CHANGELOG how an instance moves its token into the vault.
 - **ADR:** ADR-0112. **Depends on:** #072 (shipped).
 
+### #104 — View-model layer for the large route modules
+
+- **Purpose:** "the route is glue" does not hold in five modules: `cases.py`
+  (6,300 lines), `transactions.py` (5,660), `chat.py` (4,650), `watch_desk.py`
+  (4,340) and `planning_desk.py` (3,320). They hold no database logic; what
+  fills them is building the context for the templates, in single functions of
+  up to 680 lines (`_derived_context` in `transactions.py`).
+- **Remaining:** decide where a view model lives (`web/views/<area>.py`, or a
+  presentation module in the Area's service package), then move one Area per
+  prompt with no change in behaviour, starting with the Area that changes
+  next. For Cases this includes splitting `web/routes/cases.py` along the
+  working file's sections, until now an idea of its own from #078.
+- **Depends on:** none.
+
+### #105 — Split the investment import service
+
+- **Purpose:** the path every new tenant takes first is the hardest to change:
+  `services/investments/investment_service.py` has 5,020 lines, 780 of them in
+  one function (`transform_upload_to_investments`), and
+  `services/data_normalization/investment_extractor.py` has 3,300.
+- **Remaining:** characterise first — the example-portfolio roundtrip exists,
+  the rarer sheets need the same — then split both by sheet family, one family
+  per prompt, with no change in behaviour.
+- **Depends on:** #075 first: every step runs the roundtrip.
+
 ---
 
 ## Ideas
@@ -574,10 +617,6 @@ credentialed Bloomberg variants. The Preqin adapter became #102.
 **Limits surface extras (from #019).** PDF export of the limits view and a
 drill-down from asset class to investments.
 
-**`cases.py` module split (from #078).** Split `web/routes/cases.py` — over
-6 000 lines after the Cases build — into route modules along the working
-file's sections; hygiene only, no behaviour change, its own prompt.
-
 **Course-hold assistance.** Irene assessing the consequences of a deviation
 against the plan; a thinking record in
 [`docs/concepts/course-hold-assistance.md`](concepts/course-hold-assistance.md),
@@ -636,7 +675,26 @@ password in the user list (ADR-0121 §4.5), without entering the current
 one; a member cannot change theirs at all. A signed-in user's own
 "change password" — current password, the existing password policy, the
 sessions handled as the reset handles them — is the missing piece once
-people other than test-account owners sign in.
+people other than test-account owners sign in. Due before the first real
+tenants, who come at the end of January 2027 at the earliest.
+
+**Sign-in lockout: what it leaves open (from #025).** Five failed sign-ins
+within 15 minutes lock an e-mail address (ADR-0036 §8), and a hosted instance
+adds fail2ban per IP address. The count runs per address across all tenants,
+and attempts made during the lock count as well, so whoever keeps trying can
+keep an address's owner out; the owner reads "Invalid credentials" and no
+word of a lock. One password tried on many addresses is not noticed by the
+application. Decide before the first real tenants sign in whether that is
+enough.
+
+**OpenRouter's EU endpoint (from #025).** Most users are in the EU, and a
+tenant that needs processing there sets `eu.openrouter.ai` as its base URL.
+Nobody has run PortfoliFLOW against it. By OpenRouter's documentation the
+"latest" aliases are not served there, web-search plugins do not work, and
+PDFs are read by the `native` engine only, while the Reading Desk names no
+engine. One reading and one Shirley turn with a Business-plan key and a named
+model come first, then a short section in the hosted deployment guide —
+before the first tenant asks for it.
 
 **Deleting a tenant's data (from #025).** A test account ends with the
 tenant deactivated; its data stays in the database and in the backups.
@@ -672,6 +730,26 @@ Not built.
 `pyproject.toml` as staged adoption (ADR-0109 §1): `E501`, `B905`, `B904`,
 `RUF043`, `B017` and `B023`. Each needs a decision per site, not a mechanical
 fix. A parked rule does not guard new code, so the hits have grown since.
+
+**Test helpers that are still copied (from #073).** The database fixtures
+have one definition since 2026-12-27; the helpers around them do not. Nearly
+forty modules under `tests/web` define their own `_login`, and 29 modules
+there and six under `tests/cli` open an engine of their own, most of them to
+seed or read rows.
+
+**Service tests in the fast CI tier (from #073).** About 2,000 of the 2,600
+test functions under `tests/services` reach no database since 2026-12-27, but
+the fast tier ignores the whole directory, so a push hears of a failure there
+only from the full suite about an hour later. Let the fast tier run the
+directory, where the database-bound tests skip themselves, or split it.
+
+**Strand prefix on the bare decision IDs (from #061).** Some sixty
+citations in the Transactions code name a decision as `D-2` or `D-6a` without
+its strand, and the same bare number means different decisions in different
+strands. Give each its strand's prefix, and add a section with the
+T-strand decisions to
+[`docs/concepts/transactions-mockup-decisions.md`](concepts/transactions-mockup-decisions.md);
+then the guard that checks every other family can check these as well.
 
 **Analytics typing island (from #054).** `services/analytics/` enters the
 pyright island set with the adoption of `pandas-stubs` (ADR-0110), tracked

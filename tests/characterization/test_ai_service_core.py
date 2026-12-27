@@ -571,12 +571,12 @@ def _seed_prompt_dir(prompt_dir: Any) -> None:
 
 
 def test_context_files_appended_in_declared_order(tmp_path: Any, monkeypatch: Any) -> None:
-    """Soul, analysis-results, and tool-orchestration concatenate in list order.
+    """Soul, reading-desk, and tool-orchestration concatenate in list order.
 
     The loader joins each present context file to the prompt with the
     literal ``"\\n\\n"`` separator. Order is derived from the
-    ``context_files`` list inside ``get_system_prompt`` — analysis
-    results first, tool orchestration second.
+    ``context_files`` list inside ``get_system_prompt`` — the reading
+    desk first, tool orchestration second.
     """
     import services.ai_service_core as core_mod
 
@@ -603,12 +603,10 @@ def test_context_files_appended_in_declared_order(tmp_path: Any, monkeypatch: An
 def test_tool_orchestration_context_missing_falls_back_cleanly(
     tmp_path: Any, monkeypatch: Any
 ) -> None:
-    """Absent tool-orchestration file → soul + analysis-results unchanged.
+    """Absent tool-orchestration file → soul + reading-desk unchanged.
 
-    Pins the existing graceful-degradation contract for the new context
-    file: a missing file is silently skipped, mirroring the behaviour
-    already covered for the analysis-results context in
-    ``tests/assistants/test_ai_service.py``.
+    Pins the graceful-degradation contract of the context files: a
+    missing file is silently skipped, and what is present is kept.
     """
     import services.ai_service_core as core_mod
 

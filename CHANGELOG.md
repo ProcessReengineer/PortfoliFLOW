@@ -208,6 +208,13 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
   and the roadmap were checked against the code before this release and
   corrected. On the roadmap, Active holds only what is being worked on, and
   items not yet ranked are kept apart from the ranked ones.
+- **Code quality.** The build decisions the code cites for Cases, the Reading
+  Desk, the hosted instance and the Watch Desk's interface have registers
+  under `docs/concepts/`, and a test keeps them complete. The tests share one
+  set of database fixtures; until now some eighty modules carried a copy.
+  Eight more packages and modules are type-checked, and imports are sorted
+  throughout. Which exception classes may stand outside `PortfoliFlowError`
+  is decided and pinned by a test (ADR-0151).
 
 ### Removed
 

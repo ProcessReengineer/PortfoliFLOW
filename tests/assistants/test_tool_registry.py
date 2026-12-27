@@ -266,7 +266,13 @@ class TestExecuteTool:
             result = reg.execute_tool("broken_tool", {})
 
         assert result == "Tool 'broken_tool' failed: ValueError"
-        records = [rec for rec in caplog.records if rec.name == "services.tool_registry"]
+        # Errors only: once a CLI test has set the root logger to INFO,
+        # caplog also holds the line that says the tool was registered.
+        records = [
+            rec
+            for rec in caplog.records
+            if rec.name == "services.tool_registry" and rec.levelname == "ERROR"
+        ]
         assert len(records) == 1
         assert records[0].getMessage() == (
             "Tool 'broken_tool' failed: ValueError: cannot open /srv/portfoliflow/secret.env"

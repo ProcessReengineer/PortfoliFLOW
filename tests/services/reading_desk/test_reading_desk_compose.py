@@ -3,8 +3,7 @@
 
 """The pure composition of a reading (``services/reading_desk/compose.py``).
 
-No test here calls the database; the autouse ``reset_schema`` fixture of
-``tests/services/conftest.py`` still needs the test container up.
+No test here calls the database.
 """
 
 from __future__ import annotations

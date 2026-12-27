@@ -51,7 +51,9 @@ from services.credential_vault import (
     VaultCipher,
     VaultDecryptError,
 )
-from tests._run_lock import RunLockRefused, redacted_url
+from tests._db_fixtures import stop_unreachable
+from tests._run_lock import RunLockRefused
+from tests._test_database import TestDatabaseError
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(_REPO_ROOT / ".env")
@@ -102,28 +104,28 @@ async def _drop_database(maintenance_url: str, name: str) -> None:
         await engine.dispose()
 
 
-async def _reachable(url: str) -> bool:
+async def _probe(url: str) -> None:
     engine = create_async_engine(url, future=True, poolclass=NullPool)
     try:
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
-        return True
-    except RunLockRefused:
-        # Another run holds the test database: an error, never a skip.
-        raise
-    except Exception:  # noqa: BLE001 — any connection failure means "skip"
-        return False
     finally:
         await engine.dispose()
 
 
 @pytest.fixture(scope="module")
-def scratch_url() -> Iterator[str]:
+def scratch_url(request: pytest.FixtureRequest) -> Iterator[str]:
     """A throwaway database at ``head``, for this module only."""
     if not DATABASE_URL_SUPERUSER:
         pytest.skip("DATABASE_URL_SUPERUSER not set; cannot run vault CLI tests.")
-    if not asyncio.run(_reachable(DATABASE_URL_SUPERUSER)):
-        pytest.skip(f"Cannot reach Postgres at {redacted_url(DATABASE_URL_SUPERUSER)!r}.")
+    try:
+        asyncio.run(_probe(DATABASE_URL_SUPERUSER))
+    except (RunLockRefused, TestDatabaseError):
+        # Another run holds the test database, or it could not be migrated:
+        # an error, never a skip.
+        raise
+    except Exception as exc:  # noqa: BLE001 — any connection failure ends the run
+        stop_unreachable(request, DATABASE_URL_SUPERUSER, exc)
 
     name = f"portfoliflow_vault_{uuid4().hex[:8]}"
     url = _rebound(DATABASE_URL_SUPERUSER, name)

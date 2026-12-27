@@ -25,14 +25,6 @@ from services.tenant_resolution import (
     UnknownSubdomainError,
 )
 
-# Pull live-DB engine + truncate fixtures.
-from tests._db_fixtures import (  # noqa: F401  -- fixture re-export
-    app_engine,
-    reset_schema,
-    seed_tenant,
-    superuser_engine,
-)
-
 
 # ---------------------------------------------------------------------------
 # Pure subdomain extraction (synchronous, no DB)

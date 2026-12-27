@@ -21,9 +21,9 @@ the bug:
 * the GUC-based ``super_admin_audit`` policy still admits rows after the
   role switch, so legitimate cross-tenant super-admin reads survive.
 
-The fixtures (``superuser_engine``, ``seed_tenant``, autouse
-``reset_schema``) come from ``tests/_db_fixtures`` via the repositories
-``conftest``; the whole module skips when the DB URLs are unset.
+The fixtures (``superuser_engine``, ``seed_tenant``) come from
+``tests/_db_fixtures.py``; the whole module skips when the DB URLs are
+unset.
 """
 
 from __future__ import annotations

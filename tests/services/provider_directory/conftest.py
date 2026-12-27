@@ -1,22 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) 2025-2026 Sönke Pinkernelle
 
-"""Fixtures for the directory arming layer, and one fixture deliberately removed.
-
-``tests/services/conftest.py`` re-exports ``reset_schema`` from
-``tests._db_fixtures``, and that fixture is ``autouse=True``: every test
-collected anywhere under ``tests/services/`` otherwise opens the compose
-Postgres and truncates every domain table before and after it runs.
-:mod:`services.provider_directory` reaches no database at all — it fetches
-bytes, writes three files and verifies signatures, and ``test_contract.py``
-pins that — so paying a TRUNCATE per assertion would couple a suite that is
-database-free by design to a live server for nothing.
-
-The no-op below shadows the inherited fixture by name, which is pytest's
-ordinary mechanism for exactly this. It is the same shadow
-``tests/services/provider_channel/conftest.py`` carries, for the same reason.
-Nothing else is overridden; if a future prompt adds a DB-backed test in this
-directory, delete this file rather than working around it.
+"""Fixtures for the directory arming layer.
 
 **No real key material.** The keys below are generated per test. The shipped
 publishing ring is exercised in exactly one place — the smoke test in
@@ -58,12 +43,6 @@ TEST_SUCCESSOR_KEY_ID: Final[str] = "test-2027"
 def signature_file_bytes(signature: bytes) -> bytes:
     """Encode a raw signature the way the publisher does (B-D-23)."""
     return signature.hex().encode("ascii") + b"\n"
-
-
-@pytest.fixture(autouse=True)
-def reset_schema() -> None:
-    """Shadow the inherited autouse DB fixture; these tests need no database."""
-    return None
 
 
 @pytest.fixture

@@ -27,9 +27,8 @@ async def _new_session(engine: AsyncEngine) -> AsyncSession:
     """Acquire a session without setting a tenant context.
 
     ``countries`` is global — no ``app.tenant_id`` is needed for
-    reads. The companion ``reset_schema`` autouse fixture truncates
-    domain tables but leaves ``countries`` untouched (it is not in
-    the truncate list).
+    reads. The reset between tests leaves ``countries`` untouched
+    (``KEPT_TABLES`` in ``tests/_db_fixtures.py``).
     """
     factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
     return factory()

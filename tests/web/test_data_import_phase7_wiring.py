@@ -61,11 +61,6 @@ from core.repositories import (
 )
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
-from tests._db_fixtures import (  # noqa: F401 — fixture re-exports
-    app_engine,
-    reset_schema,
-    superuser_engine,
-)
 from web.main import create_app
 from web.settings import WebSettings
 

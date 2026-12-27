@@ -15,9 +15,10 @@ and pytest stops after the current test with the refusal as its last line.
 Once the lock is held, the same listener migrates the test database to
 Alembic ``head`` (once per run); a failed migration stops the run the same way.
 
-The database needs hooks only, no fixtures: a database-free run never opens a
-connection, so it never takes the lock and pays nothing for it. Rationale and
-scope: ``tests/_run_lock.py`` and ``docs/testing.md`` ("The database").
+The shared database fixtures are the plugin ``tests/_db_fixtures.py``. None of
+them is autouse: a database-free run never opens a connection, so it never
+takes the lock and pays nothing for it. Rationale and scope:
+``tests/_run_lock.py`` and ``docs/testing.md`` ("The database").
 
 One autouse fixture unbinds the AI turn state (ADR-0144 §5) before and after
 every test, so a state bound by one test's ``begin_turn()`` or
@@ -45,6 +46,10 @@ try:
     select_test_database(_ROOT)
 except TestDatabaseError as error:
     raise pytest.UsageError(str(error)) from error
+
+#: Loaded by pytest once this module has run, so the fixtures read the URLs
+#: selected above. ``tests/_db_fixtures.py`` is their one definition.
+pytest_plugins = ("tests._db_fixtures",)
 
 _LOCK = pytest.StashKey[RunLock]()
 _LISTENER = pytest.StashKey[Callable[[Any, Any], None]]()

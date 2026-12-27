@@ -54,9 +54,9 @@ async def _seed_actor_super_admin(
     """Insert one super-admin in the system tenant, return its id.
 
     Used as the ``actor_super_admin_id`` parameter so the audit
-    rows the operations write have a valid FK target. The fixture
-    ``reset_schema`` truncates the user table before each test, so
-    this helper must be invoked from inside the test.
+    rows the operations write have a valid FK target. The database
+    is emptied before each test, so this helper must be invoked from
+    inside the test.
     """
     hashed = hash_password("doesntmatter")
     async with superuser_engine.begin() as conn:

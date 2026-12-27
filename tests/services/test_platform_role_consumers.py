@@ -21,8 +21,7 @@ HTTP in ``tests/web/test_platform_engine_lifespan.py`` (W-6).
 
 The scenarios are taken from the existing tests of each consumer, which
 the module names where it borrows one. Database-backed, against the test
-container; the shared fixtures arrive through ``tests/services/conftest.py``
-plus the import below.
+container, on the shared fixtures of ``tests/_db_fixtures.py``.
 """
 
 from __future__ import annotations
@@ -67,7 +66,6 @@ from services.super_admin.operations import (
 )
 from services.tenant_defaults import install_irene_schedule
 from services.tenant_resolution import SubdomainTenantResolver, UnknownSubdomainError
-from tests._db_fixtures import platform_engine  # noqa: F401 — fixture re-export
 
 _PASSWORD = "correct-horse-battery-staple"
 

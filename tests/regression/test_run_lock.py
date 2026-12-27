@@ -19,13 +19,14 @@ import pytest
 from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from tests._db_fixtures import stop_unreachable
 from tests._run_lock import (
     APPLICATION_NAME_PREFIX,
     RUN_LOCK_KEY,
     RunLockRefused,
     database_url,
-    redacted_url,
 )
+from tests._test_database import TestDatabaseError
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -37,7 +38,7 @@ _HOLDER_NAME_SQL = text(
 )
 
 
-async def test_a_database_backed_run_holds_the_run_lock() -> None:
+async def test_a_database_backed_run_holds_the_run_lock(request: pytest.FixtureRequest) -> None:
     url = database_url(_REPO_ROOT)
     if url is None:
         pytest.skip("DATABASE_URL_SUPERUSER / DATABASE_URL not set; no database to lock.")
@@ -45,10 +46,10 @@ async def test_a_database_backed_run_holds_the_run_lock() -> None:
     try:
         try:
             conn = await engine.connect()
-        except RunLockRefused:
+        except (RunLockRefused, TestDatabaseError):
             raise
-        except Exception as exc:  # noqa: BLE001 - unreachable database is a skip, as elsewhere
-            pytest.skip(f"Cannot reach Postgres at {redacted_url(url)!r}: {exc}")
+        except Exception as exc:  # noqa: BLE001 - unreachable database ends the run
+            stop_unreachable(request, url, exc)
         try:
             taken_here = await conn.scalar(
                 text("SELECT pg_try_advisory_lock(:key)"), {"key": RUN_LOCK_KEY}

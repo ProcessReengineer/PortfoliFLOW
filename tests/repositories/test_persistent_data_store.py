@@ -10,8 +10,8 @@ tenant scope.
 
 These tests use ``asyncio.run`` indirectly through the persistent store
 itself. They live alongside the other repository tests because they
-share the ``app_engine`` / ``superuser_engine`` / ``seed_tenant`` /
-``reset_schema`` fixtures from ``tests/repositories/conftest.py``.
+share the ``app_engine`` / ``superuser_engine`` / ``seed_tenant``
+fixtures of ``tests/_db_fixtures.py``.
 
 Note: the persistent store calls ``asyncio.run`` internally, which
 cannot be invoked from inside an already-running event loop. The

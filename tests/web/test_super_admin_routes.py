@@ -39,13 +39,6 @@ from services.auth.session import hash_session_token
 from services.password_hashing import hash_password
 from web.tick_scheduler import TickSchedulerHandle, TickSchedulerStatus
 
-from tests._db_fixtures import (  # noqa: F401  -- fixture re-export
-    app_engine,
-    reset_schema,
-    seed_tenant,
-    superuser_engine,
-)
-
 
 # ---------------------------------------------------------------------------
 # Constants

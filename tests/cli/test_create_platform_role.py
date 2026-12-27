@@ -43,7 +43,6 @@ from typer.testing import CliRunner
 
 from cli import app
 from cli.platform_role import PLATFORM_ROLE, PlatformRoleState, ensure_platform_role
-from tests._db_fixtures import platform_engine, superuser_engine  # noqa: F401 — fixtures
 from tests._test_database import platform_test_database_url
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]

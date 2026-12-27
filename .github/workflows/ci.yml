@@ -16,7 +16,7 @@
 #   * tests/repositories, tests/services, tests/auth, tests/web are
 #     ignored explicitly (DB-heavy; covered by full-suite.yml),
 #   * any remaining DB-bound test self-skips by fixture design
-#     (tests/_db_fixtures._require_db_urls),
+#     (tests/_db_fixtures.require_database),
 #   * tests/regression stays IN: the purity-guard family runs without a
 #     database; only the migration-roundtrip files self-skip.
 name: CI

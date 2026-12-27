@@ -107,7 +107,6 @@ decision when it is taken up.
 
 | ID | Title | ADR |
 |---|---|---|
-| #073 | Scope the autouse `reset_schema` in `tests/services` | — |
 | #074 | Register default AI tools from the composition root | — |
 | #075 | Speed up the example-portfolio roundtrip test | — |
 | #079 | FX-rate series read tool for Shirley | — |
@@ -323,12 +322,6 @@ decision when it is taken up.
 - **ADR:** ADR-0129; decisions of record in
   [`docs/concepts/provider-channel-stage-b-decisions.md`](concepts/provider-channel-stage-b-decisions.md).
 - **Depends on:** #061 (shipped).
-
-### #073 — Scope the autouse `reset_schema` in `tests/services`
-
-- **Purpose:** scope the autouse `reset_schema` fixture in `tests/services`
-  (Q-CL-D-8); its behaviour is documented in `docs/testing.md`.
-- **Remaining:** the refactor, deferred from the cleanup.
 
 ### #074 — Register default AI tools from the composition root
 
@@ -593,10 +586,6 @@ not before #023.
 **Workflow linting.** Lint the GitHub Actions workflows with `actionlint` and
 `zizmor`; needs tool installs.
 
-**Fail fast on an unreachable test container.** Stop the run at the first
-connection with "start the test container" instead of letting each module skip
-or error (ADR-0135 report, F1).
-
 **Underwater tile successor.** Replace the listed-equity "Underwater" drawdown
 tile (Tile 2 of the triplet, ADR-0082) with a chart carrying more meaningful
 information while keeping its basic optics (filled area against the zero
@@ -778,6 +767,7 @@ testing shows the need.
 | #069 | Watch Desk refinement: briefing artefact, watch-point scope, presets | 2026-10-12 | ADR-0133 |
 | #071 | Per-user / per-tenant AI turn lock | 2026-12-18 | ADR-0144 |
 | #072 | Tenant and credential resolution in the bot and the AI core | 2026-12-06 | ADR-0142 |
+| #073 | Scope the autouse `reset_schema` in `tests/services` | 2026-12-27 | — |
 | #076 | Voice providers, round 2 | 2026-10-27 | ADR-0136 |
 | #077 | Shirley voice call | 2026-10-27 | ADR-0137 |
 | #078 | Cases rework: the working file | 2026-11-18 | ADR-0138 |

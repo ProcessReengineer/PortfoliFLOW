@@ -3,8 +3,7 @@
 
 """Shared fixtures for ``services.auth`` tests.
 
-Reuses the live-Postgres engine fixtures from
-``tests/repositories/conftest.py`` and adds:
+Adds to the shared database fixtures (``tests/_db_fixtures.py``):
 
 - ``seed_sentinel_tenant`` — insert the row carrying
   ``SENTINEL_TENANT_ID`` so tests can run against the same tenant
@@ -32,17 +31,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.auth.local_password import LocalPasswordAuthBackend
 from services.password_hashing import hash_password
-
-# Re-export the live-DB fixtures from the shared module so pytest
-# discovers them in this directory. The fixtures live in
-# ``tests._db_fixtures`` so the repository, service, and auth
-# packages share one source of truth.
-from tests._db_fixtures import (  # noqa: F401  -- fixture re-export
-    app_engine,
-    reset_schema,
-    seed_tenant,
-    superuser_engine,
-)
 
 
 @dataclass(frozen=True)

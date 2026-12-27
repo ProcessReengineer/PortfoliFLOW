@@ -1,34 +1,45 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) 2025-2026 Sönke Pinkernelle
 
-"""Shared async-DB fixtures for repository and service tests.
+"""The suite's one set of database fixtures.
 
-These fixtures used to live in ``tests/repositories/conftest.py``.
-Sub-stream 3b adds ``tests/services/`` which exercises the same
-compose Postgres, so the fixtures are extracted into a plain module
-that both conftests load via ``pytest_plugins``. Putting them
-together in ``tests/conftest.py`` was rejected because that would
-make every non-DB test pay the autouse ``reset_schema`` truncation
-cost.
+``tests/conftest.py`` loads this module as a plugin (``pytest_plugins``), so
+every test can name these fixtures and no package or module re-exports or
+re-defines them. None is autouse. A test that names none of them opens no
+connection and pays for no truncation; a test that reaches one of the three
+engines or ``seed_tenant``, directly or through another fixture, starts on an
+empty database and leaves an empty one behind:
 
-The contract is unchanged:
-
-* ``app_engine`` — function-scoped engine bound to ``portfoliflow_app``
-  (RLS evaluates exactly as in production).
-* ``superuser_engine`` — function-scoped engine bound to ``postgres``
-  (used only by fixtures that need to bypass RLS to seed tenants
-  and truncate domain tables).
-* ``platform_engine`` — function-scoped engine bound to
-  ``portfoliflow_platform`` (ADR-0143: ``BYPASSRLS``, member of the
-  application role, nothing else), the role the web process builds its
-  privileged engine from. Skips when no platform URL is configured
-  (:func:`tests._test_database.platform_test_database_url`); a URL that
-  does not connect **fails** the test, because the test container was
+* ``superuser_engine`` — bound to ``postgres``: seeds tenants, reads across
+  them, bypasses RLS.
+* ``app_engine`` — bound to ``portfoliflow_app``: RLS evaluates exactly as in
+  production.
+* ``platform_engine`` — bound to ``portfoliflow_platform`` (ADR-0143:
+  ``BYPASSRLS``, member of the application role, nothing else), the role the
+  web process builds its privileged engine from. Skips when no platform URL is
+  configured (:func:`tests._test_database.platform_test_database_url`); a URL
+  that does not connect **fails** the test, because the test container was
   then started before ``db/init`` created the role.
-* ``reset_schema`` — autouse: TRUNCATE every domain table before AND
-  after each test so cross-test pollution cannot accumulate.
-* ``seed_tenant`` — superuser helper to create a tenant row (the app
-  role cannot do that — see ``tenant_self_visibility`` policy).
+* ``seed_tenant`` — a superuser helper that creates a tenant row; the app role
+  cannot do that (see the ``tenant_self_visibility`` policy).
+* ``reset_schema`` — what the four above depend on: it empties the database
+  before and after the test. Name it only where a test must start empty and
+  uses none of them.
+* ``bare_superuser_engine`` — the superuser engine without the emptying, for
+  tests that only read the schema.
+
+**What is emptied** comes from the catalogue: every table of the ``public``
+schema except :data:`KEPT_TABLES`. A new table is covered from the migration
+that creates it; a table a migration fills with reference data has to be added
+to that set. ``tests/repositories/test_database_reset.py`` pins both.
+
+**An unreachable database stops the run** (:func:`stop_unreachable`). With no
+database configured at all, the tests that need one skip
+(:func:`require_database`).
+
+Every engine is function-scoped with ``NullPool``. ``pytest-asyncio`` creates
+a fresh event loop per test; an engine that outlived one would stay bound to a
+closed loop and raise "another operation is in progress" in the next test.
 """
 
 from __future__ import annotations
@@ -36,6 +47,7 @@ from __future__ import annotations
 import os
 from collections.abc import AsyncGenerator
 from pathlib import Path
+from typing import NoReturn
 from uuid import UUID, uuid4
 
 import pytest
@@ -45,7 +57,7 @@ from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from tests._run_lock import RunLockRefused, redacted_url
-from tests._test_database import platform_test_database_url
+from tests._test_database import TestDatabaseError, platform_test_database_url
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -55,48 +67,101 @@ load_dotenv(_REPO_ROOT / ".env")
 DATABASE_URL = os.getenv("DATABASE_URL")
 DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 
+#: The tables a reset leaves alone: Alembic's marker and the two global
+#: reference tables that migrations b007 and b010 fill. They have no
+#: ``tenant_id``, and no test writes them.
+KEPT_TABLES = frozenset({"alembic_version", "anlv_categories", "countries"})
 
-def _require_db_urls() -> None:
+_TABLES_SQL = text(
+    "SELECT c.relname, quote_ident(c.relname) "
+    "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition "
+    "ORDER BY c.relname"
+)
+
+#: The reset statement, built once per run: the run migrates the test database
+#: before its first statement, and no test changes the schema of that database.
+_reset_statement: str | None = None
+
+
+def require_database() -> None:
+    """Skip the calling test or fixture when no database is configured."""
     if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
         pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set to run "
-            "DB-backed tests against the compose DB. See .env.example.",
-            allow_module_level=True,
+            "DATABASE_URL and DATABASE_URL_SUPERUSER are not set; "
+            "this test needs a database (docs/testing.md, 'The database')."
         )
 
 
-@pytest_asyncio.fixture
-async def superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    """Engine bound to the Postgres superuser. Fixture-only.
+def stop_unreachable(request: pytest.FixtureRequest, url: str, exc: Exception) -> NoReturn:
+    """Fail the current test and end the run: the configured database is not there.
 
-    Function-scoped with NullPool so every test gets its own engine.
-    pytest-asyncio's default ``auto`` mode creates a fresh event loop
-    per test; a session-scoped asyncpg engine would stay bound to
-    the first test's (now-closed) loop and raise "another operation
-    is in progress" on the second test. Function-scoped + NullPool
-    is the standard fix.
+    Every later database-bound test would fail for the same reason, so the
+    run ends here with the remedy as its last line, the way the run lock ends
+    it (``tests/conftest.py``).
     """
-    _require_db_urls()
+    message = (
+        f"Cannot reach Postgres at {redacted_url(url)!r} ({type(exc).__name__}: {exc}). "
+        "Start the test container: podman compose -f compose.test.yml up -d"
+    )
+    request.session.shouldfail = message
+    pytest.fail(message, pytrace=False)
+
+
+async def empty_database(engine: AsyncEngine) -> None:
+    """Truncate every table except :data:`KEPT_TABLES`, on a superuser engine.
+
+    Runs as superuser because ``TRUNCATE`` needs the table's owner or a
+    superuser. ``CASCADE`` spares the foreign-key order; it reaches no kept
+    table, which ``tests/repositories/test_database_reset.py`` checks.
+    """
+    global _reset_statement
+    async with engine.begin() as conn:
+        if _reset_statement is None:
+            rows = (await conn.execute(_TABLES_SQL)).all()
+            tables = ", ".join(quoted for name, quoted in rows if name not in KEPT_TABLES)
+            _reset_statement = f"TRUNCATE TABLE {tables} RESTART IDENTITY CASCADE"
+        await conn.execute(text(_reset_statement))
+
+
+@pytest_asyncio.fixture
+async def bare_superuser_engine(
+    request: pytest.FixtureRequest,
+) -> AsyncGenerator[AsyncEngine, None]:
+    """Engine bound to the Postgres superuser; the database is left as it is."""
+    require_database()
     engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
     try:
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
-    except RunLockRefused:
-        # Another run holds the test database: an error, never a skip
-        # (tests/conftest.py then stops the run after this test).
+    except (RunLockRefused, TestDatabaseError):
+        # Another run holds the test database, or it could not be migrated:
+        # an error, never a skip (tests/conftest.py then stops the run).
         await engine.dispose()
         raise
-    except Exception as exc:  # noqa: BLE001 - intentional, re-skipped
+    except Exception as exc:  # noqa: BLE001 - intentional, ends the run
         await engine.dispose()
-        pytest.skip(
-            f"Cannot reach Postgres at {redacted_url(DATABASE_URL_SUPERUSER)!r}: {exc}. "
-            "Is the test container running? `podman compose -f compose.test.yml up -d`.",
-            allow_module_level=False,
-        )
+        stop_unreachable(request, DATABASE_URL_SUPERUSER, exc)
     try:
         yield engine
     finally:
         await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def reset_schema(bare_superuser_engine: AsyncEngine) -> AsyncGenerator[None, None]:
+    """Empty the database before and after the test (:func:`empty_database`)."""
+    await empty_database(bare_superuser_engine)
+    try:
+        yield
+    finally:
+        await empty_database(bare_superuser_engine)
+
+
+@pytest.fixture
+def superuser_engine(bare_superuser_engine: AsyncEngine, reset_schema: None) -> AsyncEngine:
+    """Engine bound to the Postgres superuser, on an emptied database."""
+    return bare_superuser_engine
 
 
 _PLATFORM_ROLE_MISSING = (
@@ -112,12 +177,10 @@ async def platform_engine(
 ) -> AsyncGenerator[AsyncEngine, None]:
     """Engine bound to the platform role ``portfoliflow_platform`` (ADR-0143).
 
-    Function-scoped with NullPool for the same event-loop reason
-    documented on ``superuser_engine``, on which it depends so the
-    database is reachable and the run lock held before it connects.
-    Unlike the other two it does not skip on a connection failure: the
-    database is up, so a refused login means the container predates the
-    role, and the test fails with the remedy.
+    Depends on ``superuser_engine`` so the database is reachable and the run
+    lock held before it connects. It does not stop the run on a connection
+    failure: the database is up, so a refused login means the container
+    predates the role, and the test fails with the remedy.
     """
     url = platform_test_database_url(_REPO_ROOT)
     if not url:
@@ -139,67 +202,13 @@ async def platform_engine(
 
 
 @pytest_asyncio.fixture
-async def app_engine() -> AsyncGenerator[AsyncEngine, None]:
-    """Engine bound to the unprivileged ``portfoliflow_app`` role.
-
-    Function-scoped with NullPool for the same event-loop reason
-    documented on ``superuser_engine``.
-    """
-    _require_db_urls()
+async def app_engine(reset_schema: None) -> AsyncGenerator[AsyncEngine, None]:
+    """Engine bound to the unprivileged ``portfoliflow_app`` role."""
     engine = create_async_engine(DATABASE_URL, future=True, poolclass=NullPool)
     try:
         yield engine
     finally:
         await engine.dispose()
-
-
-@pytest_asyncio.fixture(autouse=True)
-async def reset_schema(superuser_engine: AsyncEngine) -> AsyncGenerator[None, None]:
-    """Truncate domain tables before AND after every test.
-
-    Runs as superuser because TRUNCATE bypasses RLS only for
-    BYPASSRLS / superuser; the app role would be filtered to
-    whatever its current tenant context allows. RESTART IDENTITY
-    resets sequences (none in Phase 1, but cheap insurance for
-    later) and CASCADE handles the FK chain
-    (audit_log → users → tenants and friends).
-    """
-    # ``countries`` and ``anlv_categories`` are intentionally OMITTED —
-    # they are global stammtabellen (seeded by b007 and b010 respectively),
-    # have no tenant_id, and re-seeding them on every test would be
-    # expensive and pointless.
-    truncate_sql = text(
-        "TRUNCATE TABLE "
-        "watchpoints, floor_calibration, "
-        "irene_finding, irene_watch_state, irene_schedule, "
-        "asset_class_benchmark_mapping, benchmark_observations, "
-        "benchmarks, "
-        "limits, limit_sets, "
-        "investment_region_weights, "
-        "region_country_memberships, regions, "
-        "investment_country_weights, "
-        "investment_sector_weights, sectors, "
-        "investment_bond_analytics, investment_rating_weight, "
-        "investment_maturity_weight, "
-        "investment_identifiers, "
-        "fx_rates, "
-        "instrument_prices, position_transactions, "
-        "investment_cashflows, investment_navs, investments, "
-        "saa_correlations, saa_asset_class_inputs, "
-        "saa_configurations, asset_classes, "
-        "data_upload_sheets, data_uploads, "
-        "super_admin_audit, "
-        "login_audit, sessions, audit_log, "
-        "data_store_entries, users, tenants "
-        "RESTART IDENTITY CASCADE"
-    )
-    async with superuser_engine.begin() as conn:
-        await conn.execute(truncate_sql)
-    try:
-        yield
-    finally:
-        async with superuser_engine.begin() as conn:
-            await conn.execute(truncate_sql)
 
 
 @pytest_asyncio.fixture

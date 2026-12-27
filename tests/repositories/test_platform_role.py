@@ -21,8 +21,8 @@ fixture — and prove what ADR-0143 claims of it:
   write a server file or truncate.
 * R-6 — the start-up schema check reads ``alembic_version`` through it.
 
-Fixtures come from ``tests/_db_fixtures`` via the repositories conftest;
-``seed_tenant`` creates tenants on the superuser engine, as everywhere.
+Fixtures come from ``tests/_db_fixtures.py``; ``seed_tenant`` creates tenants
+on the superuser engine, as everywhere.
 """
 
 from __future__ import annotations

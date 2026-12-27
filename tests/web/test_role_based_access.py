@@ -35,13 +35,6 @@ from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
 from web.settings import get_web_settings
 
-from tests._db_fixtures import (  # noqa: F401
-    app_engine,
-    reset_schema,
-    seed_tenant,
-    superuser_engine,
-)
-
 
 # ---------------------------------------------------------------------------
 # Fixtures: seed one tenant with three users (owner, member, auditor)

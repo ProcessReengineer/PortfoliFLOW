@@ -236,13 +236,14 @@ If a task asks you to break one of these rules, stop and say why.
 - Never run two database-backed pytest processes at once — not even two
   single modules. `tests/conftest.py` stops the second run at its first
   database connection; do not work around it.
-- A skip is not a pass: a log with `Cannot reach Postgres` proves nothing
-  about the database half.
+- Database fixtures come from `tests/_db_fixtures.py`, loaded by
+  `tests/conftest.py`; do not define an engine or a truncate list of your
+  own. With the test container down, the run stops at its first connection.
 - A test that judges a dated document derives its dates from the document,
   never from today's date.
 - Repository and route tests run against the Primary Tenant by default;
   cross-tenant tests use a second tenant explicitly
-  (`tests/repositories/conftest.py`, `tests/web/conftest.py`).
+  (`seed_tenant` in `tests/_db_fixtures.py`, `tests/web/conftest.py`).
 - Run the full suite (about an hour on the test container) only when the
   task asks for it.
   Procedure and tiers: `docs/testing.md`.

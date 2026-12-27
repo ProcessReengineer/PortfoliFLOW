@@ -79,10 +79,17 @@ podman compose -f compose.test.yml down       # stop; its data is gone
   `alembic upgrade head` (about a second when already at head). A failed
   migration stops the run. No bootstrap is needed: the tests seed what they
   use.
-- **A run empties the test database, not the development one.** An autouse
-  fixture truncates every domain table before and after each
-  database-backed test (`tests/_db_fixtures.py`). The development database
-  keeps its data; no `portfoliflow bootstrap` is needed after a run.
+- **One set of database fixtures.** `tests/_db_fixtures.py` defines the
+  engines (`superuser_engine`, `app_engine`, `platform_engine`),
+  `seed_tenant` and `reset_schema`, and `tests/conftest.py` loads it as a
+  plugin, so every test can name them. Do not define them again in a package
+  or a module.
+- **A run empties the test database, not the development one.** A test that
+  uses one of those engines, directly or through another fixture, finds an
+  empty database and leaves one behind. What is truncated comes from the
+  catalogue: every table except the reference tables in `KEPT_TABLES`. A test
+  that uses none of them opens no connection. The development database keeps
+  its data; no `portfoliflow bootstrap` is needed after a run.
 - **Why RAM.** Those truncations are the bulk of the suite's database writes.
   On a volume they wear the disk; in tmpfs they cost neither wear nor
   `fsync`, and the database-backed tiers run several times faster.
@@ -95,18 +102,16 @@ podman compose -f compose.test.yml down       # stop; its data is gone
   run opens a database connection, it takes a Postgres advisory lock and
   keeps it until the run ends; a second run stops at its first connection
   with a message naming the run that holds the lock. A run that never opens
-  a connection takes no lock. While the container is up, every module under
-  `tests/services/` opens one, because the package conftest makes the
-  truncating fixture autouse. Other database clients are not covered: do not
+  a connection takes no lock. Other database clients are not covered: do not
   point another database command at the test container during a test run.
   Commands against the development database (`portfoliflow bootstrap`, the
   web server) no longer collide with a run.
-- **A skip is not a pass.** With no database configured, database-bound
-  modules skip at module level; with the test container not running, most
-  database-bound tests skip with a reason that begins `Cannot reach Postgres`
-  and some modules error instead. A green run proves the database half only
-  if its log contains no such skip. The usual cause is a test container that
-  was not started.
+- **A skip is not a pass.** With no database configured, the tests that need
+  one skip, and a green run says nothing about the database half.
+- **An unreachable database stops the run.** With a database configured and
+  the test container not running, the first shared fixture that connects ends
+  the run; its last line begins `Cannot reach Postgres` and names the command
+  that starts the container.
 - The migration-roundtrip guards in `tests/regression` run on per-test scratch
   databases and leave the service database at head
   (`tests/regression/conftest.py`).
@@ -143,7 +148,7 @@ of its own.
    it can name a wrapper process; find the run with `pgrep -af pytest`.
 3. Run no other pytest while it is going, not even a single module.
 4. When `DONE` appears, read both exit codes in `run-meta.txt`, then check the
-   logs: no `Cannot reach Postgres` skip and no `XPASS`. JUnit files record an
+   logs: no skip for a missing database and no `XPASS`. JUnit files record an
    expected failure as a skip, so their `skipped` attribute reads one higher
    per xfail than the console summary.
 5. Nothing to restore: the run used the test container, and the

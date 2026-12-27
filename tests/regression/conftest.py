@@ -48,7 +48,9 @@ from sqlalchemy import NullPool, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from tests._run_lock import RunLockRefused, redacted_url
+from tests._db_fixtures import stop_unreachable
+from tests._run_lock import RunLockRefused
+from tests._test_database import TestDatabaseError
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(_REPO_ROOT / ".env")
@@ -136,11 +138,14 @@ async def _mirror_per_database_grants(scratch: ScratchDatabase) -> None:
 
 
 @pytest_asyncio.fixture
-async def scratch_db() -> AsyncGenerator[ScratchDatabase, None]:
+async def scratch_db(
+    request: pytest.FixtureRequest,
+) -> AsyncGenerator[ScratchDatabase, None]:
     """Create, migrate and finally drop one throwaway database per test.
 
     Skips — like every other live-DB guard in this package — when
-    ``DATABASE_URL_SUPERUSER`` is unset or the server is unreachable.
+    ``DATABASE_URL_SUPERUSER`` is unset. An unreachable server ends the run
+    (:func:`tests._db_fixtures.stop_unreachable`).
     """
     if not DATABASE_URL_SUPERUSER:
         pytest.skip("DATABASE_URL_SUPERUSER not set; cannot run migration guard.")
@@ -157,13 +162,14 @@ async def scratch_db() -> AsyncGenerator[ScratchDatabase, None]:
     try:
         async with maintenance.connect() as conn:
             await conn.execute(text("SELECT 1"))
-    except RunLockRefused:
-        # Another run holds the test database: an error, never a skip.
+    except (RunLockRefused, TestDatabaseError):
+        # Another run holds the test database, or it could not be migrated:
+        # an error, never a skip.
         await maintenance.dispose()
         raise
     except Exception as exc:  # noqa: BLE001
         await maintenance.dispose()
-        pytest.skip(f"Cannot reach Postgres at {redacted_url(DATABASE_URL_SUPERUSER)!r}: {exc}.")
+        stop_unreachable(request, DATABASE_URL_SUPERUSER, exc)
 
     name = f"{_SCRATCH_PREFIX}{uuid4().hex[:8]}"
     scratch = ScratchDatabase(

@@ -45,7 +45,6 @@ import web.main
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
 from services.tenant_resolution import TenantResolver, UnknownSubdomainError
-from tests._db_fixtures import platform_engine, superuser_engine  # noqa: F401 — fixtures
 from tests._test_database import (
     DEFAULT_TEST_DATABASE_URL_PLATFORM,
     TestDatabaseError,

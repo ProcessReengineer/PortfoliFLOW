@@ -24,13 +24,6 @@ from starlette.testclient import TestClient
 
 from core.tenant_constants import SENTINEL_TENANT_ID
 
-from tests._db_fixtures import (  # noqa: F401  -- fixture re-export
-    app_engine,
-    reset_schema,
-    seed_tenant,
-    superuser_engine,
-)
-
 
 _PRIMARY_SUBDOMAIN: str = "minathena-capital"
 _OTHER_TENANT_ID: UUID = uuid4()

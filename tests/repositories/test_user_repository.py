@@ -214,7 +214,7 @@ async def test_b06_audit_trigger_logs_user_insert(app_engine: AsyncEngine, seed_
 
 
 # ---------------------------------------------------------------------------
-# B-07: test isolation — autouse reset_schema fixture truncates between tests
+# B-07: test isolation — the shared engines empty the database between tests
 # ---------------------------------------------------------------------------
 
 

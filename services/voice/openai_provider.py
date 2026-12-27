@@ -33,6 +33,7 @@ package formula of ADR-0136 §8 (the standard library, ``openai`` and
 from __future__ import annotations
 
 import logging
+from typing import Literal
 
 import openai
 
@@ -49,7 +50,7 @@ from services.voice.resolved import ResolvedSTT, ResolvedTTS
 logger = logging.getLogger(__name__)
 
 # Output fmt -> (OpenAI response_format, output MIME type).
-_FMT_TO_RESPONSE: dict[str, tuple[str, str]] = {
+_FMT_TO_RESPONSE: dict[str, tuple[Literal["mp3", "opus"], str]] = {
     "mp3": ("mp3", "audio/mpeg"),
     "opus": ("opus", "audio/ogg"),
 }

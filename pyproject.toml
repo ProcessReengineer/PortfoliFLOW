@@ -152,6 +152,15 @@ include = [
     # The turn gate and the turn state (ADR-0144): entered at 0 errors by P-HS-3d-1.
     "services/turn_gate.py",
     "services/turn_state.py",
+    # Entered at 0 errors by P-CQ-17 (register item TD-6).
+    "services/cases",
+    "services/credential_vault",
+    "services/reading_desk",
+    "services/schema_revision.py",
+    "services/scraper",
+    "services/voice",
+    "services/voice_call",
+    "services/workbook_import.py",
 ]
 
 [tool.pytest.ini_options]

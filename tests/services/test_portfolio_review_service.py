@@ -10,7 +10,7 @@ metric values, and cross-tenant isolation.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -133,12 +133,12 @@ async def test_portfolio_overview_returns_bundle(app_engine: AsyncEngine, seed_t
             ],
             cashflows=[
                 (
-                    datetime(2023, 1, 15, tzinfo=timezone.utc),
+                    datetime(2023, 1, 15, tzinfo=UTC),
                     "capital_call",
                     Decimal("-100"),
                 ),
                 (
-                    datetime(2024, 6, 15, tzinfo=timezone.utc),
+                    datetime(2024, 6, 15, tzinfo=UTC),
                     "distribution",
                     Decimal("20"),
                 ),
@@ -155,7 +155,7 @@ async def test_portfolio_overview_returns_bundle(app_engine: AsyncEngine, seed_t
             ],
             cashflows=[
                 (
-                    datetime(2024, 1, 15, tzinfo=timezone.utc),
+                    datetime(2024, 1, 15, tzinfo=UTC),
                     "capital_call",
                     Decimal("-200"),
                 ),
@@ -210,7 +210,7 @@ async def test_cross_tenant_isolation_overview(app_engine: AsyncEngine, seed_ten
             nav_values=[(date(2024, 12, 31), Decimal("500"))],
             cashflows=[
                 (
-                    datetime(2024, 1, 1, tzinfo=timezone.utc),
+                    datetime(2024, 1, 1, tzinfo=UTC),
                     "capital_call",
                     Decimal("-400"),
                 ),
@@ -253,12 +253,12 @@ async def test_single_investment_review_returns_bundle(
             ],
             cashflows=[
                 (
-                    datetime(2023, 1, 15, tzinfo=timezone.utc),
+                    datetime(2023, 1, 15, tzinfo=UTC),
                     "capital_call",
                     Decimal("-100"),
                 ),
                 (
-                    datetime(2024, 6, 15, tzinfo=timezone.utc),
+                    datetime(2024, 6, 15, tzinfo=UTC),
                     "distribution",
                     Decimal("20"),
                 ),
@@ -362,7 +362,7 @@ async def test_get_portfolio_overview_uses_batched_repository_methods(
                 nav_values=[(date(2024, 12, 31), Decimal(100 * i))],
                 cashflows=[
                     (
-                        datetime(2024, 1, 15, tzinfo=timezone.utc),
+                        datetime(2024, 1, 15, tzinfo=UTC),
                         "capital_call",
                         Decimal(-100 * i),
                     ),

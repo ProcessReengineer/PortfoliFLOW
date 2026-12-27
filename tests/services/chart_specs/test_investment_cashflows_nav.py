@@ -10,7 +10,7 @@ to ``yaxis2`` (Plotly's overlaid right-hand axis) and the
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 import pandas as pd
 
@@ -19,7 +19,7 @@ from services.chart_specs.base import get_chart_theme
 
 
 def _ts(year: int, month: int, day: int) -> datetime:
-    return datetime(year, month, day, 12, 0, tzinfo=timezone.utc)
+    return datetime(year, month, day, 12, 0, tzinfo=UTC)
 
 
 def _sample_inputs() -> tuple[pd.DataFrame, pd.Series, pd.Series]:

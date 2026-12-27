@@ -69,13 +69,17 @@ from services.transactions.constants import (
     DIRECTION_SELL,
     DIRECTIONS,
     KINDS,
-    MD_IDENTIFIER_SCHEME as TICKET_MD_IDENTIFIER_SCHEME,
-    MD_IDENTIFIER_VALUE as TICKET_MD_IDENTIFIER_VALUE,
     STATUS_ACKNOWLEDGED,
     STATUS_EXECUTED,
     STATUS_SENT,
     STATUSES,
     V1_REACHABLE_STATUSES,
+)
+from services.transactions.constants import (
+    MD_IDENTIFIER_SCHEME as TICKET_MD_IDENTIFIER_SCHEME,
+)
+from services.transactions.constants import (
+    MD_IDENTIFIER_VALUE as TICKET_MD_IDENTIFIER_VALUE,
 )
 from web.routes.transactions import _RESOLVABLE_SCHEMES
 

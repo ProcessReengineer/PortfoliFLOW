@@ -43,7 +43,7 @@ import json
 import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
@@ -406,7 +406,7 @@ def _aware(value: datetime, *, argument: str) -> datetime:
             "names to the reader's locale, which is not a thing a signature window can be "
             "judged against"
         )
-    return value.astimezone(timezone.utc)
+    return value.astimezone(UTC)
 
 
 def _read_file(path: Path) -> bytes | None:

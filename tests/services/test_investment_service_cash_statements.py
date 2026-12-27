@@ -63,7 +63,6 @@ from services.investments import InvestmentService
 from services.investments.holdings import holdings_as_of
 from services.investments.unity_price import UNITY_PRICE
 
-
 # ---------------------------------------------------------------------------
 # Fixtures / helpers
 # ---------------------------------------------------------------------------

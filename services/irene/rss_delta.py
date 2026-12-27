@@ -38,10 +38,10 @@ from ``core`` and ``services`` (Qt-free).
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import TYPE_CHECKING
-from collections.abc import Sequence
 
 from core.repositories.irene_watch_state_repository import (
     IreneWatchStateRepository,

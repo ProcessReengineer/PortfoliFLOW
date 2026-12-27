@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID
 
@@ -339,7 +339,7 @@ def kept_line_context(kept: CaseKeptDTO, target: KeepTarget) -> dict[str, str]:
         "badge": _badge(case),
         "href": f"/cases/{case.id}#{anchor}",
         "where": target_label(target.thread),
-        "when": f"{kept.kept_at.astimezone(timezone.utc):%H:%M}",
+        "when": f"{kept.kept_at.astimezone(UTC):%H:%M}",
         "kept_id": str(kept.id),
     }
 
@@ -398,7 +398,7 @@ def figure_line_context(figure: CaseFigureDTO, target: KeepTarget) -> dict[str, 
         "badge": _badge(case),
         "href": f"/cases/{case.id}#cs-figures",
         "where": "Figures",
-        "when": f"{figure.created_at.astimezone(timezone.utc):%H:%M}",
+        "when": f"{figure.created_at.astimezone(UTC):%H:%M}",
         "figure_id": str(figure.id),
         "case_id": str(case.id),
     }
@@ -431,7 +431,7 @@ async def undo_keep(db: AsyncSession, *, kept_id: UUID) -> CaseKeptDTO | str:
     if case.state not in _MUTABLE_STATES:
         return UNDO_CASE_CLOSED_MESSAGE
     try:
-        return await kept.remove(kept_id, now=datetime.now(timezone.utc))
+        return await kept.remove(kept_id, now=datetime.now(UTC))
     except CaseClosedError:
         return UNDO_CASE_CLOSED_MESSAGE
     except (CaseStateInvalid, CaseWorkingFileInvalid):
@@ -520,7 +520,7 @@ async def undo_case_write(
     if case is None:
         return UNDO_ALREADY_REMOVED_MESSAGE
     closed = UNDO_CASE_WRITE_CLOSED_MESSAGE.format(badge=_badge(case))
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     try:
         if kind in ("thread", "prose"):
             threads = CaseThreadRepository(db)

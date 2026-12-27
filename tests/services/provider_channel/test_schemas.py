@@ -19,7 +19,7 @@ too short to be a sealed box.
 from __future__ import annotations
 
 import base64
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -50,9 +50,9 @@ from services.provider_channel.schemas import (
     parse_fill,
 )
 
-_CREATED_AT = datetime(2026, 9, 7, 10, 30, tzinfo=timezone.utc)
-_UPDATED_AT = datetime(2026, 9, 7, 11, 0, tzinfo=timezone.utc)
-_EXPORTED_AT = datetime(2026, 9, 16, 9, 30, tzinfo=timezone.utc)
+_CREATED_AT = datetime(2026, 9, 7, 10, 30, tzinfo=UTC)
+_UPDATED_AT = datetime(2026, 9, 7, 11, 0, tzinfo=UTC)
+_EXPORTED_AT = datetime(2026, 9, 16, 9, 30, tzinfo=UTC)
 
 #: A throwaway recipient key. Only its *shape* is under test here — this
 #: module parses documents and seals nothing — so 64 hex characters that were

@@ -31,7 +31,7 @@ Coverage
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 from uuid import uuid4
@@ -68,7 +68,7 @@ from tests.services.overlay.test_executors import _EQ, _T0, _frames
 _D = Decimal
 _INVESTMENT = _EQ
 _TRADE_DATE = date(2026, 9, 30)
-_NOW = datetime(2026, 9, 7, 9, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 9, 7, 9, 0, tzinfo=UTC)
 
 
 def _dto(**fields: Any) -> TradeTicketDTO:

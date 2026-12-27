@@ -79,6 +79,7 @@ Behavioural contract:
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_EVEN, Decimal
@@ -96,7 +97,6 @@ from services.analytics._dtos import (
     InvestmentWithClassCodeDTO,
     LimitSetWithLimitsDTO,
 )
-import itertools
 
 _QUANTUM: Decimal = Decimal("0.0001")
 _HUNDRED: Decimal = Decimal("100")

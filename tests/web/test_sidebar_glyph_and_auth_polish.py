@@ -37,7 +37,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
 
-
 _REPO_ROOT: Path = Path(__file__).resolve().parents[2]
 _STATIC_DIR: Path = _REPO_ROOT / "web" / "static"
 

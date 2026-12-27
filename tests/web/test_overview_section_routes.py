@@ -52,7 +52,7 @@ from __future__ import annotations
 
 import html
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from urllib.parse import quote
 from uuid import UUID, uuid4
@@ -76,7 +76,6 @@ from services.password_hashing import hash_password
 from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 from web.routes.areas import _derive_first_name
 from web.routes.overview import _format_money_compact
-
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -188,7 +187,7 @@ async def _seed_market_data_schedule(
                 "t": str(SENTINEL_TENANT_ID),
                 "tz": timezone_name,
                 "enabled": enabled,
-                "next_due": datetime.now(timezone.utc),
+                "next_due": datetime.now(UTC),
                 "last_run": last_run_at,
             },
         )
@@ -271,7 +270,7 @@ async def _seed_two_investments(actor_id: UUID) -> None:
                     )
                 await cf_repo.create(
                     investment_id=inv.id,
-                    flow_timestamp=datetime(2024, 1, 31, 12, 0, tzinfo=timezone.utc),
+                    flow_timestamp=datetime(2024, 1, 31, 12, 0, tzinfo=UTC),
                     flow_type="capital_call",
                     flow_kind="actual",
                     amount=Decimal("-100"),
@@ -281,7 +280,7 @@ async def _seed_two_investments(actor_id: UUID) -> None:
                 )
                 await cf_repo.create(
                     investment_id=inv.id,
-                    flow_timestamp=datetime(2025, 6, 30, 12, 0, tzinfo=timezone.utc),
+                    flow_timestamp=datetime(2025, 6, 30, 12, 0, tzinfo=UTC),
                     flow_type="distribution",
                     flow_kind="actual",
                     amount=Decimal("30"),
@@ -824,7 +823,7 @@ async def test_overview_meta_updated_time_in_schedule_timezone(
     await _seed_market_data_schedule(
         superuser_engine,
         enabled=True,
-        last_run_at=datetime(2026, 1, 15, 13, 32, tzinfo=timezone.utc),
+        last_run_at=datetime(2026, 1, 15, 13, 32, tzinfo=UTC),
         timezone_name="Europe/Berlin",
     )
     await _login(web_client, email, password)
@@ -862,9 +861,7 @@ async def test_overview_poll_pending_204(
     await _seed_market_data_schedule(superuser_engine, enabled=True, last_run_at=None)
     await _login(web_client, email, password)
 
-    response = await web_client.get(
-        _overview_poll_url(datetime.now(timezone.utc) - timedelta(seconds=30))
-    )
+    response = await web_client.get(_overview_poll_url(datetime.now(UTC) - timedelta(seconds=30)))
 
     assert response.status_code == 204
     assert response.text == ""
@@ -884,7 +881,7 @@ async def test_overview_poll_landed_286_renders_section_body(
     in the process).
     """
     owner_id, email, password = seeded_user
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     since = now - timedelta(seconds=30)
     await _seed_two_investments(owner_id)
     await _seed_market_data_schedule(

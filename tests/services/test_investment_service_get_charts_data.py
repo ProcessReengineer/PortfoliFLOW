@@ -14,7 +14,7 @@ Cross-tenant isolation: a foreign-tenant investment id surfaces as
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import uuid4
 
@@ -97,7 +97,7 @@ async def test_get_charts_data_aggregates_navs_and_cashflows(
         )
         await svc.add_cashflow(
             investment_id=inv.id,
-            flow_timestamp=datetime(2024, 1, 31, 12, 0, tzinfo=timezone.utc),
+            flow_timestamp=datetime(2024, 1, 31, 12, 0, tzinfo=UTC),
             flow_type="capital_call",
             flow_kind="actual",
             amount=Decimal("-100"),
@@ -107,7 +107,7 @@ async def test_get_charts_data_aggregates_navs_and_cashflows(
         )
         await svc.add_cashflow(
             investment_id=inv.id,
-            flow_timestamp=datetime(2025, 6, 30, 12, 0, tzinfo=timezone.utc),
+            flow_timestamp=datetime(2025, 6, 30, 12, 0, tzinfo=UTC),
             flow_type="distribution",
             flow_kind="actual",
             amount=Decimal("30"),
@@ -186,7 +186,7 @@ async def test_get_charts_data_skips_irr_when_opted_out(
             )
         await svc.add_cashflow(
             investment_id=inv.id,
-            flow_timestamp=datetime(2024, 1, 31, 12, 0, tzinfo=timezone.utc),
+            flow_timestamp=datetime(2024, 1, 31, 12, 0, tzinfo=UTC),
             flow_type="capital_call",
             flow_kind="actual",
             amount=Decimal("-100"),
@@ -196,7 +196,7 @@ async def test_get_charts_data_skips_irr_when_opted_out(
         )
         await svc.add_cashflow(
             investment_id=inv.id,
-            flow_timestamp=datetime(2025, 6, 30, 12, 0, tzinfo=timezone.utc),
+            flow_timestamp=datetime(2025, 6, 30, 12, 0, tzinfo=UTC),
             flow_type="distribution",
             flow_kind="actual",
             amount=Decimal("30"),
@@ -253,7 +253,7 @@ async def test_get_charts_data_includes_irr_by_default(
             )
         await svc.add_cashflow(
             investment_id=inv.id,
-            flow_timestamp=datetime(2024, 1, 31, 12, 0, tzinfo=timezone.utc),
+            flow_timestamp=datetime(2024, 1, 31, 12, 0, tzinfo=UTC),
             flow_type="capital_call",
             flow_kind="actual",
             amount=Decimal("-100"),
@@ -263,7 +263,7 @@ async def test_get_charts_data_includes_irr_by_default(
         )
         await svc.add_cashflow(
             investment_id=inv.id,
-            flow_timestamp=datetime(2025, 6, 30, 12, 0, tzinfo=timezone.utc),
+            flow_timestamp=datetime(2025, 6, 30, 12, 0, tzinfo=UTC),
             flow_type="distribution",
             flow_kind="actual",
             amount=Decimal("30"),

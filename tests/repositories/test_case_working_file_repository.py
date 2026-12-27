@@ -40,7 +40,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -77,7 +77,7 @@ from core.repositories.case_working_file_repository import (
 from core.repositories.trade_ticket_repository import TradeTicketRepository
 from tests._case_record_seed import seed_record_entry
 
-_T0 = datetime(2026, 11, 2, 9, 0, tzinfo=timezone.utc)
+_T0 = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
 _T1 = _T0 + timedelta(hours=1)
 _T2 = _T0 + timedelta(hours=2)
 _T_WRITE = _T0 + timedelta(days=3)

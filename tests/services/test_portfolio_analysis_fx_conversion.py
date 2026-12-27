@@ -31,7 +31,7 @@ Coverage:
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -49,7 +49,6 @@ from core.repositories import (
     tenant_context,
 )
 from services.portfolio_analysis import PortfolioAnalysisService
-
 
 # ---------------------------------------------------------------------------
 # Wiring / seeding helpers
@@ -346,7 +345,7 @@ async def test_cashflows_are_converted_with_the_navs_they_adjust(
     actor, ac = await _seed_actor_and_asset_class(
         app_engine, tenant_id, email="fx-pa-cashflow@example.com"
     )
-    call_ts = datetime(2024, 3, 1, 12, 0, tzinfo=timezone.utc)
+    call_ts = datetime(2024, 3, 1, 12, 0, tzinfo=UTC)
     async with tenant_context(app_engine, tenant_id, user_id=actor.id) as session:
         await _create_investment(
             session,

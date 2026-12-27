@@ -13,7 +13,7 @@ error mapping onto the port error types.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import httpx
@@ -36,7 +36,7 @@ _WINDOW = DateWindow(date(2026, 1, 1), date(2026, 1, 31))
 
 
 def _epoch(y: int, m: int, d: int, hour: int = 14) -> int:
-    return int(datetime(y, m, d, hour, 30, tzinfo=timezone.utc).timestamp())
+    return int(datetime(y, m, d, hour, 30, tzinfo=UTC).timestamp())
 
 
 def _price_payload(*, gmtoffset: int = 0) -> dict:
@@ -116,9 +116,7 @@ class TestNavPrice:
                             "gmtoffset": -18000,  # US Eastern, -5h
                         },
                         # 2026-01-06 02:00 UTC → 2026-01-05 21:00 local.
-                        "timestamp": [
-                            int(datetime(2026, 1, 6, 2, 0, tzinfo=timezone.utc).timestamp())
-                        ],
+                        "timestamp": [int(datetime(2026, 1, 6, 2, 0, tzinfo=UTC).timestamp())],
                         "indicators": {"quote": [{"close": [100.0]}]},
                     }
                 ],

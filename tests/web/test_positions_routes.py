@@ -52,7 +52,6 @@ from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 from web.main import create_app
 from web.settings import WebSettings
 
-
 OTHER_TENANT_ID = UUID("22222222-2222-2222-2222-222222222222")
 
 

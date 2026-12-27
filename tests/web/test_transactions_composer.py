@@ -53,7 +53,8 @@ from __future__ import annotations
 import html
 import logging
 import re
-from datetime import date as _date, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from datetime import date as _date
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -72,10 +73,8 @@ from core.repositories.investment_repository import InvestmentRepository
 from core.repositories.position_transaction_repository import PositionTransactionRepository
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
-
 from tests._db_fixtures import DATABASE_URL
 from tests.web.conftest import chooser_markup
-
 
 #: A second tenant, for the RLS assertions.
 _OTHER_TENANT_ID = UUID("11111111-2222-3333-4444-555555555555")
@@ -242,7 +241,7 @@ async def _seed_case(user_id: UUID, title: str) -> None:
                 title=title,
                 opened_by=user_id,
                 description="Seeded for the composer's Provenance select.",
-                now=datetime.now(timezone.utc),
+                now=datetime.now(UTC),
             )
     finally:
         await engine.dispose()
@@ -257,7 +256,7 @@ def _app_engine() -> AsyncEngine:
 async def _seed_case_in_state(user_id: UUID, title: str, *, state: str) -> UUID:
     """Open one case and move it to ``waiting`` or ``closed`` through the repository."""
     engine = _app_engine()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     try:
         async with tenant_context(engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
             cases = CaseRepository(session)
@@ -276,7 +275,7 @@ async def _seed_case_in_state(user_id: UUID, title: str, *, state: str) -> UUID:
 async def _seed_case_with_point(user_id: UUID, title: str, point_text: str) -> tuple[UUID, UUID]:
     """Open one case with one open point — what a Case's *Create ticket →* starts from."""
     engine = _app_engine()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     try:
         async with tenant_context(engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
             case = await CaseRepository(session).create(title=title, opened_by=user_id, now=now)

@@ -41,7 +41,7 @@ from __future__ import annotations
 import hashlib
 import secrets
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import text
@@ -83,7 +83,7 @@ class SessionDTO:
 
 def _now() -> datetime:
     """Return the current UTC time with timezone info attached."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def hash_session_token(session_token: str) -> str:

@@ -32,7 +32,7 @@ guard makes that machine-enforced, mirroring the analytics purity guard
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from services.analytics.rss_bucketing import form_subject_key
@@ -100,13 +100,13 @@ async def test_build_rss_buckets_returns_keyed_buckets() -> None:
         make_item(
             "https://a/1",
             "RATE: one",
-            datetime(2026, 6, 30, 9, tzinfo=timezone.utc),
+            datetime(2026, 6, 30, 9, tzinfo=UTC),
             tags=("macro",),
         ),
         make_item(
             "https://a/2",
             "RATE: two",
-            datetime(2026, 6, 30, 10, tzinfo=timezone.utc),
+            datetime(2026, 6, 30, 10, tzinfo=UTC),
             tags=("macro",),
         ),
     ]
@@ -115,7 +115,7 @@ async def test_build_rss_buckets_returns_keyed_buckets() -> None:
         None,
         embedder,
         items,
-        now=datetime(2026, 6, 30, 12, tzinfo=timezone.utc),
+        now=datetime(2026, 6, 30, 12, tzinfo=UTC),
         thresholds=DEFAULT_DELTA_THRESHOLDS,
     )
     assert buckets

@@ -30,11 +30,10 @@ Coverage
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from services.data_normalization import InvestmentExtractor
-
 
 # ---------------------------------------------------------------------------
 # Fixtures — JSONB-shaped sheet payloads
@@ -83,7 +82,7 @@ def _navs_payload(
 
 def _epoch_ms(d: date) -> int:
     """Encode a date as pandas would encode a datetime in an object cell."""
-    return int(datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp() * 1000)
+    return int(datetime(d.year, d.month, d.day, tzinfo=UTC).timestamp() * 1000)
 
 
 _NAVS_TWO_POINTS = [

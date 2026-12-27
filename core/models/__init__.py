@@ -36,6 +36,7 @@ from core.models.data_upload import DataUpload, DataUploadSheet
 from core.models.document_reading import DocumentReading, ReadingPurge
 from core.models.floor_calibration import FloorCalibration
 from core.models.fx_rate import FxRate
+from core.models.instrument_price import InstrumentPrice
 from core.models.investment import Investment
 from core.models.investment_bond_analytics import InvestmentBondAnalytics
 from core.models.investment_cashflow import InvestmentCashflow
@@ -46,7 +47,6 @@ from core.models.investment_nav import InvestmentNav
 from core.models.investment_rating_weight import InvestmentRatingWeight
 from core.models.investment_region_weight import InvestmentRegionWeight
 from core.models.investment_sector_weight import InvestmentSectorWeight
-from core.models.instrument_price import InstrumentPrice
 from core.models.irene_briefing import IreneBriefing
 from core.models.irene_finding import IreneFinding
 from core.models.irene_schedule import IreneSchedule

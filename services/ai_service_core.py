@@ -1537,12 +1537,16 @@ class AIServiceCore:
         load the tool modules only once it exists itself. Registering the
         tools from the composition root instead is a roadmap item.
         """
+        # The order below is the order the tools are registered in, and so the
+        # order in which the model is offered them. Do not sort it.
+        # isort: off
         import services.tools.chart_tools  # noqa: PLC0415 - see docstring
         import services.tools.web_research_tool  # noqa: PLC0415 - see docstring
         import services.tools.investment_tools  # noqa: PLC0415 - see docstring
         import services.tools.analysis_tools  # noqa: PLC0415 - see docstring
         import services.tools.case_tools  # noqa: PLC0415 - see docstring
         import services.tools.reading_tools  # noqa: F401, PLC0415 - see docstring
+        # isort: on
 
         logger.info("AIServiceCore: default tools registered with ToolRegistry.")
 

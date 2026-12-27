@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 from collections.abc import Generator
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from unittest.mock import patch
 from uuid import UUID, uuid4
@@ -60,8 +60,7 @@ from tests.fixtures.openrouter_responses import (
 )
 from tests.fixtures.sse_helpers import encode_sse_events
 
-
-_T0 = datetime(2026, 10, 1, 9, 0, tzinfo=timezone.utc)
+_T0 = datetime(2026, 10, 1, 9, 0, tzinfo=UTC)
 
 _NO_NUMBER = (
     "Name the case by its number — the brief opens on the case's badge, or `list_cases` lists them."
@@ -312,7 +311,7 @@ async def test_ca04_a_conversation_note_is_a_call(book: _Book, app_engine: Async
         "The GP expects the gate to lift in 2027.",
         None,
     )
-    assert by_whom["the auditor"].held_on == datetime.now(timezone.utc).date()
+    assert by_whom["the auditor"].held_on == datetime.now(UTC).date()
     assert payload["href"].endswith("#cs-conversations")
     assert payload["summary"] == "Anna Weber (GP): The GP expects the gate to lift in 2027."
     assert "— conversation note: «Anna Weber (GP): " in payload["llm_response"]

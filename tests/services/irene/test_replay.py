@@ -23,8 +23,8 @@ from services.analytics.irene_delta import (
     KIND_RISING_EDGE,
     AcknowledgedState,
     SubjectObservation,
-    edge_band_from_status,
     decide_delta,
+    edge_band_from_status,
 )
 from services.analytics.limit_coverage import classify_coverage_status
 from services.irene.delta_config import DEFAULT_DELTA_THRESHOLDS

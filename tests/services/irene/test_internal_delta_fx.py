@@ -15,7 +15,7 @@ eligible finding.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -41,7 +41,7 @@ from tests.services.irene._book_fixtures import (
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 async def _seed_usd_book(app_engine: AsyncEngine, tenant_id: UUID, user_id: UUID) -> None:

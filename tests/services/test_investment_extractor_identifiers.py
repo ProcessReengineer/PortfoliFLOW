@@ -28,7 +28,6 @@ from services.data_normalization import (
     InvestmentExtractor,
 )
 
-
 # ---------------------------------------------------------------------------
 # Fixtures — JSONB-shaped sheet payloads
 # ---------------------------------------------------------------------------

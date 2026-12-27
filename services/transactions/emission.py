@@ -206,7 +206,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields, is_dataclass, replace
-from datetime import date as _date, datetime, time, timezone
+from datetime import UTC, datetime, time
+from datetime import date as _date
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
@@ -1270,7 +1271,7 @@ async def emit_secondary_sell(
 
     flow = await investment_service.add_cashflow(
         investment_id=investment_id,
-        flow_timestamp=datetime.combine(ticket.trade_date, FLOW_TIME_OF_DAY, tzinfo=timezone.utc),
+        flow_timestamp=datetime.combine(ticket.trade_date, FLOW_TIME_OF_DAY, tzinfo=UTC),
         flow_type=FLOW_TYPE_DISTRIBUTION,
         flow_kind=FLOW_KIND_ACTUAL,
         amount=cash_effect,

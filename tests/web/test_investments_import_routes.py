@@ -31,7 +31,6 @@ from collections.abc import AsyncGenerator
 from uuid import UUID, uuid4
 
 import openpyxl
-
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
@@ -51,7 +50,6 @@ from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 from tests.fixtures.workbooks import minimal_import_workbook
 from web.main import create_app
 from web.settings import WebSettings
-
 
 # ---------------------------------------------------------------------------
 # Fixtures (mirrored from test_data_import_routes.py)
@@ -318,7 +316,7 @@ async def test_sl07_import_writes_nav_restated_lines_for_linked_investments(
     )
     assert response.status_code == 200, response.text
 
-    now = datetime.datetime.now(datetime.timezone.utc)
+    now = datetime.datetime.now(datetime.UTC)
     async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
         by_name = {inv.name: inv for inv in await InvestmentRepository(session).list_active()}
         linked = by_name["Investition A"]

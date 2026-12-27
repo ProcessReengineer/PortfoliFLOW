@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from services.ai_service_core import ResolvedLLM
 from services.investments.credential_resolver import CredentialResolver
@@ -218,7 +218,7 @@ def _envelope(
     return json.dumps(
         {
             "source": source,
-            "fetched_at": fetched_at or datetime.now(timezone.utc).isoformat(),
+            "fetched_at": fetched_at or datetime.now(UTC).isoformat(),
             "body": body,
         }
     )

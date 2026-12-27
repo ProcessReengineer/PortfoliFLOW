@@ -40,7 +40,7 @@ moves them to per-tenant configuration.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import text
@@ -239,7 +239,7 @@ class LocalPasswordAuthBackend(AuthBackend):
         # The threshold is computed in Python to avoid asyncpg's
         # "NOW() - interval" type-inference quirk (Postgres rejects
         # the comparison without an explicit cast).
-        threshold = datetime.now(timezone.utc) - LOCKOUT_WINDOW
+        threshold = datetime.now(UTC) - LOCKOUT_WINDOW
         async with self._audit_engine.connect() as conn:
             result = await conn.execute(
                 text(

@@ -23,7 +23,7 @@ and the b006 CHECK constraints evaluate exactly as in production.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -43,7 +43,6 @@ from core.repositories import (
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
 from tests._db_fixtures import DATABASE_URL
-
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -603,7 +602,7 @@ async def test_sl06_nav_routes_write_nav_restated_lines(
     """SL-06: one line per linked case and as-of; plan rows and no-ops write none."""
     user_id, email, password = seeded_user
     inv_id, _ac = await _seed_investment_via_repo(user_id, name="Linked Fund")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     engine = create_async_engine(DATABASE_URL, future=True, poolclass=NullPool)
     try:
         async with tenant_context(engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
@@ -760,7 +759,7 @@ async def test_post_cashflow_with_flow_date_synthesises_noon_utc(
     assert parsed.hour == 12
     assert parsed.minute == 0
     # tzinfo present and UTC
-    assert parsed.utcoffset() == timezone.utc.utcoffset(parsed)
+    assert parsed.utcoffset() == UTC.utcoffset(parsed)
 
 
 async def test_post_cashflow_invalid_type_returns_400(

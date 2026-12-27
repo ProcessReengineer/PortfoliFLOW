@@ -54,7 +54,6 @@ from core.repositories import (
 from services.investments import InvestmentService
 from services.investments.unity_price import UNITY_PRICE
 
-
 # ---------------------------------------------------------------------------
 # Fixtures / helpers
 # ---------------------------------------------------------------------------

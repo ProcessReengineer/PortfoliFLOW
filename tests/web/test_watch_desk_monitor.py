@@ -13,7 +13,7 @@ functions take plain arguments and need no database.
 from __future__ import annotations
 
 import inspect
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
@@ -22,19 +22,12 @@ from uuid import UUID, uuid4
 import pandas as pd
 import pytest
 
+import services.watch_desk.family_status as _monitor_home
 from core.exceptions import LimitSetNotEffective
 from core.repositories.irene_finding_repository import IreneFindingDTO
 from core.repositories.irene_watch_state_repository import IreneWatchStateDTO
 from services.analytics.irene_floor import DEFAULT_FLOOR_CONFIG, DEFAULT_WARN_THRESHOLD_PCT
 from services.analytics.signal_watch import NoObservation, SignalObservation, SignalResult
-from services.watch_desk.overlay import (
-    DisabledFamily,
-    SignalWatchpoint,
-    SubjectOverlay,
-    WatchDeskResolution,
-    rss_overlay_subject_key,
-)
-import services.watch_desk.family_status as _monitor_home
 from services.watch_desk.family_status import (
     FIGURE_UNIT_DAYS,
     FIGURE_UNIT_PCT,
@@ -48,6 +41,13 @@ from services.watch_desk.family_status import (
     read_family_status,
 )
 from services.watch_desk.family_status import build_monitor as _build_monitor
+from services.watch_desk.overlay import (
+    DisabledFamily,
+    SignalWatchpoint,
+    SubjectOverlay,
+    WatchDeskResolution,
+    rss_overlay_subject_key,
+)
 from services.web_research.allowlist import _KNOWN_TAGS
 
 _TENANT: UUID = uuid4()
@@ -136,7 +136,7 @@ def _watch(
     acknowledged_magnitude: str | None,
     acknowledged_at: datetime | None,
 ) -> IreneWatchStateDTO:
-    now = datetime(2026, 7, 14, 8, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 14, 8, 0, tzinfo=UTC)
     return IreneWatchStateDTO(
         id=uuid4(),
         tenant_id=_TENANT,
@@ -388,7 +388,7 @@ def test_silent_note_uses_the_config_retrigger_delta() -> None:
         watch=_watch(
             subject_key="saa:equity",
             acknowledged_magnitude="23.8",
-            acknowledged_at=datetime(2026, 7, 14, 8, 0, tzinfo=timezone.utc),
+            acknowledged_at=datetime(2026, 7, 14, 8, 0, tzinfo=UTC),
         ),
         fired=False,
         re_trigger_delta=DEFAULT_FLOOR_CONFIG.re_trigger_delta["saa"],
@@ -409,7 +409,7 @@ def test_move_at_or_above_the_retrigger_delta_is_not_silent() -> None:
         watch=_watch(
             subject_key="saa:equity",
             acknowledged_magnitude="23.8",
-            acknowledged_at=datetime(2026, 7, 14, 8, 0, tzinfo=timezone.utc),
+            acknowledged_at=datetime(2026, 7, 14, 8, 0, tzinfo=UTC),
         ),
         fired=False,
         re_trigger_delta=Decimal("5.0"),
@@ -488,14 +488,14 @@ def test_no_beat_means_nothing_fired() -> None:
     findings = [
         _finding(
             subject_key="saa:equity",
-            created_at=datetime(2026, 7, 20, 8, 0, tzinfo=timezone.utc),
+            created_at=datetime(2026, 7, 20, 8, 0, tzinfo=UTC),
         )
     ]
     assert _fired_this_beat(findings, None) == ({}, {})
 
 
 def test_only_findings_at_or_after_the_beat_count_as_fired() -> None:
-    beat = datetime(2026, 7, 20, 8, 0, tzinfo=timezone.utc)
+    beat = datetime(2026, 7, 20, 8, 0, tzinfo=UTC)
     stale = _finding(subject_key="saa:old", created_at=beat - timedelta(days=1))
     fresh = _finding(subject_key="saa:new", created_at=beat)
     by_subject, _by_tag = _fired_this_beat([fresh, stale], beat)
@@ -504,7 +504,7 @@ def test_only_findings_at_or_after_the_beat_count_as_fired() -> None:
 
 
 def test_rss_tag_is_taken_from_the_finding_payload() -> None:
-    beat = datetime(2026, 7, 20, 8, 0, tzinfo=timezone.utc)
+    beat = datetime(2026, 7, 20, 8, 0, tzinfo=UTC)
     corroborated = _finding(
         subject_key="saa:private_equity",
         created_at=beat,
@@ -681,8 +681,8 @@ def test_a_muted_press_dimension_is_tagged_and_counted() -> None:
 # footer — runs for real.
 # ---------------------------------------------------------------------------
 
-_PIN_NOW = datetime(2026, 7, 14, 10, 0, tzinfo=timezone.utc)
-_PIN_BEAT = datetime(2026, 7, 14, 8, 0, tzinfo=timezone.utc)
+_PIN_NOW = datetime(2026, 7, 14, 10, 0, tzinfo=UTC)
+_PIN_BEAT = datetime(2026, 7, 14, 8, 0, tzinfo=UTC)
 
 
 def _pin_id(n: int) -> UUID:
@@ -829,7 +829,7 @@ def _pin_scenario(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             subject_key="saa:bonds",
             magnitude=None,
             band=None,
-            acknowledged_at=datetime(2026, 7, 10, 9, 0, tzinfo=timezone.utc),
+            acknowledged_at=datetime(2026, 7, 10, 9, 0, tzinfo=UTC),
             acknowledged_magnitude=Decimal("22.4"),
             last_seen_at=_PIN_BEAT,
             created_at=_PIN_BEAT,
@@ -841,7 +841,7 @@ def _pin_scenario(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             subject_key="fx:USD/EUR",
             magnitude=None,
             band=None,
-            acknowledged_at=datetime(2026, 7, 11, 9, 0, tzinfo=timezone.utc),
+            acknowledged_at=datetime(2026, 7, 11, 9, 0, tzinfo=UTC),
             acknowledged_magnitude=Decimal("1.0"),
             last_seen_at=_PIN_BEAT,
             created_at=_PIN_BEAT,
@@ -1304,7 +1304,7 @@ async def test_switched_off_families_leave_the_monitor(
     an "Add watchpoint" for ``price``.
     """
     session = object()
-    switched_off_at = datetime(2026, 7, 1, 9, 0, tzinfo=timezone.utc)
+    switched_off_at = datetime(2026, 7, 1, 9, 0, tzinfo=UTC)
     disabled = {
         family: DisabledFamily(family=family, effective_from=switched_off_at, changed_by=_TENANT)
         for family in ("saa", "rss", "price")

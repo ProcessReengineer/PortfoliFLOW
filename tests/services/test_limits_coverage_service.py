@@ -12,7 +12,7 @@ same pattern as :mod:`tests.services.test_portfolio_review_service`.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -38,7 +38,6 @@ from services.limits import (
     LimitsCoverageService,
 )
 
-
 # ---------------------------------------------------------------------------
 # DTO fabrication helpers (pure unit tests)
 # ---------------------------------------------------------------------------
@@ -53,7 +52,7 @@ def _D(value: str | int | float) -> Decimal:
 
 
 def _set_dto(family: str, eff: date, set_id: UUID | None = None) -> LimitSetDTO:
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     return LimitSetDTO(
         id=set_id or uuid4(),
@@ -63,8 +62,8 @@ def _set_dto(family: str, eff: date, set_id: UUID | None = None) -> LimitSetDTO:
         label=f"{family} @ {eff}",
         notes=None,
         created_by=_USER_ID,
-        created_at=datetime(2024, 1, 1, tzinfo=timezone.utc),
-        updated_at=datetime(2024, 1, 1, tzinfo=timezone.utc),
+        created_at=datetime(2024, 1, 1, tzinfo=UTC),
+        updated_at=datetime(2024, 1, 1, tzinfo=UTC),
     )
 
 

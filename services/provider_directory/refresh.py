@@ -59,8 +59,8 @@ from services.provider_channel.ring import (
     verify_directory_with_ring,
 )
 from services.provider_directory.cache import (
-    CacheMeta,
     META_SCHEMA_VERSION,
+    CacheMeta,
     read_cache,
     read_meta,
     touch_meta,

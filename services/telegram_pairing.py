@@ -49,7 +49,7 @@ from __future__ import annotations
 import secrets
 import threading
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 #: Code alphabet without the characters that are read back wrongly over a
@@ -120,7 +120,7 @@ _ATTEMPTS: dict[int, list[datetime]] = {}
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _generate_code() -> str:

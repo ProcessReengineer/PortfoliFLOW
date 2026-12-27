@@ -51,7 +51,7 @@ Coverage
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -87,7 +87,7 @@ _LOGGER = "portfoliflow.services.investments.cash_plan_materialisation"
 def _ts(day: str) -> datetime:
     """The 12:00-UTC flow timestamp convention (ADR-0043 §1)."""
     return datetime.combine(date.fromisoformat(day), datetime.min.time()).replace(
-        hour=12, tzinfo=timezone.utc
+        hour=12, tzinfo=UTC
     )
 
 

@@ -26,7 +26,7 @@ container, on the shared fixtures of ``tests/_db_fixtures.py``.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -234,7 +234,7 @@ async def _make_market_data_due(app_engine: AsyncEngine, tenant_id: UUID) -> Non
             preferred_hour=6,
             timezone="UTC",
             enabled=True,
-            next_due_at=datetime.now(timezone.utc) - timedelta(days=1),
+            next_due_at=datetime.now(UTC) - timedelta(days=1),
         )
 
 
@@ -277,11 +277,11 @@ async def test_s4_market_data_tick_on_the_platform_engine(
     async with tenant_context(app_engine, tenant_id) as session:
         schedule = await MarketDataScheduleRepository(session).get_for_tenant()
     assert schedule is not None
-    assert schedule.next_due_at > datetime.now(timezone.utc)
+    assert schedule.next_due_at > datetime.now(UTC)
 
 
-_T0 = datetime(2026, 11, 1, 9, 0, tzinfo=timezone.utc)
-_TICK = datetime(2026, 11, 3, 6, 0, tzinfo=timezone.utc)
+_T0 = datetime(2026, 11, 1, 9, 0, tzinfo=UTC)
+_TICK = datetime(2026, 11, 3, 6, 0, tzinfo=UTC)
 _TODAY = date(2026, 11, 3)
 
 

@@ -24,7 +24,7 @@ Coverage
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy import text
@@ -35,7 +35,6 @@ from core.repositories.irene_watch_state_repository import (
     IreneWatchStateRepository,
 )
 
-
 # ---------------------------------------------------------------------------
 # IWS-01: upsert roundtrip
 # ---------------------------------------------------------------------------
@@ -43,7 +42,7 @@ from core.repositories.irene_watch_state_repository import (
 
 async def test_iws01_upsert_roundtrip(app_engine: AsyncEngine, seed_tenant) -> None:
     tenant_id = await seed_tenant("IWS-01")
-    seen = datetime(2026, 7, 1, 6, 0, tzinfo=timezone.utc)
+    seen = datetime(2026, 7, 1, 6, 0, tzinfo=UTC)
 
     async with tenant_context(app_engine, tenant_id) as session:
         repo = IreneWatchStateRepository(session)
@@ -80,8 +79,8 @@ async def test_iws02_upsert_idempotent_and_preserves_acknowledgement(
     app_engine: AsyncEngine, seed_tenant
 ) -> None:
     tenant_id = await seed_tenant("IWS-02")
-    t0 = datetime(2026, 7, 1, 6, 0, tzinfo=timezone.utc)
-    t1 = datetime(2026, 7, 2, 6, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 6, 0, tzinfo=UTC)
+    t1 = datetime(2026, 7, 2, 6, 0, tzinfo=UTC)
 
     async with tenant_context(app_engine, tenant_id) as session:
         repo = IreneWatchStateRepository(session)
@@ -134,7 +133,7 @@ async def test_iws02_upsert_idempotent_and_preserves_acknowledgement(
 async def test_iws03_cross_tenant_invisibility(app_engine: AsyncEngine, seed_tenant) -> None:
     tenant_a = await seed_tenant(name="A")
     tenant_b = await seed_tenant(name="B")
-    seen = datetime(2026, 7, 1, 6, 0, tzinfo=timezone.utc)
+    seen = datetime(2026, 7, 1, 6, 0, tzinfo=UTC)
 
     async with tenant_context(app_engine, tenant_a) as session:
         await IreneWatchStateRepository(session).upsert(
@@ -162,7 +161,7 @@ async def test_iws04_list_all_is_ordered_and_tenant_scoped(
 ) -> None:
     tenant_a = await seed_tenant(name="A")
     tenant_b = await seed_tenant(name="B")
-    seen = datetime(2026, 7, 1, 6, 0, tzinfo=timezone.utc)
+    seen = datetime(2026, 7, 1, 6, 0, tzinfo=UTC)
 
     async with tenant_context(app_engine, tenant_a) as session:
         repo = IreneWatchStateRepository(session)

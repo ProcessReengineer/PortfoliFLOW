@@ -18,7 +18,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from core.repositories import UserRepository, tenant_context
 
-
 # ---------------------------------------------------------------------------
 # B-01: connection setup and schema apply work
 # ---------------------------------------------------------------------------

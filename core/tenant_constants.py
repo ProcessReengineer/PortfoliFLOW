@@ -26,7 +26,6 @@ from __future__ import annotations
 
 from uuid import UUID
 
-
 # The platform-operations tenant. Hosts super-admin user accounts
 # and nothing else. A schema-level CHECK on users binds
 # is_super_admin = TRUE to this tenant id. See ADR-0063 §3 and

@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -231,7 +231,7 @@ def compute_next_due_at(
     k = (local_naive_now - anchor) // step + 1
     candidate = anchor + k * step
 
-    return candidate.replace(tzinfo=tz).astimezone(timezone.utc)
+    return candidate.replace(tzinfo=tz).astimezone(UTC)
 
 
 def advisory_lock_key(tenant_id: UUID, *, domain: str = _DEFAULT_LOCK_DOMAIN) -> int:

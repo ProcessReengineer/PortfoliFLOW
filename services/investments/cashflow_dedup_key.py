@@ -54,7 +54,7 @@ and no provider SDK — only the standard library.
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -74,9 +74,9 @@ def _canonical_timestamp(flow_timestamp: datetime) -> str:
     UTC (the 12:00-UTC convention the extractor and live adapters use).
     """
     if flow_timestamp.tzinfo is None:
-        aware = flow_timestamp.replace(tzinfo=timezone.utc)
+        aware = flow_timestamp.replace(tzinfo=UTC)
     else:
-        aware = flow_timestamp.astimezone(timezone.utc)
+        aware = flow_timestamp.astimezone(UTC)
     return aware.isoformat()
 
 

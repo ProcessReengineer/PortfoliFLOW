@@ -26,7 +26,7 @@ is only the tenant's deviations.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -49,7 +49,7 @@ from services.watch_desk.calibration import (
     save_calibration_revision,
 )
 
-_T0 = datetime(2026, 8, 1, 9, 0, tzinfo=timezone.utc)
+_T0 = datetime(2026, 8, 1, 9, 0, tzinfo=UTC)
 _T1 = _T0 + timedelta(days=30)
 
 

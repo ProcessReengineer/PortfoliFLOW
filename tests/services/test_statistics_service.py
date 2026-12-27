@@ -22,7 +22,6 @@ import pandas as pd
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-
 from core.repositories import (
     AssetClassRepository,
     FxRateRepository,

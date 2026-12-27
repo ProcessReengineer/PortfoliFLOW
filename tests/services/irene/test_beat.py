@@ -31,16 +31,16 @@ from __future__ import annotations
 import inspect
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from core.models.watchpoint import WATCHPOINT_FAMILIES
 from core.repositories import tenant_context
 from core.repositories.irene_briefing_repository import IreneBriefingRepository
 from core.repositories.irene_finding_repository import IreneFindingRepository
-from core.models.watchpoint import WATCHPOINT_FAMILIES
 from core.repositories.watch_family_scope_repository import WatchFamilyScopeRepository
 from services.ai_service_core import ResolvedLLM, SynthesisResult
 from services.irene.beat import BeatResult, run_beat
@@ -58,7 +58,6 @@ from tests.services.irene._book_fixtures import (
     seed_user,
 )
 from tests.services.irene._rss_fixtures import StubEmbedder, make_item
-
 
 #: The per-tenant resolution the tick threads into every beat since
 #: ADR-0112 §4b. The beat no longer takes a bare model string.
@@ -165,7 +164,7 @@ async def test_briefing_records_the_model_that_answered(
     core = _StubCore(tool_calls=[], briefing_model="vendor/answered-1")
 
     async with tenant_context(app_engine, tenant_id) as session:
-        result = await run_beat(session, core, llm=_TEST_LLM, now=datetime.now(timezone.utc))
+        result = await run_beat(session, core, llm=_TEST_LLM, now=datetime.now(UTC))
 
         assert result.briefing_status == "written"
         row = await IreneBriefingRepository(session).newest()
@@ -177,7 +176,7 @@ async def test_beat_silence_writes_nothing(app_engine: AsyncEngine, seed_tenant)
     """Zero tool calls ⇒ silence: no findings, one written briefing."""
     tenant_id = await seed_tenant("beat-silence")
     core = _StubCore(tool_calls=[])
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     async with tenant_context(app_engine, tenant_id) as session:
         result = await run_beat(session, core, llm=_TEST_LLM, now=now)
@@ -269,7 +268,7 @@ async def test_beat_uneligible_subject_dropped_and_warned(
             }
         ]
     )
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     async with tenant_context(app_engine, tenant_id) as session:
         with caplog.at_level(logging.WARNING, logger="services.irene.beat"):
@@ -304,7 +303,7 @@ async def test_beat_calm_book_stays_silent_end_to_end(
     await seed_book(app_engine, tenant_id, user_id, latest_nav=CALM_NAV)
 
     core = _StubCore(tool_calls=[])
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     async with tenant_context(app_engine, tenant_id) as session:
         result = await run_beat(session, core, llm=_TEST_LLM, now=now)
@@ -338,12 +337,12 @@ async def test_beat_rss_finding_persists_membership_for_freeze(
     provisional band.
     """
     tenant_id = await seed_tenant("beat-rss")
-    published = datetime(2026, 6, 30, 9, tzinfo=timezone.utc)
+    published = datetime(2026, 6, 30, 9, tzinfo=UTC)
     items = [
         make_item("https://a/1", "RATE: one", published, tags=("macro",), source="ECB"),
         make_item("https://a/2", "RATE: two", published, tags=("macro",), source="FT"),
     ]
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     # The bucket key is deterministic (membership-hashed), so precompute it
     # to configure the stub core's surface_finding call.
@@ -419,7 +418,7 @@ async def test_press_coverage_off_skips_the_rss_delta(
     """
     tenant_id = await seed_tenant("beat-rss-off")
     user_id = await seed_user(superuser_engine, tenant_id)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     async with tenant_context(app_engine, tenant_id, user_id=user_id) as session:
         await WatchFamilyScopeRepository(session).insert_revision(
             family="rss",
@@ -428,7 +427,7 @@ async def test_press_coverage_off_skips_the_rss_delta(
             changed_by=user_id,
         )
 
-    published = datetime(2026, 6, 30, 9, tzinfo=timezone.utc)
+    published = datetime(2026, 6, 30, 9, tzinfo=UTC)
     items = [
         make_item("https://a/1", "RATE: one", published, tags=("macro",), source="ECB"),
         make_item("https://a/2", "RATE: two", published, tags=("macro",), source="FT"),
@@ -488,7 +487,7 @@ async def test_beat_error_is_isolated_and_reported(app_engine: AsyncEngine, seed
     """A raising synthesis is caught; BeatResult.error is set, no raise."""
     tenant_id = await seed_tenant("beat-error")
     core = _StubCore(raise_exc=RuntimeError("LLM down"))
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     async with tenant_context(app_engine, tenant_id) as session:
         # Must not raise.
@@ -515,7 +514,7 @@ async def test_a_raising_writer_skips_the_briefing_and_keeps_the_check(
     """A raising briefing call is ``skipped / llm_error``; the check stands."""
     tenant_id = await seed_tenant("beat-brief-raise")
     core = _StubCore(briefing_raise=RuntimeError("writer down"))
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     async with tenant_context(app_engine, tenant_id) as session:
         result = await run_beat(session, core, llm=_TEST_LLM, now=now)
@@ -536,7 +535,7 @@ async def test_a_writer_without_one_valid_call_is_skipped_as_invalid_output(
 ) -> None:
     """No call, a call missing a text, or two calls: each is ``invalid_output``."""
     tenant_id = await seed_tenant("beat-brief-invalid")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     missing_watch = {
         "name": "write_briefing",
         "arguments": {"text_markets": "Markets were quiet."},
@@ -574,7 +573,7 @@ async def test_nothing_to_write_makes_no_second_call(
     """Every family off, no market, no press: no briefing call, one skipped row."""
     tenant_id = await seed_tenant("beat-brief-nothing")
     user_id = await seed_user(superuser_engine, tenant_id)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     async with tenant_context(app_engine, tenant_id, user_id=user_id) as session:
         scope = WatchFamilyScopeRepository(session)
         for family in WATCHPOINT_FAMILIES:
@@ -611,7 +610,7 @@ async def test_a_failing_briefing_write_rolls_back_only_its_savepoint(
     here it is the real constraint violation inside a real savepoint.
     """
     tenant_id = await seed_tenant("beat-brief-savepoint")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     async with tenant_context(app_engine, tenant_id) as session:
         await IreneBriefingRepository(session).append(
             beat_at=now,
@@ -622,7 +621,7 @@ async def test_a_failing_briefing_write_rolls_back_only_its_savepoint(
             finding_ids=[],
         )
 
-    published = datetime(2026, 6, 30, 9, tzinfo=timezone.utc)
+    published = datetime(2026, 6, 30, 9, tzinfo=UTC)
     items = [
         make_item("https://a/1", "RATE: one", published, tags=("macro",), source="ECB"),
         make_item("https://a/2", "RATE: two", published, tags=("macro",), source="FT"),

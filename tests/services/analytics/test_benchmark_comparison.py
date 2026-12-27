@@ -34,7 +34,6 @@ from services.analytics.benchmark_comparison import (
     compute_saa_hypothetical_series,
 )
 
-
 # ---------------------------------------------------------------------------
 # Fixtures (plain helpers — small and deterministic).
 # ---------------------------------------------------------------------------

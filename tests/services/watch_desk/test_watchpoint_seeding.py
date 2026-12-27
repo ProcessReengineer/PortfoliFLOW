@@ -24,7 +24,7 @@ than edge cases.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -48,7 +48,7 @@ from services.watch_desk.seeding import (
     seeds_price_watchpoints,
 )
 
-_NOW = datetime(2026, 8, 10, 12, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 8, 10, 12, 0, tzinfo=UTC)
 _LATER = _NOW + timedelta(days=1)
 
 #: The demo book's shape: ten market-identified ETFs (three of them USD)

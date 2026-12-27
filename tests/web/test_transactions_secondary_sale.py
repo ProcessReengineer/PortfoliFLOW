@@ -38,7 +38,8 @@ Not here: R-COMMIT and R-SEC-BUY (P-4b), or the blotter and history surfaces
 from __future__ import annotations
 
 import re
-from datetime import date as _date, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from datetime import date as _date
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -56,7 +57,6 @@ from core.repositories.position_transaction_repository import PositionTransactio
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
 from tests._db_fixtures import DATABASE_URL
-
 
 #: A second tenant, for the RLS assertion.
 _OTHER_TENANT_ID = UUID("11111111-2222-3333-4444-555555555555")
@@ -271,7 +271,7 @@ async def _seed_capital_call(user_id: UUID, investment_id: UUID, amount: Decimal
         async with tenant_context(engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
             await InvestmentCashflowRepository(session).create(
                 investment_id=investment_id,
-                flow_timestamp=datetime(2025, 6, 30, 12, 0, tzinfo=timezone.utc),
+                flow_timestamp=datetime(2025, 6, 30, 12, 0, tzinfo=UTC),
                 flow_type="capital_call",
                 flow_kind="actual",
                 amount=-amount,
@@ -595,7 +595,7 @@ async def test_a_full_sale_states_its_consequence_and_its_warnings(
     assert _actions(costly.text)["Book now"] is False
 
     # A post-dated trade: amber for the same reason.
-    tomorrow = (datetime.now(timezone.utc).date() + timedelta(days=1)).isoformat()
+    tomorrow = (datetime.now(UTC).date() + timedelta(days=1)).isoformat()
     future = await web_client.post(
         "/api/transactions/recalc", data={**base, "trade_date": tomorrow}
     )

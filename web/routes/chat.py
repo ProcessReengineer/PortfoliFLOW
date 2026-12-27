@@ -101,7 +101,7 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator, Coroutine, Mapping, Sequence
 from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal, TypeVar, cast
 from urllib.parse import urlencode
 from uuid import UUID
@@ -266,8 +266,8 @@ from web.routes.cases import CASE_DRAFT_TEMPLATE, _resolve_owner_names
 # from ``web.routes`` — which is why its partials write the hand-off URL
 # literally, as they write ``/resolve``.
 from web.routes.watch_desk import (
-    JOURNAL_DEEP_LINK,
     _FAMILY_DISPLAY_NAMES,
+    JOURNAL_DEEP_LINK,
     _resolve_zone,
     _stamp,
 )
@@ -1026,7 +1026,7 @@ async def _case_file_text(db: Any, case: CaseDTO) -> str:
     *Summarise into the file* one-shot read the same text.
     """
     names = await _resolve_owner_names(UserRepository(db), await file_user_ids(db, case))
-    return await render_case_file_text(db, case, now=datetime.now(timezone.utc), user_names=names)
+    return await render_case_file_text(db, case, now=datetime.now(UTC), user_names=names)
 
 
 async def _compose_case_brief(db: Any, case: CaseDTO) -> str:
@@ -2027,7 +2027,7 @@ async def _begin_turn(
     ]
 
     templates = _templates(request)
-    timestamp = datetime.now(timezone.utc).strftime("%H:%M")
+    timestamp = datetime.now(UTC).strftime("%H:%M")
 
     return cast(
         HTMLResponse,
@@ -2907,7 +2907,7 @@ def _append_call_line(request: Request, session_id: str, kind: str, at: str | No
     _call_lines(request).setdefault(session_id, []).append(
         {
             "kind": kind,
-            "at": at or datetime.now(timezone.utc).strftime("%H:%M"),
+            "at": at or datetime.now(UTC).strftime("%H:%M"),
             "after_message_id": anchor,
         }
     )
@@ -4032,7 +4032,7 @@ async def post_proposals_summarise(
         conversation = _conversation_for(request, session_id)
         engine = _engine(request)
         async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db:
-            requested = await _request_package(db, case_id, session, now=datetime.now(timezone.utc))
+            requested = await _request_package(db, case_id, session, now=datetime.now(UTC))
         if requested is None:  # closed or gone since the stash; the banner render clears it
             return await _render_banner(request, session, notice=_notice(_NO_CASE_NOTICE))
         case = requested.case
@@ -4052,7 +4052,7 @@ async def post_proposals_summarise(
             )
         answered = any(call.get("name") == PROPOSAL_TOOL_NAME for call in calls)
 
-        landed_at = datetime.now(timezone.utc)
+        landed_at = datetime.now(UTC)
         try:
             async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db:
                 await CaseProposalRepository(db).land(
@@ -4424,7 +4424,7 @@ async def post_keep(  # noqa: PLR0913 — one flat form
                     payload=payload,
                     caption=caption,
                     kept_by=session.user_id,
-                    now=datetime.now(timezone.utc),
+                    now=datetime.now(UTC),
                 )
             except (CaseClosedError, CaseStateInvalid):
                 # Closed or vanished between the gate and the write.

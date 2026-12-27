@@ -31,7 +31,7 @@ wrong rule does not count. Every rejected row violates exactly one rule.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -41,7 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from core.repositories import UserRepository, tenant_context
 
-_NOW = datetime(2026, 10, 6, 12, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 10, 6, 12, 0, tzinfo=UTC)
 
 _FAMILIES = ("saa", "anlv", "rss", "price", "fx", "freshness", "liquidity")
 

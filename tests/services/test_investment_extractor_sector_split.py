@@ -24,7 +24,6 @@ from uuid import uuid4
 
 from services.data_normalization import InvestmentExtractor
 
-
 # Synthetic sector lookup: lower-cased display name OR canonical code
 # → UUID. The service caller mirrors this convention when building
 # the dict from ``SectorRepository.list_active``.

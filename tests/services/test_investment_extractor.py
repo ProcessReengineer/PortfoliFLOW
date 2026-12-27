@@ -23,7 +23,7 @@ Coverage targets
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -32,7 +32,6 @@ from services.data_normalization import (
     ImportFormatError,
     InvestmentExtractor,
 )
-
 
 # ---------------------------------------------------------------------------
 # Fixtures — JSONB-shaped sheet payloads
@@ -194,7 +193,7 @@ def test_ie02_cashflow_matrix_routes_correctly() -> None:
     # Timestamps are 12:00 UTC by convention.
     for cf in cashflows:
         assert cf.flow_timestamp.hour == 12
-        assert cf.flow_timestamp.tzinfo == timezone.utc
+        assert cf.flow_timestamp.tzinfo == UTC
 
 
 # ---------------------------------------------------------------------------
@@ -467,4 +466,4 @@ def test_ie12_cashflow_timestamp_default_noon_utc() -> None:
     extractor = InvestmentExtractor()
     investments = extractor.extract(sheets)
     cf = investments[0].cashflows[0]
-    assert cf.flow_timestamp == datetime(2024, 6, 15, 12, 0, tzinfo=timezone.utc)
+    assert cf.flow_timestamp == datetime(2024, 6, 15, 12, 0, tzinfo=UTC)

@@ -29,7 +29,7 @@ Coverage
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -44,8 +44,8 @@ from services.scheduler.tick_runner import run_case_wake_tick
 from services.tenant_defaults import install_irene_schedule
 from tests.services.irene._book_fixtures import seed_user
 
-_T0 = datetime(2026, 11, 1, 9, 0, tzinfo=timezone.utc)
-_TICK = datetime(2026, 11, 3, 6, 0, tzinfo=timezone.utc)
+_T0 = datetime(2026, 11, 1, 9, 0, tzinfo=UTC)
+_TICK = datetime(2026, 11, 3, 6, 0, tzinfo=UTC)
 _TODAY = date(2026, 11, 3)
 
 
@@ -266,12 +266,12 @@ async def test_wk06_the_wake_day_is_the_utc_day(
     day = date(2026, 11, 10)
     case = await _waiting_case(app_engine, tenant_id, user_id, "the day", day)
 
-    late_evening = datetime(2026, 11, 9, 23, 30, tzinfo=timezone.utc)
+    late_evening = datetime(2026, 11, 9, 23, 30, tzinfo=UTC)
     before = await run_case_wake_tick(superuser_engine, now=late_evening)
     assert before.cases_lifted == 0
     assert (await _state(app_engine, tenant_id, case.id)).state == "waiting"
 
-    just_after_midnight = datetime(2026, 11, 10, 0, 30, tzinfo=timezone.utc)
+    just_after_midnight = datetime(2026, 11, 10, 0, 30, tzinfo=UTC)
     after = await run_case_wake_tick(superuser_engine, now=just_after_midnight)
     assert after.cases_lifted == 1
     await _assert_lifted_by_date(app_engine, tenant_id, case, now=just_after_midnight)

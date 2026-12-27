@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -194,7 +194,7 @@ class FeedItem:
                 "FeedItem.from_components: naive datetime for %s — assuming UTC.",
                 url,
             )
-            published_at = published_at.replace(tzinfo=timezone.utc)
+            published_at = published_at.replace(tzinfo=UTC)
         return cls(
             url=url,
             title=title,

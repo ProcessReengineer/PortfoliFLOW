@@ -35,7 +35,7 @@ import logging
 import os
 import sys
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID
 
 import typer
@@ -74,13 +74,13 @@ from services.password_hashing import hash_password
 from services.saa import SAAService, install_seeds_for_tenant
 from services.super_admin import create_super_admin_idempotent
 from services.tenant_defaults import (
-    install_unclassified_asset_class,
     install_default_asset_classes,
-    install_unclassified_sector,
     install_default_regions,
-    install_market_data_system_actor,
-    install_market_data_schedule,
     install_irene_schedule,
+    install_market_data_schedule,
+    install_market_data_system_actor,
+    install_unclassified_asset_class,
+    install_unclassified_sector,
 )
 from services.watch_desk.seeding import install_default_watchpoints_for_tenant
 
@@ -498,7 +498,7 @@ async def _run_market_data_seed_installation(engine: AsyncEngine, sentinel_user_
         await install_market_data_system_actor(UserRepository(session))
         await install_market_data_schedule(
             MarketDataScheduleRepository(session),
-            now=datetime.now(timezone.utc),
+            now=datetime.now(UTC),
         )
 
 
@@ -514,7 +514,7 @@ async def _run_irene_schedule_seed_installation(
     async with tenant_context(engine, SENTINEL_TENANT_ID, user_id=sentinel_user_id) as session:
         await install_irene_schedule(
             IreneScheduleRepository(session),
-            now=datetime.now(timezone.utc),
+            now=datetime.now(UTC),
         )
 
 

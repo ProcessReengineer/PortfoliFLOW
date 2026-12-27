@@ -31,7 +31,7 @@ The claims that carry weight here:
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
 
@@ -74,7 +74,7 @@ _INSTRUMENT_NAME = "World Equity ETF"
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _days_ago(days: int) -> date:

@@ -25,7 +25,7 @@ round-trip through Postgres is covered by the surface tests in
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -34,8 +34,8 @@ from uuid import UUID, uuid4
 import pytest
 
 from services import telegram_pairing
-from services.ai_service_core import AIServiceCore, StreamEvent
 from services.ai_models import Message, MessageRole
+from services.ai_service_core import AIServiceCore, StreamEvent
 from services.investments.credential_resolver import ProviderCredential
 
 _BOT_ENV_VARS = (
@@ -267,7 +267,7 @@ def test_a_code_is_normalised_on_redeem() -> None:
 
 def test_an_expired_code_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     issued = telegram_pairing.issue_code(_TENANT_A, _USER_A)
-    later = datetime.now(timezone.utc) + telegram_pairing.CODE_TTL + timedelta(seconds=1)
+    later = datetime.now(UTC) + telegram_pairing.CODE_TTL + timedelta(seconds=1)
     monkeypatch.setattr(telegram_pairing, "_now", lambda: later)
 
     assert telegram_pairing.redeem_code(issued.code, tenant_id=_TENANT_A) is None
@@ -327,7 +327,7 @@ def test_the_throttle_window_slides(monkeypatch: pytest.MonkeyPatch) -> None:
         telegram_pairing.note_attempt(_CHAT_ID)
     assert telegram_pairing.note_attempt(_CHAT_ID) is False
 
-    later = datetime.now(timezone.utc) + telegram_pairing.THROTTLE_WINDOW + timedelta(seconds=1)
+    later = datetime.now(UTC) + telegram_pairing.THROTTLE_WINDOW + timedelta(seconds=1)
     monkeypatch.setattr(telegram_pairing, "_now", lambda: later)
 
     assert telegram_pairing.note_attempt(_CHAT_ID) is True

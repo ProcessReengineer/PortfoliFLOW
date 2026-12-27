@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from markupsafe import Markup
 
-from web.icons import ICONS, _VENDOR_DIR, _inner, pf_icon
+from web.icons import _VENDOR_DIR, ICONS, _inner, pf_icon
 from web.main import create_app
 from web.settings import WebSettings
 

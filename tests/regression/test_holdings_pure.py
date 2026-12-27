@@ -24,7 +24,7 @@ This test machine-enforces two properties:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from uuid import UUID
@@ -81,21 +81,21 @@ def test_derivation_is_input_order_independent() -> None:
         "opening",
         date(2025, 1, 1),
         Decimal("100"),
-        datetime(2026, 1, 1, 8, tzinfo=timezone.utc),
+        datetime(2026, 1, 1, 8, tzinfo=UTC),
         UUID(int=1),
     )
     b = _Txn(
         "buy",
         date(2025, 3, 1),
         Decimal("50"),
-        datetime(2026, 1, 1, 9, tzinfo=timezone.utc),
+        datetime(2026, 1, 1, 9, tzinfo=UTC),
         UUID(int=2),
     )
     c = _Txn(
         "sell",
         date(2025, 6, 1),
         Decimal("-30"),
-        datetime(2026, 1, 1, 10, tzinfo=timezone.utc),
+        datetime(2026, 1, 1, 10, tzinfo=UTC),
         UUID(int=3),
     )
     assert derive_holdings([c, b, a]) == derive_holdings([a, b, c])

@@ -99,12 +99,11 @@ from web.routes.charts import router as charts_router
 from web.routes.chat import router as chat_router
 from web.routes.cmd_search import router as cmd_search_router
 from web.routes.data_import import router as data_import_router
-from web.routes.watch_desk import router as watch_desk_router
-from web.routes.market_data import router as market_data_router
 from web.routes.health import router as health_router
 from web.routes.investments import router as investments_router
 from web.routes.limits import router as limits_router
 from web.routes.login import router as login_router
+from web.routes.market_data import router as market_data_router
 from web.routes.overview import router as overview_router
 from web.routes.planning_desk import router as planning_desk_router
 from web.routes.portfolio_analysis import router as portfolio_analysis_router
@@ -119,6 +118,7 @@ from web.routes.statistics import router as statistics_router
 from web.routes.super_admin import router as super_admin_router
 from web.routes.tenant_users import router as tenant_users_router
 from web.routes.transactions import router as transactions_router
+from web.routes.watch_desk import router as watch_desk_router
 from web.settings import WebSettings, get_web_settings
 from web.shell import (
     all_areas,

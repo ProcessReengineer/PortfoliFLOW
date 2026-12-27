@@ -70,7 +70,7 @@ import json
 import logging
 import re
 from collections.abc import Callable, Iterable, Sequence
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID
 
@@ -178,7 +178,7 @@ def _envelope(source: str, body: str) -> str:
     return json.dumps(
         {
             "source": _SOURCE_PREFIX + source,
-            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "fetched_at": datetime.now(UTC).isoformat(),
             "body": body,
         }
     )
@@ -327,7 +327,7 @@ def _reading_line(
         _one_line(reading.fund_name_read),
         _one_line(reading.period_label),
         f"document date {reading.document_date.isoformat()}" if reading.document_date else "",
-        f"read {reading.read_at.astimezone(timezone.utc).date().isoformat()}",
+        f"read {reading.read_at.astimezone(UTC).date().isoformat()}",
         _assignment(reading, investments),
         _found_count(reading),
         f"file {_one_line(reading.filename)}",
@@ -489,7 +489,7 @@ def _reading_body(
     else:
         lines.append("Unassigned")
 
-    read_on = reading.read_at.astimezone(timezone.utc).date().isoformat()
+    read_on = reading.read_at.astimezone(UTC).date().isoformat()
     origin = _ORIGIN_LINES.get(reading.origin, "")
     lines.append(" · ".join(part for part in (f"Read {read_on} by {reader}", origin) if part))
     lines.append(_NOT_CHECKED_MSG)

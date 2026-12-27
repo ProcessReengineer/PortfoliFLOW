@@ -48,7 +48,6 @@ from core.repositories import (
 )
 from services.investments import InvestmentService
 
-
 _TODAY = date(2026, 9, 7)
 _OPENING = date(2026, 1, 2)
 

@@ -39,7 +39,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
 
-
 _AREA_LABELS: tuple[str, ...] = (
     "Front Office",
     "Back Office",

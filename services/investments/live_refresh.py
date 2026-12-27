@@ -63,7 +63,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -258,7 +258,7 @@ def _kinds_for_run(now: datetime, last_run_at: datetime | None) -> tuple[SeriesK
     """
     if last_run_at is None:
         return _INGESTABLE_KINDS
-    if last_run_at.astimezone(timezone.utc).date() < now.astimezone(timezone.utc).date():
+    if last_run_at.astimezone(UTC).date() < now.astimezone(UTC).date():
         return _INGESTABLE_KINDS
     return _PRICE_KINDS
 

@@ -17,11 +17,13 @@ the new generation in one transaction.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date as _date, datetime
+from datetime import date as _date
+from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import delete as sa_delete, select, text
+from sqlalchemy import delete as sa_delete
+from sqlalchemy import select, text
 
 from core.models.benchmark_observation import BenchmarkObservation
 from core.repositories.base import BaseRepository

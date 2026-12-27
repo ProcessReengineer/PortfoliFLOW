@@ -78,7 +78,6 @@ from services.voice import (
     VoiceTranscriptionError,
 )
 
-
 _BOT_ENV_VARS = (
     "TELEGRAM_BOT_ENABLED",
     "TELEGRAM_BOT_TOKEN",

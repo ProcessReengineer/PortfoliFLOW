@@ -28,7 +28,7 @@ import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 from fastapi import FastAPI
@@ -181,7 +181,7 @@ async def test_health_reports_the_internal_scheduler_before_its_first_tick() -> 
 @pytest.mark.asyncio
 async def test_health_reports_the_timestamp_of_the_last_completed_tick() -> None:
     """Once a tick completes, its instant is what the endpoint publishes."""
-    ticked_at = datetime(2026, 8, 11, 9, 14, 0, tzinfo=timezone.utc)
+    ticked_at = datetime(2026, 8, 11, 9, 14, 0, tzinfo=UTC)
 
     async with _running_app(
         database_url=os.getenv("DATABASE_URL"),
@@ -201,7 +201,7 @@ async def test_health_reports_failing_ticks_while_status_stays_ok() -> None:
     This is how a database that went away after start shows without a
     query: the hosted monitor reads ``consecutive_failures``.
     """
-    failed_at = datetime(2026, 12, 23, 9, 0, 0, tzinfo=timezone.utc)
+    failed_at = datetime(2026, 12, 23, 9, 0, 0, tzinfo=UTC)
 
     async with _running_app(
         database_url=os.getenv("DATABASE_URL"),

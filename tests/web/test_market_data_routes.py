@@ -34,7 +34,7 @@ The last three tests cover both halves.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
@@ -197,7 +197,7 @@ async def _seed_schedule(
                 "t": str(SENTINEL_TENANT_ID),
                 "tz": timezone_name,
                 "enabled": enabled,
-                "next_due": next_due_at or datetime.now(timezone.utc),
+                "next_due": next_due_at or datetime.now(UTC),
                 "last_run": last_run_at,
             },
         )
@@ -287,7 +287,7 @@ async def test_refresh_now_sets_due_now_when_enabled(
         },
     )
     before = await _read_schedule(superuser_engine)
-    assert before is not None and before[1] > datetime.now(timezone.utc)
+    assert before is not None and before[1] > datetime.now(UTC)
 
     resp = await web_client.post("/api/market-data/refresh-now", data={"csrf_token": csrf})
     assert resp.status_code == 200, resp.text
@@ -296,7 +296,7 @@ async def test_refresh_now_sets_due_now_when_enabled(
     after = await _read_schedule(superuser_engine)
     assert after is not None
     # next_due_at was pulled back to ~now (<= now), so the next tick claims it.
-    assert after[1] <= datetime.now(timezone.utc)
+    assert after[1] <= datetime.now(UTC)
 
 
 async def test_refresh_now_disabled_does_not_move_cursor(
@@ -393,7 +393,7 @@ async def test_refresh_now_member_gets_403(
     await _seed_schedule(
         superuser_engine,
         enabled=True,
-        next_due_at=datetime.now(timezone.utc) + timedelta(days=1),
+        next_due_at=datetime.now(UTC) + timedelta(days=1),
     )
     await _login(web_client, member_email, password)
     csrf = await _session_csrf(web_client, superuser_engine)
@@ -496,7 +496,7 @@ async def test_admin_poll_pending_returns_204(
 ) -> None:
     """No run yet: 204, which HTMX does not swap, so the panel stands."""
     await _login(web_client, "md-owner@example.com", "correct-horse-battery-staple")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     await _seed_schedule(superuser_engine, enabled=True, last_run_at=None)
 
     resp = await web_client.get(_poll_url(now - timedelta(seconds=30)))
@@ -514,7 +514,7 @@ async def test_admin_poll_is_204_when_the_last_run_predates_the_enqueue(
     its first tick and report a stale run as this click's result.
     """
     await _login(web_client, "md-owner@example.com", "correct-horse-battery-staple")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     since = now - timedelta(seconds=30)
     await _seed_schedule(
         superuser_engine,
@@ -539,7 +539,7 @@ async def test_admin_poll_landed_returns_286_with_panel(
     removes the poller along with the markup it sat in.
     """
     await _login(web_client, "md-owner@example.com", "correct-horse-battery-staple")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     since = now - timedelta(seconds=30)
     await _seed_schedule(
         superuser_engine,
@@ -592,7 +592,7 @@ async def test_admin_poll_stops_without_a_schedule_row(web_client: AsyncClient) 
     """No row for a run to stamp — nothing can ever land."""
     await _login(web_client, "md-owner@example.com", "correct-horse-battery-staple")
 
-    resp = await web_client.get(_poll_url(datetime.now(timezone.utc)))
+    resp = await web_client.get(_poll_url(datetime.now(UTC)))
 
     assert resp.status_code == 286
     assert resp.text == ""
@@ -608,7 +608,7 @@ async def test_admin_poll_stops_past_horizon(
     not the pending branch generally: nine minutes still gets a 204.
     """
     await _login(web_client, "md-owner@example.com", "correct-horse-battery-staple")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     await _seed_schedule(superuser_engine, enabled=True)
 
     inside = await web_client.get(_poll_url(now - timedelta(minutes=9)))
@@ -784,7 +784,7 @@ async def test_the_status_stamps_render_in_the_schedules_own_timezone(
         superuser_engine,
         enabled=True,
         timezone_name="Europe/Berlin",
-        last_run_at=datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc),
+        last_run_at=datetime(2026, 1, 15, 12, 0, tzinfo=UTC),
     )
     await _login(web_client, "md-owner@example.com", "correct-horse-battery-staple")
 
@@ -810,7 +810,7 @@ async def test_an_unknown_schedule_timezone_stamps_utc_and_warns(
         superuser_engine,
         enabled=True,
         timezone_name="Mars/Olympus",
-        last_run_at=datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc),
+        last_run_at=datetime(2026, 1, 15, 12, 0, tzinfo=UTC),
     )
     await _login(web_client, "md-owner@example.com", "correct-horse-battery-staple")
 

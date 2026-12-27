@@ -26,7 +26,6 @@ from core.repositories import (
     tenant_context,
 )
 
-
 # ---------------------------------------------------------------------------
 # IS-01: audit_log captures SAA-configuration INSERT with tenant + user
 # ---------------------------------------------------------------------------

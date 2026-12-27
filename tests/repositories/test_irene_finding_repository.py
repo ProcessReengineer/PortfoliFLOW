@@ -35,7 +35,7 @@ Coverage
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -45,7 +45,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from core.exceptions import IreneResolutionInvalid
 from core.repositories import tenant_context
 from core.repositories.irene_finding_repository import IreneFindingRepository
-
 
 # ---------------------------------------------------------------------------
 # IF-01: append roundtrip + feed ordering
@@ -100,7 +99,7 @@ async def test_if02_resolve_preserves_history(app_engine: AsyncEngine, seed_tena
     tenant_id = await seed_tenant("IF-02")
     payload = {"trigger": "coverage_breach", "options": ["rebalance"]}
     resolver = uuid4()
-    resolved_at = datetime(2026, 7, 3, 9, 30, tzinfo=timezone.utc)
+    resolved_at = datetime(2026, 7, 3, 9, 30, tzinfo=UTC)
 
     async with tenant_context(app_engine, tenant_id) as session:
         repo = IreneFindingRepository(session)
@@ -172,7 +171,7 @@ async def test_if03_resolve_rejects_invalid_resolution(
                 finding_id=created.id,
                 resolution="bogus",
                 resolved_by=None,
-                resolved_at=datetime(2026, 7, 3, 9, 30, tzinfo=timezone.utc),
+                resolved_at=datetime(2026, 7, 3, 9, 30, tzinfo=UTC),
             )
 
 
@@ -187,7 +186,7 @@ async def test_if03b_opened_case_is_the_fifth_valid_resolution(
     """
     tenant_id = await seed_tenant("IF-03b")
     resolver = uuid4()
-    resolved_at = datetime(2026, 7, 21, 10, 0, tzinfo=timezone.utc)
+    resolved_at = datetime(2026, 7, 21, 10, 0, tzinfo=UTC)
 
     async with tenant_context(app_engine, tenant_id) as session:
         repo = IreneFindingRepository(session)
@@ -279,7 +278,7 @@ async def test_if05_count_since_is_inclusive_and_counts_resolved(
             finding_id=third.id,
             resolution="acted",
             resolved_by=None,
-            resolved_at=datetime.now(timezone.utc),
+            resolved_at=datetime.now(UTC),
         )
 
     async with tenant_context(app_engine, tenant_id) as session:
@@ -378,7 +377,7 @@ async def test_if07_count_open_by_family(app_engine: AsyncEngine, seed_tenant) -
             finding_id=resolved.id,
             resolution="acted",
             resolved_by=None,
-            resolved_at=datetime(2026, 10, 6, 9, 0, tzinfo=timezone.utc),
+            resolved_at=datetime(2026, 10, 6, 9, 0, tzinfo=UTC),
         )
 
     # Tenant B's open findings must not reach tenant A's counts.
@@ -414,7 +413,7 @@ async def test_if08_list_resolved_before_pages_by_event_instant(
     """Newest event first, open rows absent, exclusive ``before``, inclusive ``start``,
     the cap, the family prefix, and ``created_at`` as the fallback instant."""
     tenant_id = await seed_tenant("IF-08")
-    base = datetime(2026, 10, 1, 8, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 10, 1, 8, 0, tzinfo=UTC)
     day = timedelta(days=1)
 
     async with tenant_context(app_engine, tenant_id) as session:

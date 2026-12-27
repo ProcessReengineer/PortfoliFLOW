@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -52,7 +52,6 @@ from services.tools.investment_tools import (
     list_investments,
 )
 from tests._db_fixtures import DATABASE_URL
-
 
 # ---------------------------------------------------------------------------
 # Shared: context teardown so a turn's context never leaks into the next test
@@ -212,7 +211,7 @@ async def seeded(
         # Alpha: one capital call (negative) + one distribution (positive).
         await cf_repo.create(
             investment_id=alpha.id,
-            flow_timestamp=datetime(2021, 3, 15, 12, 0, tzinfo=timezone.utc),
+            flow_timestamp=datetime(2021, 3, 15, 12, 0, tzinfo=UTC),
             flow_type="capital_call",
             flow_kind="actual",
             amount=Decimal("-2000000"),
@@ -222,7 +221,7 @@ async def seeded(
         )
         await cf_repo.create(
             investment_id=alpha.id,
-            flow_timestamp=datetime(2023, 6, 30, 12, 0, tzinfo=timezone.utc),
+            flow_timestamp=datetime(2023, 6, 30, 12, 0, tzinfo=UTC),
             flow_type="distribution",
             flow_kind="actual",
             amount=Decimal("1500000"),

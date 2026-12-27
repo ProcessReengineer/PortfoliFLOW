@@ -31,7 +31,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import fields
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
@@ -82,7 +82,7 @@ _LINE = "Equities at 25.0 % of the 30.0 % ceiling (OK)."
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 async def _book(app_engine: AsyncEngine, superuser_engine: AsyncEngine, seed_tenant, name: str):

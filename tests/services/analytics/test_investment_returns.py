@@ -12,7 +12,7 @@ analytics functions produce identical results to within 1e-9.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 import numpy as np
 import pandas as pd
@@ -29,7 +29,7 @@ from services.analytics.investment_returns import (
 
 
 def _ts(year: int, month: int, day: int) -> datetime:
-    return datetime(year, month, day, 12, 0, tzinfo=timezone.utc)
+    return datetime(year, month, day, 12, 0, tzinfo=UTC)
 
 
 def _make_actual_cashflows(rows: list[tuple[datetime, str, float]]) -> pd.DataFrame:
@@ -146,7 +146,7 @@ def test_cashflow_adjusted_recovers_known_market_return() -> None:
     cashflows = _make_actual_cashflows(
         [
             (
-                datetime(d.year, d.month, d.day, 12, 0, tzinfo=timezone.utc),
+                datetime(d.year, d.month, d.day, 12, 0, tzinfo=UTC),
                 "capital_call" if amount < 0 else "distribution",
                 amount,
             )

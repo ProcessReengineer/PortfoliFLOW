@@ -11,7 +11,7 @@ path and the scope repository.
 from __future__ import annotations
 
 import dataclasses
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -47,7 +47,7 @@ from services.watch_desk.presets import (
 )
 from tests.services.irene._book_fixtures import seed_user
 
-_T0 = datetime(2026, 9, 1, 9, 0, tzinfo=timezone.utc)
+_T0 = datetime(2026, 9, 1, 9, 0, tzinfo=UTC)
 _T1 = _T0 + timedelta(days=7)
 
 

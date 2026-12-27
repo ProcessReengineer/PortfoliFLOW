@@ -49,7 +49,7 @@ import html
 import json
 import re
 from contextlib import AsyncExitStack
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -94,7 +94,6 @@ from web.routes.cases import _day as cases_day
 from web.routes.reading_desk import document_type_labels, project_findings
 from web.settings import WebSettings
 
-
 _PASSWORD = "correct-horse-battery-staple"
 #: role -> (email, display name)
 _USERS: dict[str, tuple[str, str]] = {
@@ -103,7 +102,7 @@ _USERS: dict[str, tuple[str, str]] = {
     "auditor": ("auditor@rd.example", "Audrey Auditor"),
 }
 
-_T0 = datetime(2026, 11, 20, 9, 15, tzinfo=timezone.utc)
+_T0 = datetime(2026, 11, 20, 9, 15, tzinfo=UTC)
 _SCRIPT = "<script>alert(1)</script>"
 _SCRIPT_ESCAPED = "&lt;script&gt;alert(1)&lt;/script&gt;"
 
@@ -646,7 +645,7 @@ async def test_library_removed_readings(
         member,
         draft.id,
         "Draft superseded by R-0001.",
-        datetime(2026, 11, 22, 8, 0, tzinfo=timezone.utc),
+        datetime(2026, 11, 22, 8, 0, tzinfo=UTC),
     )
     await _create(
         engine,
@@ -660,7 +659,7 @@ async def test_library_removed_readings(
         owner,
         years=7,
         today=date(2026, 11, 20),
-        now=datetime(2026, 11, 23, 8, 0, tzinfo=timezone.utc),
+        now=datetime(2026, 11, 23, 8, 0, tzinfo=UTC),
     )
 
     assert _rows(await _library(client)) == ["R-0001"]
@@ -839,7 +838,7 @@ async def _seed_full_reading(engine: AsyncEngine, owner: UUID) -> None:
         engine,
         owner,
         full.id,
-        datetime(2026, 11, 21, 10, 0, tzinfo=timezone.utc),
+        datetime(2026, 11, 21, 10, 0, tzinfo=UTC),
         investment_id=fund,
     )
     await _create(
@@ -1106,9 +1105,7 @@ async def test_removed_reading(web_client_factory: Any, seeded_users: dict[str, 
         manager_name_read="Shadow Partners",
         now=_T0,
     )
-    await _remove(
-        engine, member, draft.id, "Draft superseded.", datetime(2026, 11, 22, tzinfo=timezone.utc)
-    )
+    await _remove(engine, member, draft.id, "Draft superseded.", datetime(2026, 11, 22, tzinfo=UTC))
     await _create(
         engine, owner, filename="old.pdf", document_date=date(2015, 6, 30), page_count=1, now=_T0
     )
@@ -1117,7 +1114,7 @@ async def test_removed_reading(web_client_factory: Any, seeded_users: dict[str, 
         owner,
         years=7,
         today=date(2026, 11, 20),
-        now=datetime(2026, 11, 23, 8, 0, tzinfo=timezone.utc),
+        now=datetime(2026, 11, 23, 8, 0, tzinfo=UTC),
     )
 
     response = await client.get("/api/reading-desk/readings/1")
@@ -1171,7 +1168,7 @@ async def test_one_year_retention_reads_singular(
         owner,
         years=1,
         today=date(2026, 11, 20),
-        now=datetime(2026, 11, 23, 8, 0, tzinfo=timezone.utc),
+        now=datetime(2026, 11, 23, 8, 0, tzinfo=UTC),
     )
 
     row = _row_html(await _library(client, removed="1"), "R-0001")
@@ -1280,7 +1277,7 @@ async def _page_token(client: AsyncClient) -> str:
 
 def _today() -> str:
     """The day a write made now is stamped with, in UTC."""
-    return datetime.now(timezone.utc).date().isoformat()
+    return datetime.now(UTC).date().isoformat()
 
 
 async def _post(
@@ -1887,7 +1884,7 @@ def _assert_retention_tab(body: str) -> None:
 
 
 def _today_utc() -> date:
-    return datetime.now(timezone.utc).date()
+    return datetime.now(UTC).date()
 
 
 def _cutoff(years: int, today: date | None = None) -> date:
@@ -1900,7 +1897,7 @@ def _cutoff(years: int, today: date | None = None) -> date:
 
 
 def _noon(day: date) -> datetime:
-    return datetime(day.year, day.month, day.day, 12, 0, tzinfo=timezone.utc)
+    return datetime(day.year, day.month, day.day, 12, 0, tzinfo=UTC)
 
 
 async def _seed_retention(engine: AsyncEngine, owner: UUID, member: UUID) -> None:
@@ -2116,7 +2113,7 @@ async def test_retention_run(web_client_factory: Any, seeded_users: dict[str, UU
     assert run.reading_count == 2 and run.years == 7 and run.cutoff.isoformat() == cutoff
     rows = _RUN_ROW.findall(body)
     assert rows == [
-        f"<td>{run.run_at.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}</td>"
+        f"<td>{run.run_at.astimezone(UTC).strftime('%Y-%m-%d %H:%M UTC')}</td>"
         f"<td>Olivia Owner</td><td>Older than 7 years</td><td>{cutoff}</td>"
         '<td class="pf-num">2</td>'
     ]
@@ -2131,7 +2128,7 @@ async def test_retention_run(web_client_factory: Any, seeded_users: dict[str, UU
         assert reading.search_text is None
     assert after[2:] == before[2:]
 
-    run_day = run.run_at.astimezone(timezone.utc).date().isoformat()
+    run_day = run.run_at.astimezone(UTC).date().isoformat()
     removed_page = (await client.get("/api/reading-desk/readings/1")).text
     assert (
         f"Retention run of {run_day} — documents older than 7 years (before {cutoff})"
@@ -2140,7 +2137,7 @@ async def test_retention_run(web_client_factory: Any, seeded_users: dict[str, UU
     states = dict((label, state) for state, label in _ROW.findall(library))
     assert states["R-0001"] == "removed" and states["R-0002"] == "removed"
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     await _purge(engine, owner, years=1, today=now.date(), now=now)
     runs = _RUN_ROW.findall((await _retention(client)).text)
     assert len(runs) == 2
@@ -2628,7 +2625,7 @@ async def test_investment_page_orders_by_document_date(
     [fund] = await _investments(engine, owner, "Fund X")
     for document_date, now in (
         (date(2026, 3, 31), _T0),
-        (None, datetime(2026, 7, 1, 10, 0, tzinfo=timezone.utc)),
+        (None, datetime(2026, 7, 1, 10, 0, tzinfo=UTC)),
         (date(2026, 9, 30), _T0),
         (date(2026, 9, 30), _T0),
     ):
@@ -2726,7 +2723,7 @@ _UNDO_VALS = re.compile(r"""data-pf-rd="keep-undo"[^>]*hx-vals='([^']*)'""", re.
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _keep_findings() -> list[dict[str, Any]]:
@@ -2838,7 +2835,7 @@ def _badge(case: CaseDTO) -> str:
 
 
 def _hh_mm(moment: datetime) -> str:
-    return f"{moment.astimezone(timezone.utc):%H:%M}"
+    return f"{moment.astimezone(UTC):%H:%M}"
 
 
 def _kept_line(body: str) -> str:

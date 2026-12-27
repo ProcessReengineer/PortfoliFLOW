@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import base64
 import json
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Final
 
@@ -55,7 +55,7 @@ from services.provider_channel.schemas import (
 )
 from services.provider_channel.sealed_box import open_sealed
 
-_EXPORTED_AT: Final[datetime] = datetime(2026, 9, 16, 9, 30, tzinfo=timezone.utc)
+_EXPORTED_AT: Final[datetime] = datetime(2026, 9, 16, 9, 30, tzinfo=UTC)
 
 #: The envelope is entitled to restate exactly these: without them a returning
 #: confirmation matches nothing, and none of them says what is being traded.

@@ -47,7 +47,6 @@ import re
 # Figure class directly — never pyplot — and never instantiates an interactive canvas.
 # FigureCanvasAgg is attached explicitly so fig.savefig() always uses the Agg
 # renderer regardless of the global rcParams backend.
-
 import numpy as np
 import pandas as pd
 from matplotlib.backends.backend_agg import FigureCanvasAgg

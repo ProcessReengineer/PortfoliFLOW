@@ -43,7 +43,7 @@ recording adapter (which kinds a run *requests*, as opposed to what lands):
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from uuid import UUID
@@ -81,7 +81,7 @@ from services.market_data.provider import UnsupportedCapabilityError
 
 # A fixed "now" so the fetch windows are deterministic. The fixture dates
 # below sit a few days before it, comfortably inside the 30-day fallback.
-_NOW = datetime(2026, 7, 7, 12, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 7, 7, 12, 0, tzinfo=UTC)
 _NAV_DATE = "2026-07-01"
 _DIV_DATE = "2026-07-02"
 _DIST_DATE = "2026-07-03"
@@ -313,7 +313,7 @@ async def test_window_lower_bound_derives_from_last_run_at(
     # last_run_at is AFTER the fixture's points, so the window
     # [last_run_at.date(), today] excludes them — nothing is fetched, so
     # nothing is ingested or materialised.
-    last_run = datetime(2026, 7, 5, 12, 0, tzinfo=timezone.utc)
+    last_run = datetime(2026, 7, 5, 12, 0, tzinfo=UTC)
     async with tenant_context(app_engine, tenant_id, user_id=actor_id) as session:
         report = await refresh_tenant_live_data(
             session, now=_NOW, last_run_at=last_run, forced_provider="synthetic"
@@ -611,7 +611,7 @@ async def test_first_run_after_midnight_utc_requests_all_kinds_again(
             session, now=_NOW, last_run_at=last_run, forced_provider=None
         )
 
-    assert last_run == datetime(2026, 7, 6, 23, 50, tzinfo=timezone.utc)
+    assert last_run == datetime(2026, 7, 6, 23, 50, tzinfo=UTC)
     assert SeriesKind.DIVIDEND in recorder.kinds
     assert recorder.kinds == _kinds_routed_to_yahoo_for_ticker()
     assert report.considered == 1

@@ -37,8 +37,8 @@ Qt-free and holds no DB access.
 from __future__ import annotations
 
 import logging
-from typing import Any, Protocol, runtime_checkable
 from collections.abc import Callable, Sequence
+from typing import Any, Protocol, runtime_checkable
 
 logger = logging.getLogger(__name__)
 

@@ -154,7 +154,7 @@ import subprocess
 import sys
 import time
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
@@ -2032,7 +2032,7 @@ def write_manifest(
         skipped: Every route deliberately not visited.
     """
     manifest = {
-        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "git_head": git_head(),
         "base_url": base_url,
         "admin_base_url": admin_base_url,
@@ -2159,7 +2159,7 @@ def write_index(
     lines: list[str] = [
         "# Screenshot atlas",
         "",
-        f"- Generated: {datetime.now(timezone.utc).isoformat(timespec='seconds')}",
+        f"- Generated: {datetime.now(UTC).isoformat(timespec='seconds')}",
         f"- Commit: `{git_head() or 'unknown'}`",
         f"- Base URL: `{base_url}`",
         f"- Viewport: {viewport[0]}x{viewport[1]}, dark",

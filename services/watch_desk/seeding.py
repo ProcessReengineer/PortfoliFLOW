@@ -50,7 +50,7 @@ called a default installer.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -195,7 +195,7 @@ async def install_default_watchpoints_for_tenant(
             InvestmentRepository(session),
             InvestmentIdentifierRepository(session),
             functional_currency=functional_currency or "",
-            now=datetime.now(timezone.utc),
+            now=datetime.now(UTC),
             seed_price_watchpoints=seeds_price_watchpoints(tenant_id),
         )
 

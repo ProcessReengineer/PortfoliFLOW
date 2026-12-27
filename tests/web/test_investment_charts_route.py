@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -157,7 +157,7 @@ async def _seed_investment_with_data(
             cf = InvestmentCashflowRepository(session)
             await cf.create(
                 investment_id=inv.id,
-                flow_timestamp=datetime(2024, 1, 31, 12, 0, tzinfo=timezone.utc),
+                flow_timestamp=datetime(2024, 1, 31, 12, 0, tzinfo=UTC),
                 flow_type="capital_call",
                 flow_kind="actual",
                 amount=Decimal("-100"),
@@ -167,7 +167,7 @@ async def _seed_investment_with_data(
             )
             await cf.create(
                 investment_id=inv.id,
-                flow_timestamp=datetime(2025, 6, 30, 12, 0, tzinfo=timezone.utc),
+                flow_timestamp=datetime(2025, 6, 30, 12, 0, tzinfo=UTC),
                 flow_type="distribution",
                 flow_kind="actual",
                 amount=Decimal("30"),
@@ -332,7 +332,7 @@ async def _seed_archetype_investment(
             cf = InvestmentCashflowRepository(session)
             await cf.create(
                 investment_id=inv.id,
-                flow_timestamp=datetime(2025, 1, 31, 12, 0, tzinfo=timezone.utc),
+                flow_timestamp=datetime(2025, 1, 31, 12, 0, tzinfo=UTC),
                 flow_type="capital_call",
                 flow_kind="actual",
                 amount=Decimal("-100"),
@@ -342,7 +342,7 @@ async def _seed_archetype_investment(
             )
             await cf.create(
                 investment_id=inv.id,
-                flow_timestamp=datetime(2025, 4, 15, 12, 0, tzinfo=timezone.utc),
+                flow_timestamp=datetime(2025, 4, 15, 12, 0, tzinfo=UTC),
                 flow_type="dividend",
                 flow_kind="actual",
                 amount=Decimal("3"),

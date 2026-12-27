@@ -31,7 +31,6 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-
 # Tables created by tooling that are NOT subject to RLS by design.
 # Alembic's bookkeeping has no tenant axis at all; ``countries`` is a
 # global ISO 3166-1 alpha-2 stammtabelle (every tenant reads the same

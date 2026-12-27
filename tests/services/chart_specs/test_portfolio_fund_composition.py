@@ -18,7 +18,6 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-
 from services.analytics.portfolio_aggregation import (
     ConcentrationStats,
     FundCompositionBreakdown,
@@ -26,7 +25,6 @@ from services.analytics.portfolio_aggregation import (
 )
 from services.chart_specs import build_fund_composition_spec
 from services.chart_specs.base import get_chart_theme
-
 
 # ---------------------------------------------------------------------------
 # Sample inputs

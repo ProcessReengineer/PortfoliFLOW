@@ -27,7 +27,7 @@ import html
 import json
 import re
 from collections.abc import Sequence
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from urllib.parse import quote, unquote
 from uuid import UUID, uuid4
@@ -57,7 +57,6 @@ from services.password_hashing import hash_password
 from services.web_research.allowlist import _KNOWN_TAGS
 from tests._db_fixtures import DATABASE_URL
 from tests.web.conftest import wd, wd_attr, wd_block, wd_blocks, wd_count, wd_text
-
 
 _OTHER_TENANT_ID = UUID("11111111-1111-1111-1111-111111111111")
 
@@ -150,7 +149,7 @@ async def _seed_finding(
     finding_id: UUID | None = None,
 ) -> UUID:
     fid = finding_id or uuid4()
-    created = created_at or datetime.now(timezone.utc)
+    created = created_at or datetime.now(UTC)
     async with engine.begin() as conn:
         await conn.execute(
             text(
@@ -365,7 +364,7 @@ async def test_tiles_last_beat_counts_all_findings_since_beat(
 ) -> None:
     """The Findings title counts the open findings; the clock reads the check."""
     _id, email, password = seeded_user
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     beat_at = now - timedelta(hours=3)
 
     # Predates the beat — must NOT be counted.
@@ -429,7 +428,7 @@ async def test_tiles_next_beat_reflects_schedule(
     # Relative to the run, and in the future: a due-or-overdue schedule
     # renders "due now" instead of a stamp, which is the state the
     # request-analysis test below pins.
-    due = datetime.now(timezone.utc) + timedelta(days=2)
+    due = datetime.now(UTC) + timedelta(days=2)
     await _seed_schedule(
         superuser_engine,
         next_due_at=due,
@@ -463,7 +462,7 @@ async def test_tiles_next_beat_reads_due_now_when_already_due(
     _id, email, password = seeded_user
     await _seed_schedule(
         superuser_engine,
-        next_due_at=datetime.now(timezone.utc) - timedelta(hours=3),
+        next_due_at=datetime.now(UTC) - timedelta(hours=3),
         enabled=True,
         timezone_name="Europe/Berlin",
     )
@@ -818,7 +817,7 @@ async def test_briefing_feed_order_and_no_raw_badge(
     superuser_engine: AsyncEngine,
 ) -> None:
     _id, email, password = seeded_user
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     # Two critical (same urgency, different recency) + one informational.
     await _seed_finding(
         superuser_engine,
@@ -889,7 +888,7 @@ async def test_possible_moves_is_prose_and_absent_on_informational_card(
     render no moves block at all.
     """
     _id, email, password = seeded_user
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     await _seed_finding(
         superuser_engine,
         subject_key="saa:with_moves",
@@ -1200,17 +1199,17 @@ async def test_request_analysis_enqueues_without_inline_synthesis(
     superuser_engine: AsyncEngine,
 ) -> None:
     _id, email, password = seeded_user
-    future = datetime.now(timezone.utc) + timedelta(days=3)
+    future = datetime.now(UTC) + timedelta(days=3)
     await _seed_schedule(superuser_engine, next_due_at=future)
     await _login(web_client, email, password)
     csrf = await _session_csrf(web_client, superuser_engine)
 
-    before = datetime.now(timezone.utc)
+    before = datetime.now(UTC)
     response = await web_client.post(
         "/api/watch-desk/request-analysis",
         headers={"X-CSRF-Token": csrf},
     )
-    after = datetime.now(timezone.utc)
+    after = datetime.now(UTC)
     assert response.status_code == 200
     # The copy names the scheduler tick, not the next cadence occurrence.
     assert "Queued — the check runs on the next tick" in response.text
@@ -1244,7 +1243,7 @@ async def test_request_analysis_refreshes_the_next_beat_tile(
     pre-enqueue ``next_due_at`` and the action would read as a no-op.
     """
     _id, email, password = seeded_user
-    future = datetime.now(timezone.utc) + timedelta(days=3)
+    future = datetime.now(UTC) + timedelta(days=3)
     await _seed_schedule(superuser_engine, next_due_at=future)
     await _login(web_client, email, password)
     csrf = await _session_csrf(web_client, superuser_engine)
@@ -1273,7 +1272,7 @@ async def test_request_analysis_refreshes_the_next_beat_tile(
             await conn.execute(text("SELECT next_due_at FROM irene_schedule WHERE user_id IS NULL"))
         ).first()
     assert row is not None
-    assert row.next_due_at <= datetime.now(timezone.utc)
+    assert row.next_due_at <= datetime.now(UTC)
 
 
 async def test_request_analysis_without_schedule_sends_no_tile_fragment(
@@ -1332,7 +1331,7 @@ async def test_request_analysis_button_shown_with_schedule(
     _id, email, password = seeded_user
     await _seed_schedule(
         superuser_engine,
-        next_due_at=datetime.now(timezone.utc) + timedelta(days=1),
+        next_due_at=datetime.now(UTC) + timedelta(days=1),
     )
     await _login(web_client, email, password)
     page = await web_client.get("/watch-desk")
@@ -1366,7 +1365,7 @@ async def test_poll_returns_the_refreshed_briefing_when_the_beat_landed(
     both: new findings below, a new "Checked" stamp in the head.
     """
     _id, email, password = seeded_user
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     since = now - timedelta(seconds=30)
     await _seed_schedule(
         superuser_engine,
@@ -1403,7 +1402,7 @@ async def test_poll_is_204_while_the_beat_is_still_pending(
 ) -> None:
     """No beat yet: 204, which HTMX does not swap, so the page stands."""
     _id, email, password = seeded_user
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     await _seed_schedule(superuser_engine, next_due_at=now)
     await _login(web_client, email, password)
 
@@ -1424,7 +1423,7 @@ async def test_poll_is_204_when_the_last_beat_predates_the_enqueue(
     first tick and refresh nothing new — the exact staleness this closes.
     """
     _id, email, password = seeded_user
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     since = now - timedelta(seconds=30)
     await _seed_schedule(
         superuser_engine,
@@ -1464,7 +1463,7 @@ async def test_poll_stops_on_an_unusable_since(
     _id, email, password = seeded_user
     await _seed_schedule(
         superuser_engine,
-        next_due_at=datetime.now(timezone.utc),
+        next_due_at=datetime.now(UTC),
     )
     await _login(web_client, email, password)
 
@@ -1482,7 +1481,7 @@ async def test_poll_stops_without_a_schedule_row(
     _id, email, password = seeded_user
     await _login(web_client, email, password)
 
-    response = await web_client.get(_poll_url(datetime.now(timezone.utc)))
+    response = await web_client.get(_poll_url(datetime.now(UTC)))
 
     assert response.status_code == 286
     assert response.text == ""
@@ -1500,7 +1499,7 @@ async def test_poll_stops_past_the_server_side_horizon(
     not the pending branch generally: nine minutes still gets a 204.
     """
     _id, email, password = seeded_user
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     await _seed_schedule(superuser_engine, next_due_at=now)
     await _login(web_client, email, password)
 
@@ -1529,7 +1528,7 @@ async def test_poll_pending_branch_resolves_no_watchpoints(
     explosive is armed rather than unreachable.
     """
     _id, email, password = seeded_user
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     since = now - timedelta(seconds=30)
     await _seed_schedule(superuser_engine, next_due_at=now)
     await _login(web_client, email, password)
@@ -1570,17 +1569,17 @@ async def test_request_analysis_starts_a_self_terminating_poller(
     _id, email, password = seeded_user
     await _seed_schedule(
         superuser_engine,
-        next_due_at=datetime.now(timezone.utc) + timedelta(days=3),
+        next_due_at=datetime.now(UTC) + timedelta(days=3),
     )
     await _login(web_client, email, password)
     csrf = await _session_csrf(web_client, superuser_engine)
 
-    before = datetime.now(timezone.utc)
+    before = datetime.now(UTC)
     response = await web_client.post(
         "/api/watch-desk/request-analysis",
         headers={"X-CSRF-Token": csrf},
     )
-    after = datetime.now(timezone.utc)
+    after = datetime.now(UTC)
     assert response.status_code == 200
     body = response.text
 
@@ -1639,7 +1638,7 @@ async def test_briefing_page_starts_no_poller_on_load(
     _id, email, password = seeded_user
     await _seed_schedule(
         superuser_engine,
-        next_due_at=datetime.now(timezone.utc) + timedelta(days=1),
+        next_due_at=datetime.now(UTC) + timedelta(days=1),
     )
     await _login(web_client, email, password)
 
@@ -2307,7 +2306,7 @@ async def test_cadence_round_trip_recomputes_next_due_at(
     local = row.next_due_at.astimezone(ZoneInfo("Europe/Berlin"))
     assert local.hour == 9
     assert local.minute == 0
-    assert row.next_due_at > datetime.now(timezone.utc)
+    assert row.next_due_at > datetime.now(UTC)
 
 
 async def test_cadence_disable_persists(
@@ -2318,7 +2317,7 @@ async def test_cadence_disable_persists(
     _id, email, password = seeded_user
     await _seed_schedule(
         superuser_engine,
-        next_due_at=datetime.now(timezone.utc) + timedelta(days=1),
+        next_due_at=datetime.now(UTC) + timedelta(days=1),
         enabled=True,
     )
     await _login(web_client, email, password)
@@ -2424,7 +2423,7 @@ async def test_cadence_sub_daily_persists_and_renders_its_label(
     local = row.next_due_at.astimezone(ZoneInfo("Europe/Berlin"))
     assert (local.hour - 8) % 6 == 0
     assert local.minute == 0
-    assert row.next_due_at > datetime.now(timezone.utc)
+    assert row.next_due_at > datetime.now(UTC)
 
 
 # ---------------------------------------------------------------------------
@@ -2485,7 +2484,7 @@ async def test_tiles_disabled_schedule_still_offers_request_analysis(
     """
     _id, email, password = seeded_user
     # Future-dated so the span renders a stamp, not the "due now" state.
-    due = datetime.now(timezone.utc) + timedelta(days=2)
+    due = datetime.now(UTC) + timedelta(days=2)
     await _seed_schedule(
         superuser_engine,
         next_due_at=due,
@@ -3110,9 +3109,9 @@ async def test_journal_merges_findings_and_closed_cases_newest_first(
         title="Board preparation — Q3 review",
         # Dated relative to now: the Journal's default period is the last
         # 30 days (ADR-0133 §5), so a fixed July date would fall outside it.
-        opened_at=datetime.now(timezone.utc) - timedelta(days=2),
+        opened_at=datetime.now(UTC) - timedelta(days=2),
         close_note="Prepared and circulated; nothing outstanding.",
-        closed_at=datetime.now(timezone.utc) - timedelta(days=1),
+        closed_at=datetime.now(UTC) - timedelta(days=1),
     )
 
     # A finding handed over to a case via the real endpoint (newest event).
@@ -3730,7 +3729,7 @@ async def _switch_off(engine: AsyncEngine, user_id: UUID, *families: str) -> Non
         for family in families:
             await WatchFamilyScopeRepository(session).insert_revision(
                 family=family,
-                effective_from=datetime.now(timezone.utc) - timedelta(hours=1),
+                effective_from=datetime.now(UTC) - timedelta(hours=1),
                 enabled=False,
                 changed_by=user_id,
             )
@@ -3982,7 +3981,7 @@ async def test_briefing_shows_the_newest_written_row_with_its_check_stamp(
     user_id, email, password = seeded_user
     await _seed_schedule(
         superuser_engine,
-        next_due_at=datetime.now(timezone.utc) + timedelta(hours=6),
+        next_due_at=datetime.now(UTC) + timedelta(hours=6),
         timezone_name="Europe/Berlin",
     )
     fid = await _seed_finding(
@@ -3995,13 +3994,13 @@ async def test_briefing_shows_the_newest_written_row_with_its_check_stamp(
     await _seed_briefing(
         superuser_engine,
         user_id,
-        beat_at=datetime(2026, 10, 6, 6, 2, tzinfo=timezone.utc),
+        beat_at=datetime(2026, 10, 6, 6, 2, tzinfo=UTC),
         text_markets=_OLDER_MARKETS,
     )
     await _seed_briefing(
         superuser_engine,
         user_id,
-        beat_at=datetime(2026, 10, 7, 6, 2, tzinfo=timezone.utc),
+        beat_at=datetime(2026, 10, 7, 6, 2, tzinfo=UTC),
         finding_ids=[fid],
     )
     await _login(web_client, email, password)
@@ -4030,7 +4029,7 @@ async def test_briefing_hides_part_two_when_text_watch_is_empty(
     await _seed_briefing(
         superuser_engine,
         user_id,
-        beat_at=datetime(2026, 10, 7, 6, 2, tzinfo=timezone.utc),
+        beat_at=datetime(2026, 10, 7, 6, 2, tzinfo=UTC),
         text_watch="",
     )
     await _login(web_client, email, password)
@@ -4052,13 +4051,13 @@ async def test_a_skipped_newest_row_reads_pending_not_an_older_text(
     await _seed_briefing(
         superuser_engine,
         user_id,
-        beat_at=datetime(2026, 10, 6, 6, 2, tzinfo=timezone.utc),
+        beat_at=datetime(2026, 10, 6, 6, 2, tzinfo=UTC),
         text_markets=_OLDER_MARKETS,
     )
     await _seed_briefing(
         superuser_engine,
         user_id,
-        beat_at=datetime(2026, 10, 7, 6, 2, tzinfo=timezone.utc),
+        beat_at=datetime(2026, 10, 7, 6, 2, tzinfo=UTC),
         status="skipped",
         skip_reason="llm_error",
     )
@@ -4084,7 +4083,7 @@ async def test_the_sources_line_states_tokens_items_and_window(
     await _seed_briefing(
         superuser_engine,
         user_id,
-        beat_at=datetime(2026, 10, 7, 6, 2, tzinfo=timezone.utc),
+        beat_at=datetime(2026, 10, 7, 6, 2, tzinfo=UTC),
     )
     await _login(web_client, email, password)
     response = await web_client.get("/api/watch-desk/briefing")
@@ -4114,7 +4113,7 @@ async def test_an_unknown_material_version_omits_the_sources_line(
     await _seed_briefing(
         superuser_engine,
         user_id,
-        beat_at=datetime(2026, 10, 7, 6, 2, tzinfo=timezone.utc),
+        beat_at=datetime(2026, 10, 7, 6, 2, tzinfo=UTC),
         inputs={"version": 2, "markets": {"instruments": [{"source": "future"}]}},
     )
     await _login(web_client, email, password)
@@ -4135,7 +4134,7 @@ async def test_a_switched_off_quota_family_leaves_a_standing_note(
     user_id, email, password = seeded_user
     await _seed_schedule(
         superuser_engine,
-        next_due_at=datetime.now(timezone.utc) + timedelta(hours=6),
+        next_due_at=datetime.now(UTC) + timedelta(hours=6),
         timezone_name="Europe/Berlin",
     )
     async with tenant_context(superuser_engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
@@ -4143,7 +4142,7 @@ async def test_a_switched_off_quota_family_leaves_a_standing_note(
         for family in ("anlv", "fx"):
             await scope.insert_revision(
                 family=family,
-                effective_from=datetime(2026, 9, 30, 10, 0, tzinfo=timezone.utc),
+                effective_from=datetime(2026, 9, 30, 10, 0, tzinfo=UTC),
                 enabled=False,
                 changed_by=user_id,
             )
@@ -4617,10 +4616,10 @@ async def test_journal_lists_every_check_by_day(
     user_id, email, password = seeded_user
     await _seed_schedule(
         superuser_engine,
-        next_due_at=datetime.now(timezone.utc) + timedelta(hours=6),
+        next_due_at=datetime.now(UTC) + timedelta(hours=6),
         timezone_name="Europe/Berlin",
     )
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     written_at = now - timedelta(hours=2)
     silent_at = now - timedelta(days=1, hours=2)
     fid = await _seed_finding(
@@ -4689,7 +4688,7 @@ async def test_journal_kind_and_watch_point_filters_hide_but_delete_nothing(
 ) -> None:
     """D-WD-10: the family filter hides the check rows and filters findings by family."""
     user_id, email, password = seeded_user
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     await _seed_briefing(superuser_engine, user_id, beat_at=now - timedelta(hours=1))
     for subject in ("saa:equities", "anlv:real_estate"):
         await _seed_finding(
@@ -4737,10 +4736,10 @@ async def test_journal_period_filter_and_older_pages(
     user_id, email, password = seeded_user
     await _seed_schedule(
         superuser_engine,
-        next_due_at=datetime.now(timezone.utc) + timedelta(hours=6),
+        next_due_at=datetime.now(UTC) + timedelta(hours=6),
         timezone_name="Europe/Berlin",
     )
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     # 72 silent checks, one an hour over the last three days.
     beats = [now - timedelta(hours=n + 1) for n in range(72)]
     async with tenant_context(superuser_engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
@@ -4797,7 +4796,7 @@ async def test_journal_stamps_follow_the_schedule_zone(
     _id, email, password = seeded_user
     await _seed_schedule(
         superuser_engine,
-        next_due_at=datetime.now(timezone.utc) + timedelta(hours=6),
+        next_due_at=datetime.now(UTC) + timedelta(hours=6),
         timezone_name="Europe/Berlin",
     )
     fid = await _seed_finding(
@@ -4807,12 +4806,12 @@ async def test_journal_stamps_follow_the_schedule_zone(
         urgency=3,
         band="informational",
         resolution="dismissed",
-        created_at=datetime(2026, 9, 30, 20, 30, tzinfo=timezone.utc),
+        created_at=datetime(2026, 9, 30, 20, 30, tzinfo=UTC),
     )
     async with superuser_engine.begin() as conn:
         await conn.execute(
             text("UPDATE irene_finding SET resolved_at = :at WHERE id = :id"),
-            {"at": datetime(2026, 9, 30, 22, 45, tzinfo=timezone.utc), "id": str(fid)},
+            {"at": datetime(2026, 9, 30, 22, 45, tzinfo=UTC), "id": str(fid)},
         )
     await _login(web_client, email, password)
     body = _flat((await web_client.get("/api/watch-desk/journal?period=all")).text)
@@ -4831,9 +4830,7 @@ async def test_journal_ignores_unusable_filters(
 ) -> None:
     """Unknown values fall back to the defaults; the Journal never refuses a read."""
     user_id, email, password = seeded_user
-    await _seed_briefing(
-        superuser_engine, user_id, beat_at=datetime.now(timezone.utc) - timedelta(hours=1)
-    )
+    await _seed_briefing(superuser_engine, user_id, beat_at=datetime.now(UTC) - timedelta(hours=1))
     await _login(web_client, email, password)
     response = await web_client.get(
         "/api/watch-desk/journal?kind=bogus&period=century&family=pacing&before=garbage"
@@ -4881,7 +4878,7 @@ async def test_the_briefing_view_offers_discuss_beneath_a_written_briefing_only(
     written_id = await _seed_briefing(
         superuser_engine,
         user_id,
-        beat_at=datetime(2026, 10, 7, 6, 2, tzinfo=timezone.utc),
+        beat_at=datetime(2026, 10, 7, 6, 2, tzinfo=UTC),
     )
     body = _flat((await web_client.get("/api/watch-desk/briefing")).text)
     assert _discuss_forms(body) == [str(written_id)]
@@ -4900,7 +4897,7 @@ async def test_the_briefing_view_offers_discuss_beneath_a_written_briefing_only(
     await _seed_briefing(
         superuser_engine,
         user_id,
-        beat_at=datetime(2026, 10, 7, 12, 2, tzinfo=timezone.utc),
+        beat_at=datetime(2026, 10, 7, 12, 2, tzinfo=UTC),
         status="skipped",
         skip_reason="llm_error",
     )
@@ -4916,7 +4913,7 @@ async def test_journal_offers_discuss_on_written_check_rows_only(
 ) -> None:
     """Written check rows carry the action, skipped ones do not — on every page."""
     user_id, email, password = seeded_user
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     written_id = await _seed_briefing(superuser_engine, user_id, beat_at=now - timedelta(hours=2))
     await _seed_briefing(
         superuser_engine,

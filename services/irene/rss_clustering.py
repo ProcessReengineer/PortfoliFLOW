@@ -45,10 +45,10 @@ from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass
-from datetime import date, datetime, timezone
-from typing import TYPE_CHECKING
 from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from typing import TYPE_CHECKING
 
 from core.repositories.irene_finding_repository import IreneFindingRepository
 from services.analytics.rss_bucketing import (
@@ -66,7 +66,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_UTC = timezone.utc
+_UTC = UTC
 
 # The reserved dimension for items whose source carries no tags. They are
 # never dropped — they cluster among themselves under this sentinel.

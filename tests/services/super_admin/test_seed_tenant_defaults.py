@@ -31,7 +31,7 @@ Coverage:
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -274,7 +274,7 @@ async def test_std05_seed_installs_enabled_irene_schedule(
     # arbitrary hour. It lands on the next 08:00 Europe/Berlin.
     local_due = schedule.next_due_at.astimezone(ZoneInfo("Europe/Berlin"))
     assert (local_due.hour, local_due.minute) == (8, 0)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     assert schedule.next_due_at > now
     assert schedule.next_due_at - now <= timedelta(days=1)
 
@@ -294,7 +294,7 @@ async def test_std05_irene_schedule_seed_is_idempotent(
     await seed_tenant_defaults(superuser_engine, tenant_id=tenant_id, actor_user_id=user_id)
 
     # The tenant then saves its own cadence, as the Watch Desk panel would.
-    saved_due = datetime(2030, 1, 1, 12, 0, tzinfo=timezone.utc)
+    saved_due = datetime(2030, 1, 1, 12, 0, tzinfo=UTC)
     async with tenant_context(superuser_engine, tenant_id, user_id=user_id) as session:
         await IreneScheduleRepository(session).upsert_tenant_schedule(
             cadence="every_6h",

@@ -208,7 +208,8 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, replace
-from datetime import date as _date, datetime, timezone
+from datetime import UTC, datetime
+from datetime import date as _date
 from decimal import Decimal
 from typing import Annotated, Any, cast
 from urllib.parse import urlencode
@@ -227,8 +228,8 @@ from core.exceptions import (
     CurrencyMismatchError,
     DuplicateCashPositionError,
     NonNegativeHoldingsError,
-    TicketIncomplete,
     PlanSeamMissingError,
+    TicketIncomplete,
     TicketNotFound,
     TicketReversalBlocked,
     TicketStateInvalid,
@@ -258,12 +259,12 @@ from core.repositories.limits_repository import LimitsRepository
 from core.repositories.position_transaction_repository import (
     PositionTransactionRepository,
 )
+from core.repositories.tenant_repository import TenantRepository
 from core.repositories.trade_ticket_repository import (
     TradeTicketDTO,
     TradeTicketEffectDTO,
     TradeTicketRepository,
 )
-from core.repositories.tenant_repository import TenantRepository
 from core.repositories.user_repository import UserRepository
 from services.auth.session import SessionDTO
 from services.investments.aum import CASH_TYPE
@@ -281,6 +282,20 @@ from services.investments.credential_resolver import (
 from services.investments.holdings import holdings_as_of
 from services.investments.investment_service import InvestmentService
 from services.investments.pacing_rows import load_called_amounts, unfunded_commitment
+
+# The mapping seam and the port's exceptions, named module by module rather
+# than through the package root. ADR-0093 keeps the *provider machinery* out
+# of ``web/`` — the adapters, the factory that routes to one, the refresh core
+# — and the package root imports the factory on the way past. Reaching for
+# ``normalisation`` and ``provider`` directly is the ``provider_credentials``
+# precedent and states the narrower dependency this route actually has: one
+# deterministic identifier lookup, awaited, on an operator's explicit click.
+from services.market_data.normalisation import ResolvedInstrument, resolve_instrument
+from services.market_data.provider import (
+    IdentifierNotResolvableError,
+    ProviderFetchError,
+    UnsupportedCapabilityError,
+)
 
 # The overlay is the impact panel's only computation engine (ADR-0104 §2, F-4)
 # and the Planning Desk's assembly seam is the one place a *(book, overlay)*
@@ -325,20 +340,6 @@ from services.transactions.constants import (
     WARNING_NEGATIVE_CASH,
     WARNING_NET_NON_POSITIVE,
     WARNING_PRICE_DEVIATION,
-)
-
-# The mapping seam and the port's exceptions, named module by module rather
-# than through the package root. ADR-0093 keeps the *provider machinery* out
-# of ``web/`` — the adapters, the factory that routes to one, the refresh core
-# — and the package root imports the factory on the way past. Reaching for
-# ``normalisation`` and ``provider`` directly is the ``provider_credentials``
-# precedent and states the narrower dependency this route actually has: one
-# deterministic identifier lookup, awaited, on an operator's explicit click.
-from services.market_data.normalisation import ResolvedInstrument, resolve_instrument
-from services.market_data.provider import (
-    IdentifierNotResolvableError,
-    ProviderFetchError,
-    UnsupportedCapabilityError,
 )
 from services.transactions.emission import (
     EFFECT_CASHFLOW,
@@ -691,7 +692,7 @@ def _now() -> datetime:
     handed this value rather than reading a clock further down, so a test can
     fix "now" by patching one name.
     """
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _today() -> _date:

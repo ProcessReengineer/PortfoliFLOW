@@ -10,7 +10,7 @@ tested without a DB or LLM.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from services.irene.beat import _build_delta_context
@@ -21,7 +21,7 @@ from services.irene.rss_delta import RssEligibleFinding
 
 
 def _now() -> datetime:
-    return datetime(2026, 6, 30, 12, 0, tzinfo=timezone.utc)
+    return datetime(2026, 6, 30, 12, 0, tzinfo=UTC)
 
 
 def _internal(subject_key: str = "saa:equities") -> EligibleFinding:
@@ -45,7 +45,7 @@ def _rss(subject_key: str, tag: str, title: str) -> RssEligibleFinding:
         url="https://ecb/1",
         title=title,
         source_name="ECB",
-        published_at=datetime(2026, 6, 30, 9, tzinfo=timezone.utc),
+        published_at=datetime(2026, 6, 30, 9, tzinfo=UTC),
     )
     return RssEligibleFinding(
         subject_key=subject_key,

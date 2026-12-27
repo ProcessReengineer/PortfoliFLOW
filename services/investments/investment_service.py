@@ -36,7 +36,8 @@ import logging
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import date as _date, datetime, time, timezone
+from datetime import UTC, datetime, time
+from datetime import date as _date
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID, uuid4
@@ -77,13 +78,6 @@ from core.repositories.instrument_price_repository import (
 from core.repositories.investment_bond_analytics_repository import (
     InvestmentBondAnalyticsRepository,
 )
-from core.repositories.investment_maturity_weights_repository import (
-    InvestmentMaturityWeightsRepository,
-)
-from core.repositories.investment_rating_weights_repository import (
-    InvestmentRatingWeightsRepository,
-)
-from core.repositories.limits_repository import LimitsRepository
 from core.repositories.investment_cashflow_repository import (
     InvestmentCashflowDTO,
     InvestmentCashflowRepository,
@@ -92,9 +86,15 @@ from core.repositories.investment_identifier_repository import (
     InvestmentIdentifierDTO,
     InvestmentIdentifierRepository,
 )
+from core.repositories.investment_maturity_weights_repository import (
+    InvestmentMaturityWeightsRepository,
+)
 from core.repositories.investment_nav_repository import (
     InvestmentNavDTO,
     InvestmentNavRepository,
+)
+from core.repositories.investment_rating_weights_repository import (
+    InvestmentRatingWeightsRepository,
 )
 from core.repositories.investment_region_weights_repository import (
     InvestmentRegionWeightsRepository,
@@ -108,6 +108,7 @@ from core.repositories.investment_sector_weights_repository import (
     InvestmentSectorWeightsRepository,
     SectorWeightInput,
 )
+from core.repositories.limits_repository import LimitsRepository
 from core.repositories.position_transaction_repository import (
     PositionTransactionDTO,
     PositionTransactionRepository,
@@ -881,7 +882,7 @@ class InvestmentService:
             txn_type=txn_type,
             trade_date=trade_date,
             units=units,
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
             id=uuid4(),
         )
         self._enforce_non_negative_holdings(
@@ -2706,7 +2707,7 @@ class InvestmentService:
         for as_of_date, amount in points:
             # 12:00 UTC when the wall-clock time is unknown — the same
             # convention the extractor uses (ADR-0043 §3).
-            flow_timestamp = datetime.combine(as_of_date, time(12, 0), tzinfo=timezone.utc)
+            flow_timestamp = datetime.combine(as_of_date, time(12, 0), tzinfo=UTC)
             key = compute_cashflow_dedup_key(
                 investment_id=investment_id,
                 flow_timestamp=flow_timestamp,

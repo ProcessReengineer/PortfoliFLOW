@@ -42,10 +42,9 @@ from services.ai_models import Message, MessageRole
 from services.ai_service_core import StreamEvent
 from services.password_hashing import hash_password
 from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
+from tests._vision_catalog import stub_vision_catalog  # noqa: F401 — autouse fixture
 from web.main import create_app
 from web.settings import WebSettings
-from tests._vision_catalog import stub_vision_catalog  # noqa: F401 — autouse fixture
-
 
 # A tiny stand-in PNG. The route never decodes the bytes; only the MIME
 # type and size are inspected, so the header is enough to be realistic.

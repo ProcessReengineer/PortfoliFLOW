@@ -32,7 +32,7 @@ What is pinned here:
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -48,6 +48,7 @@ from core.repositories.investment_nav_repository import InvestmentNavDTO
 from core.repositories.investment_repository import InvestmentDTO
 from services.fx.conversion import FxConverter
 from services.fx.functional_currency import PortfolioFxConverter
+from services.investments.archetype import Archetype
 from services.investments.cash_flow_timeline import (
     Periodisation,
     build_actual_cash_paths,
@@ -55,7 +56,6 @@ from services.investments.cash_flow_timeline import (
     load_cash_flow_planning_inputs,
     project_cash_flow_planning,
 )
-from services.investments.archetype import Archetype
 from services.overlay import (
     FxShock,
     InsertTransaction,
@@ -66,7 +66,7 @@ from services.overlay import (
 
 _TENANT = UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 _USER = UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
-_NOW = datetime(2026, 7, 14, 12, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 7, 14, 12, 0, tzinfo=UTC)
 
 #: The seam of every fixture below: a quarter end, so the grid's actual side
 #: closes exactly on it and the arithmetic of the columns is readable.

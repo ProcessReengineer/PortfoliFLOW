@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from types import MappingProxyType
 from typing import Any, cast
@@ -63,7 +63,7 @@ from services.watch_desk.overlay import (
 )
 from tests.services.irene._book_fixtures import seed_user
 
-_NOW = datetime(2026, 10, 7, 6, 30, tzinfo=timezone.utc)
+_NOW = datetime(2026, 10, 7, 6, 30, tzinfo=UTC)
 _AS_OF = _NOW.date()
 _WINDOW_START = date(2026, 10, 2)
 _DAY = date(2026, 10, 6)
@@ -221,7 +221,7 @@ def _item(url: str, title: str, source: str, hour: int) -> RssItemRef:
         url=url,
         title=title,
         source_name=source,
-        published_at=datetime(2026, 10, 6, hour, tzinfo=timezone.utc),
+        published_at=datetime(2026, 10, 6, hour, tzinfo=UTC),
     )
 
 
@@ -667,7 +667,7 @@ async def test_material_round_trips_through_a_briefing_row(
     """A gathered ``inputs`` persists verbatim as ``irene_briefing.inputs``."""
     tenant_id = await seed_tenant("briefing-material")
     user_id = await seed_user(superuser_engine, tenant_id)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     async with tenant_context(app_engine, tenant_id, user_id=user_id) as session:
         scope = WatchFamilyScopeRepository(session)

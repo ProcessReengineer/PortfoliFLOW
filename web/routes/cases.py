@@ -254,7 +254,7 @@ import pathlib
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, cast
 from urllib.parse import unquote, urlencode
@@ -323,8 +323,8 @@ from services.transactions.constants import STATUS_BOOKED, STATUS_CANCELLED
 from services.watch_desk.family_status import FIGURE_UNIT_DAYS, FIGURE_UNIT_RATIO
 from web.auth import require_session, verify_csrf
 from web.case_keep import consultation_caption, live_thread
-from web.routes.watch_desk import JOURNAL_DEEP_LINK, resolution_label
 from web.routes.planning_desk import AREA_URL as PLANNING_DESK_AREA_URL
+from web.routes.watch_desk import JOURNAL_DEEP_LINK, resolution_label
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -358,7 +358,7 @@ def _engine(request: Request) -> AsyncEngine:
 
 def _now() -> datetime:
     """Return the current instant as a timezone-aware UTC datetime."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 # ---------------------------------------------------------------------------
@@ -545,8 +545,8 @@ def subject_display(subject_key: str) -> str:
 
 def _when_label(moment: datetime, *, now: datetime) -> str:
     """``today HH:MM`` / ``yesterday`` / ``dd Mon`` / ``dd Mon YYYY`` in UTC (D-CS-B-41)."""
-    stamp = moment.astimezone(timezone.utc)
-    today = now.astimezone(timezone.utc).date()
+    stamp = moment.astimezone(UTC)
+    today = now.astimezone(UTC).date()
     if stamp.date() == today:
         return f"today {stamp:%H:%M}"
     if stamp.date() == today - timedelta(days=1):
@@ -642,7 +642,7 @@ async def _project_row(
     threads = await CaseThreadRepository(db_session).list_for_case(case.id)
     point = await CasePointRepository(db_session).next_due(case.id)
     next_text, next_date = ("", None) if is_closed else _next_due(case, point)
-    today = now.astimezone(timezone.utc).date()
+    today = now.astimezone(UTC).date()
 
     return {
         "badge": _badge(case),
@@ -1548,7 +1548,7 @@ def _framing(case: CaseDTO) -> str:
 
 def _clock(moment: datetime) -> str:
     """``HH:MM`` in UTC (D-CS-B-41)."""
-    return f"{moment.astimezone(timezone.utc):%H:%M}"
+    return f"{moment.astimezone(UTC):%H:%M}"
 
 
 def _clock_or_day(moment: datetime, *, today: date) -> str:
@@ -1557,7 +1557,7 @@ def _clock_or_day(moment: datetime, *, today: date) -> str:
     A review package can wait for days; its *Landed* / *Requested* time
     carries its day once it is not today's.
     """
-    utc = moment.astimezone(timezone.utc)
+    utc = moment.astimezone(UTC)
     return f"{utc:%H:%M}" if utc.date() == today else f"{utc:%d %b %H:%M}"
 
 
@@ -1574,7 +1574,7 @@ def _is_stale(stamp: Any, case: CaseDTO) -> bool:
     except ValueError:
         return True
     if sent.tzinfo is None:
-        sent = sent.replace(tzinfo=timezone.utc)
+        sent = sent.replace(tzinfo=UTC)
     return sent != case.updated_at
 
 
@@ -1848,7 +1848,7 @@ async def _question_context(db_session: AsyncSession, case: CaseDTO) -> dict[str
             {
                 "filename": str(payload.get("filename") or row.caption or "attachment"),
                 "size": _human_size(int(payload.get("size_bytes") or 0)),
-                "kept": f"{row.kept_at.astimezone(timezone.utc):%d %b}",
+                "kept": f"{row.kept_at.astimezone(UTC):%d %b}",
                 "kept_by": _owner_label(row.kept_by, kept_names),
                 "href": _attachment_href(
                     case.id, payload.get("attachment_id") or row.attachment_id
@@ -1924,7 +1924,7 @@ def _as_datetime(value: Any) -> datetime | None:
             moment = datetime.fromisoformat(str(value))
         except ValueError:
             return None
-    return moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
 
 
 def _figure_text(value: Decimal, unit: Any) -> str:
@@ -2149,7 +2149,7 @@ async def _stand_context(
             "closed": True,
             "title": "At close",
             "chip": (
-                f"frozen · {frozen.created_at.astimezone(timezone.utc):%H:%M %d %b %Y}"
+                f"frozen · {frozen.created_at.astimezone(UTC):%H:%M %d %b %Y}"
                 if frozen is not None
                 else ""
             ),
@@ -2179,10 +2179,10 @@ async def _stand_context(
 
 def _thread_dates(thread: CaseThreadDTO) -> str:
     """``dd Mon`` (opened) or ``dd Mon → dd Mon`` (concluded), in UTC (D-CS-B-53)."""
-    opened = f"{thread.created_at.astimezone(timezone.utc):%d %b}"
+    opened = f"{thread.created_at.astimezone(UTC):%d %b}"
     if thread.concluded_at is None:
         return opened
-    return f"{opened} → {thread.concluded_at.astimezone(timezone.utc):%d %b}"
+    return f"{opened} → {thread.concluded_at.astimezone(UTC):%d %b}"
 
 
 #: Where a kept artefact came from, by class — the kept row's chip (D-4a-7).
@@ -2267,7 +2267,7 @@ def _project_kept_row(
     payload = row.payload if isinstance(row.payload, dict) else {}
     owner_case = case_id or row.case_id
     label = row.artifact.replace("_", " ").capitalize()
-    day = f"{row.kept_at.astimezone(timezone.utc):%d %b}"
+    day = f"{row.kept_at.astimezone(UTC):%d %b}"
     kept_by = _owner_label(row.kept_by, owner_names)
     art: dict[str, Any] = {
         "artifact": row.artifact,
@@ -2776,7 +2776,7 @@ def _decision_options(decision: CaseDecisionDTO) -> list[dict[str, Any]]:
 def _project_recorded(decision: CaseDecisionDTO) -> dict[str, str]:
     """One recorded decision, read-only (D-CS-B-66)."""
     chosen = next((o["text"] for o in _decision_options(decision) if o["chosen"]), "")
-    recorded_at = cast(datetime, decision.recorded_at).astimezone(timezone.utc)
+    recorded_at = cast(datetime, decision.recorded_at).astimezone(UTC)
     return {
         "recorded": f"Recorded {recorded_at:%d %b %Y %H:%M}",
         "chosen": chosen,
@@ -6071,7 +6071,7 @@ def _frozen_recorded(decision: dict[str, Any]) -> dict[str, str]:
     recorded_at = _as_datetime(decision.get("recorded_at"))
     return {
         "recorded": (
-            f"Recorded {recorded_at.astimezone(timezone.utc):%d %b %Y %H:%M}"
+            f"Recorded {recorded_at.astimezone(UTC):%d %b %Y %H:%M}"
             if recorded_at is not None
             else "Recorded"
         ),
@@ -6105,7 +6105,7 @@ async def _frozen_file_context(db_session: AsyncSession, frozen: CaseEntryDTO) -
     snap_case = _snapshot_dict(file_block, "case")
     word = _FILE_AS_WORDS.get(str(payload.get("milestone_kind") or ""), "frozen")
     frozen_at = _as_datetime(payload.get("frozen_at")) or frozen.created_at
-    stamp = f"{frozen_at.astimezone(timezone.utc):%H:%M %d %b %Y}"
+    stamp = f"{frozen_at.astimezone(UTC):%H:%M %d %b %Y}"
     milestone_id = str(payload.get("milestone_entry_id") or "")
     framing = snap_case.get("framing") if snap_case.get("framing") in _FRAMING_TITLES else None
     framing = framing or "question"

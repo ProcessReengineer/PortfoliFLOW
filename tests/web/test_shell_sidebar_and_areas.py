@@ -37,7 +37,6 @@ from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
 from web.shell import all_areas
 
-
 # Derived from ``web.shell`` — the single source of truth for the area
 # catalogue (the ``test_section_navigation.py`` idiom). Each row is
 # ``(slug, url, label)``; these tests assert that the RENDERED sidebar and

@@ -40,7 +40,7 @@ Coverage
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
@@ -62,7 +62,7 @@ from core.repositories.trade_ticket_repository import (
     TradeTicketRepository,
 )
 
-_T0 = datetime(2026, 8, 31, 9, 0, tzinfo=timezone.utc)
+_T0 = datetime(2026, 8, 31, 9, 0, tzinfo=UTC)
 _TRADE_DATE = date(2026, 8, 31)
 
 

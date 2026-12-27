@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -262,7 +262,7 @@ class WebResearchService:
         """Fetch all configured feeds and apply per-entry time windows."""
         entries: tuple[AllowlistEntry, ...] = self._allowlist.entries
         default_hours = self._allowlist.default_window_hours
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
         feeds_fetched = 0
         feeds_failed = 0
@@ -509,7 +509,7 @@ class WebResearchService:
 
         raw_llm = self._call_fetcher_llm(
             url=fetched.final_url,
-            fetched_at=datetime.now(timezone.utc).isoformat(),
+            fetched_at=datetime.now(UTC).isoformat(),
             extracted_text=text,
             llm=llm,
         )

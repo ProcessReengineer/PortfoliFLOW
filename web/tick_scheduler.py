@@ -63,7 +63,7 @@ import asyncio
 import logging
 from contextlib import suppress
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Literal, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -147,7 +147,7 @@ class TickSchedulerStatus:
             raised; reset by the first tick in which neither does.
     """
 
-    started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     last_tick_at: datetime | None = None
     last_irene_summary: IreneTickSummary | None = None
     last_market_data_summary: MarketDataTickSummary | None = None
@@ -335,7 +335,7 @@ def _record_completed_tick(status: TickSchedulerStatus, *, failed: bool) -> None
         status: The loop's status object.
         failed: Whether either domain raised during this tick.
     """
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     status.last_tick_at = now
     if failed:
         status.last_error_at = now

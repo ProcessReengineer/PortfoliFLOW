@@ -18,7 +18,6 @@ from typing import Any
 
 import pytest
 
-
 _CONFIG_DIR = Path(__file__).resolve().parent.parent.parent / "config"
 _CHART_THEME_FILES = [
     _CONFIG_DIR / "chart_theme.json",

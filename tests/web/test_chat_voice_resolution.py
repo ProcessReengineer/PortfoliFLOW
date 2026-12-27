@@ -58,7 +58,6 @@ from web.main import create_app
 from web.routes import chat as chat_routes
 from web.settings import WebSettings
 
-
 _MASTER_KEY = Fernet.generate_key().decode()
 
 #: The ``openai`` declaration — today's defaults, kept until OpenAI's sunset

@@ -35,11 +35,6 @@ from uuid import UUID
 
 import numpy as np
 
-from services.analytics.portfolio_optimizer import (
-    PortfolioConstraints,
-    PortfolioOptimizer,
-    PortfolioResult,
-)
 from core.repositories.asset_class_repository import (
     AssetClassDTO,
     AssetClassRepository,
@@ -55,6 +50,11 @@ from core.repositories.saa_configuration_repository import (
 from core.repositories.saa_correlation_repository import (
     SAACorrelationDTO,
     SAACorrelationRepository,
+)
+from services.analytics.portfolio_optimizer import (
+    PortfolioConstraints,
+    PortfolioOptimizer,
+    PortfolioResult,
 )
 from services.saa.validation import (
     SAAAssetClassInputSpec,

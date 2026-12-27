@@ -29,7 +29,6 @@ from services.analytics._dtos import NotchWeightedRating, TrailingReturns
 from services.investments.archetype import Archetype
 from services.investments.investment_service import InvestmentChartsBundle
 
-
 # ---------------------------------------------------------------------------
 # KPI dataclasses (the per-archetype caption payloads)
 # ---------------------------------------------------------------------------

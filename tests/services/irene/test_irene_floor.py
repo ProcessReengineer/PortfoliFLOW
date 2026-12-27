@@ -17,6 +17,11 @@ from decimal import Decimal
 
 import pytest
 
+from services.analytics.irene_delta import (
+    KIND_FALLING_EDGE,
+    KIND_MAGNITUDE_RETRIGGER,
+    KIND_RISING_EDGE,
+)
 from services.analytics.irene_floor import (
     BAND_CRITICAL,
     BAND_INFORMATIONAL,
@@ -38,11 +43,6 @@ from services.analytics.irene_floor import (
     explain_urgency,
     final_urgency,
     options_allowed,
-)
-from services.analytics.irene_delta import (
-    KIND_FALLING_EDGE,
-    KIND_MAGNITUDE_RETRIGGER,
-    KIND_RISING_EDGE,
 )
 
 _CFG = DEFAULT_FLOOR_CONFIG

@@ -55,7 +55,6 @@ from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
 from tests._db_fixtures import DATABASE_URL
 
-
 #: A second tenant, for the RLS assertion on the settlement candidates.
 _OTHER_TENANT_ID = UUID("11111111-2222-3333-4444-555555555555")
 

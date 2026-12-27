@@ -33,7 +33,7 @@ Coverage
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -50,7 +50,7 @@ from core.repositories import (
 )
 from services.investments import InvestmentService
 
-_TS = datetime(2025, 6, 15, 12, 0, tzinfo=timezone.utc)
+_TS = datetime(2025, 6, 15, 12, 0, tzinfo=UTC)
 
 
 def _build_service(session) -> InvestmentService:

@@ -52,7 +52,6 @@ from core.repositories import (
 )
 from services.investments import InvestmentService
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

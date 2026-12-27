@@ -44,7 +44,6 @@ from core.tenant_constants import SENTINEL_TENANT_ID
 from modules.module_registry import registry
 from services.password_hashing import hash_password
 
-
 #: The three Sections, in ``web.shell._SECTIONS_BY_AREA`` order.
 _SECTIONS: tuple[tuple[str, str], ...] = (
     ("new", "New transaction"),

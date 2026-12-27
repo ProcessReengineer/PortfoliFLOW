@@ -34,7 +34,6 @@ from services.ai_models import Conversation, Message, MessageRole
 from services.ai_service_core import AIServiceCore, ResolvedLLM
 from services.tool_classes import ToolClass
 from services.tool_registry import ToolRegistry
-from services.turn_gate import get_turn_gate
 from services.tools import _tool_context
 from services.tools._async_bridge import run_async_in_fresh_loop
 from services.tools._tool_context import (
@@ -44,6 +43,7 @@ from services.tools._tool_context import (
     resolve_tenant_id,
     store_tool_data,
 )
+from services.turn_gate import get_turn_gate
 from services.turn_state import TurnState, current_turn_state, run_in_turn, turn_scope
 from tests.fixtures.openrouter_responses import SINGLE_TOOL_CALL_RESPONSE
 from tests.fixtures.sse_helpers import encode_sse_events

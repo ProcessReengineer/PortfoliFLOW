@@ -25,11 +25,11 @@ custody procedure.
 """
 
 from services.credential_vault.fernet import (
+    MASTER_KEY_ENV_VAR,
     VaultCipher,
     VaultDecryptError,
     VaultKeyMissingError,
     is_vault_configured,
-    MASTER_KEY_ENV_VAR,
 )
 from services.credential_vault.taxonomy import (
     PROVIDER_TAXONOMY,

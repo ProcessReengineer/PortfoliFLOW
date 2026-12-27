@@ -31,7 +31,7 @@ from services.reading_desk.compose import (
     propose_for_names,
     sanitise_text,
 )
-from services.reading_desk.keep import KeptFinding, excerpt_payload, kept_finding, keepable
+from services.reading_desk.keep import KeptFinding, excerpt_payload, keepable, kept_finding
 from services.reading_desk.writer import ReadingOutcome, find_earlier_readings, write_readings
 
 __all__ = [

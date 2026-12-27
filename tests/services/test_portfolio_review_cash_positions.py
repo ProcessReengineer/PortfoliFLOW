@@ -28,7 +28,7 @@ Coverage:
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -54,7 +54,6 @@ from core.repositories.region_repository import RegionRepository
 from core.repositories.sector_repository import SectorRepository
 from services.front_office_overview import FrontOfficeOverviewService
 from services.portfolio_review import PortfolioReviewService
-
 
 # ---------------------------------------------------------------------------
 # Wiring / seeding helpers
@@ -87,7 +86,7 @@ def _build_service(session) -> PortfolioReviewService:
 
 
 def _utc(y: int, m: int, d: int) -> datetime:
-    return datetime(y, m, d, 12, 0, tzinfo=timezone.utc)
+    return datetime(y, m, d, 12, 0, tzinfo=UTC)
 
 
 async def _seed_actor_and_classes(app_engine: AsyncEngine, tenant_id, *, email):

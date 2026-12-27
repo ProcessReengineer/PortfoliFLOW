@@ -85,7 +85,7 @@ import logging
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from typing import Any, cast
 from urllib.parse import urlencode
 from uuid import UUID
@@ -220,12 +220,12 @@ def _templates(request: Request) -> Jinja2Templates:
 
 def _utc_date(moment: datetime) -> str:
     """The UTC calendar date of ``moment``, ISO."""
-    return moment.astimezone(timezone.utc).date().isoformat()
+    return moment.astimezone(UTC).date().isoformat()
 
 
 def _utc_minute(moment: datetime) -> str:
     """``moment`` in UTC to the minute, with the zone named."""
-    return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
 
 
 def format_size(size_bytes: int) -> str:
@@ -297,7 +297,7 @@ def _fold(value: str | None) -> str:
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _name_pairs(investments: Sequence[InvestmentDTO]) -> list[tuple[str, str | None]]:

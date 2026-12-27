@@ -24,7 +24,7 @@ protocol, so a lightweight stand-in dataclass drives every case:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -60,7 +60,7 @@ def _txn(
         txn_type=txn_type,
         trade_date=trade_date,
         units=Decimal(units),
-        created_at=created_at or datetime(2026, 1, 1, tzinfo=timezone.utc),
+        created_at=created_at or datetime(2026, 1, 1, tzinfo=UTC),
         id=id or UUID(int=0),
     )
 
@@ -95,13 +95,13 @@ def test_derive_holdings_collapses_same_day_to_end_of_day_point() -> None:
             "buy",
             date(2025, 3, 1),
             "50",
-            created_at=datetime(2026, 1, 1, 9, tzinfo=timezone.utc),
+            created_at=datetime(2026, 1, 1, 9, tzinfo=UTC),
         ),
         _txn(
             "buy",
             date(2025, 3, 1),
             "25",
-            created_at=datetime(2026, 1, 1, 10, tzinfo=timezone.utc),
+            created_at=datetime(2026, 1, 1, 10, tzinfo=UTC),
         ),
     ]
     assert derive_holdings(txns) == [
@@ -116,26 +116,26 @@ def test_derive_holdings_is_input_order_independent() -> None:
         "opening",
         date(2025, 1, 1),
         "100",
-        created_at=datetime(2026, 1, 1, 8, tzinfo=timezone.utc),
+        created_at=datetime(2026, 1, 1, 8, tzinfo=UTC),
     )
     b = _txn(
         "buy",
         date(2025, 3, 1),
         "50",
-        created_at=datetime(2026, 1, 1, 9, tzinfo=timezone.utc),
+        created_at=datetime(2026, 1, 1, 9, tzinfo=UTC),
     )
     c = _txn(
         "sell",
         date(2025, 6, 1),
         "-30",
-        created_at=datetime(2026, 1, 1, 10, tzinfo=timezone.utc),
+        created_at=datetime(2026, 1, 1, 10, tzinfo=UTC),
     )
     assert derive_holdings([c, a, b]) == derive_holdings([a, b, c])
 
 
 def test_derive_holdings_breaks_same_day_same_time_tie_by_id() -> None:
     """Same date and created_at: id makes the order total and reproducible."""
-    ts = datetime(2026, 1, 1, 9, tzinfo=timezone.utc)
+    ts = datetime(2026, 1, 1, 9, tzinfo=UTC)
     first = _txn("opening", date(2025, 1, 1), "100", created_at=ts, id=UUID(int=1))
     second = _txn("buy", date(2025, 1, 1), "40", created_at=ts, id=UUID(int=2))
     # Regardless of input order the cumulative end-of-day point is 140.
@@ -203,9 +203,9 @@ def test_first_negative_catches_intraday_overdraw() -> None:
     You cannot sell units you do not hold; the per-transaction scan (not a
     per-day net) flags the sell's date.
     """
-    ts_open = datetime(2026, 1, 1, 8, tzinfo=timezone.utc)
-    ts_sell = datetime(2026, 1, 1, 9, tzinfo=timezone.utc)
-    ts_buy = datetime(2026, 1, 1, 10, tzinfo=timezone.utc)
+    ts_open = datetime(2026, 1, 1, 8, tzinfo=UTC)
+    ts_sell = datetime(2026, 1, 1, 9, tzinfo=UTC)
+    ts_buy = datetime(2026, 1, 1, 10, tzinfo=UTC)
     txns = [
         _txn("opening", date(2025, 1, 1), "100", created_at=ts_open),
         _txn("sell", date(2025, 3, 1), "-150", created_at=ts_sell),
@@ -281,9 +281,9 @@ def test_negative_since_intraday_dip_repaired_same_day_is_not_a_run() -> None:
     does flag it — that is the write-time question, and the two differ here
     on purpose.
     """
-    ts_open = datetime(2026, 1, 1, 8, tzinfo=timezone.utc)
-    ts_out = datetime(2026, 1, 1, 9, tzinfo=timezone.utc)
-    ts_in = datetime(2026, 1, 1, 10, tzinfo=timezone.utc)
+    ts_open = datetime(2026, 1, 1, 8, tzinfo=UTC)
+    ts_out = datetime(2026, 1, 1, 9, tzinfo=UTC)
+    ts_in = datetime(2026, 1, 1, 10, tzinfo=UTC)
     txns = [
         _txn("opening", date(2026, 1, 2), "100", created_at=ts_open),
         _txn("transfer", date(2026, 3, 1), "-150", created_at=ts_out),

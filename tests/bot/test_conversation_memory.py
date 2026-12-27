@@ -33,7 +33,6 @@ import pytest
 from services.ai_models import Conversation, Message, MessageRole
 from services.ai_service_core import AIServiceCore, StreamEvent
 
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------

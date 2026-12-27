@@ -35,15 +35,15 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from services.analytics.portfolio_optimizer import (
-    PortfolioConstraints,
-    PortfolioOptimizer,
-)
 from services.analytics import (
     compute_efficient_frontier,
     compute_min_variance_portfolio,
     compute_tangency_portfolio,
     derive_expected_returns_and_cov,
+)
+from services.analytics.portfolio_optimizer import (
+    PortfolioConstraints,
+    PortfolioOptimizer,
 )
 
 _QT_TOLERANCE = 1e-6

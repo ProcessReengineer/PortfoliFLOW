@@ -15,7 +15,7 @@ attributable to the type/scheme gate, not the mode.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 from core.repositories.investment_identifier_repository import (
@@ -30,7 +30,7 @@ from services.investments.market_linked import (
 
 
 def _ident(scheme: str, value: str, *, is_primary: bool) -> InvestmentIdentifierDTO:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return InvestmentIdentifierDTO(
         id=uuid4(),
         tenant_id=uuid4(),

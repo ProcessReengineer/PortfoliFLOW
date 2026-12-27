@@ -120,7 +120,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Protocol
 from uuid import UUID
 
@@ -409,7 +409,7 @@ async def run_irene_tick(
     # leak into another's.
     ai_core = get_ai_service_core()
 
-    now = now if now is not None else datetime.now(timezone.utc)
+    now = now if now is not None else datetime.now(UTC)
 
     # Harvest RSS once per tick (global allowlist); the same items are
     # clustered per tenant, each through its own embedder. Best-effort — a
@@ -645,7 +645,7 @@ async def run_market_data_tick(
     # forced/targeted run does not advance next_due_at / last_run_at.
     persist_schedule = tenant_ref is None and provider is None
 
-    now = now if now is not None else datetime.now(timezone.utc)
+    now = now if now is not None else datetime.now(UTC)
 
     due_count = refreshed = skipped = errors = 0
     async with engine.connect() as conn:
@@ -758,8 +758,8 @@ async def run_case_wake_tick(
         counted, never raised; an infrastructure-level failure (the
         enumeration) propagates to the caller.
     """
-    now = now if now is not None else datetime.now(timezone.utc)
-    today = now.astimezone(timezone.utc).date()
+    now = now if now is not None else datetime.now(UTC)
+    today = now.astimezone(UTC).date()
 
     claimed_count = skipped = failed = lifted_total = 0
     async with engine.connect() as conn:

@@ -17,14 +17,14 @@ explicit behaviour:
 
 from __future__ import annotations
 
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
 
 from services.investments.cashflow_dedup_key import compute_cashflow_dedup_key
 
 _INV = UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
-_TS = datetime(2024, 6, 1, 12, 0, tzinfo=timezone.utc)
+_TS = datetime(2024, 6, 1, 12, 0, tzinfo=UTC)
 
 
 def _key(**overrides) -> str:
@@ -82,7 +82,7 @@ def test_same_instant_other_zone_collides() -> None:
 
 
 def test_different_instant_differs() -> None:
-    other = datetime(2024, 6, 1, 13, 0, tzinfo=timezone.utc)
+    other = datetime(2024, 6, 1, 13, 0, tzinfo=UTC)
     assert _key(flow_timestamp=other) != _key(flow_timestamp=_TS)
 
 

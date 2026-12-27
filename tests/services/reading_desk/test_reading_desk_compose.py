@@ -11,7 +11,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import inspect
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -43,7 +43,7 @@ from services.scraper.models import (
     ReportExtraction,
 )
 
-_NOW = datetime(2026, 11, 23, 9, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 11, 23, 9, 0, tzinfo=UTC)
 _DOCUMENT = UploadedDocument(filename="fund-x-q3.pdf", sha256="a" * 64, size_bytes=1234)
 _MARKER = "marker-c0ffee"
 

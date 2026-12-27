@@ -35,7 +35,7 @@ machine-enforced over the whole web layer by
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -47,10 +47,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from core.exceptions import MissingFxRateError
 from core.repositories._session import tenant_context
+from core.repositories.fx_rate_repository import FxRateRepository
 from core.repositories.investment_cashflow_repository import (
     InvestmentCashflowRepository,
 )
-from core.repositories.fx_rate_repository import FxRateRepository
 from core.repositories.investment_nav_repository import (
     InvestmentNavRepository,
 )
@@ -378,7 +378,7 @@ async def poll_overview_refresh(
         return poll_stop()
 
     engine = _engine(request)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db_session:
         schedule = await MarketDataScheduleRepository(db_session).get_for_tenant()
         if schedule is None:

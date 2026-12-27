@@ -35,7 +35,7 @@ Coverage
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -67,7 +67,7 @@ from core.repositories.case_working_file_repository import (
 )
 from tests._case_record_seed import seed_record_entry
 
-_T0 = datetime(2026, 11, 2, 9, 0, tzinfo=timezone.utc)
+_T0 = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
 _MIN = timedelta(minutes=1)
 
 _KEPT_REF_FIELDS = {

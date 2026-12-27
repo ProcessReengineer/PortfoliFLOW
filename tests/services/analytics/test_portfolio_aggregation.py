@@ -45,7 +45,6 @@ from services.analytics.portfolio_aggregation import (
     group_fund_composition,
 )
 
-
 # ---------------------------------------------------------------------------
 # Fixtures (plain helpers — not pytest fixtures, faster + clearer).
 # ---------------------------------------------------------------------------

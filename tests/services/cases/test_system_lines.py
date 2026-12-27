@@ -30,7 +30,7 @@ beside their seams' own tests.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
@@ -82,11 +82,11 @@ from tests.services.irene._book_fixtures import (
 
 _LLM = ResolvedLLM(base_url="https://openrouter.test/api/v1", api_key="sk-sl", model="test-model")
 _AS_OF = date(2026, 11, 2)
-_T0 = datetime(2026, 11, 3, 9, 0, tzinfo=timezone.utc)
+_T0 = datetime(2026, 11, 3, 9, 0, tzinfo=UTC)
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 async def _finding_case(

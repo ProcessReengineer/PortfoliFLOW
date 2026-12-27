@@ -74,15 +74,15 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from dataclasses import dataclass, field
-from datetime import date as _date, datetime, time, timezone
+from datetime import UTC, datetime, time
+from datetime import date as _date
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
 
 import pandas as pd
-
-import re
 
 from core.exceptions import AnlVCodeUnknown, DataImportError, ValidationError
 from services.reporting.attributes_partition import (
@@ -1128,7 +1128,7 @@ def _coerce_attr_date(raw: Any) -> _date | None:
         # datetime in an object-dtype cell. An Excel date is a naive
         # midnight, so the UTC instant maps back to the same calendar day.
         try:
-            return datetime.fromtimestamp(raw / 1000, tz=timezone.utc).date()
+            return datetime.fromtimestamp(raw / 1000, tz=UTC).date()
         except (OverflowError, OSError, ValueError):
             return None
     if isinstance(raw, str):
@@ -2670,7 +2670,7 @@ class InvestmentExtractor:
                     # zero-call / zero-distribution row.
                     continue
 
-                flow_timestamp = datetime.combine(as_of, time(12, 0), tzinfo=timezone.utc)
+                flow_timestamp = datetime.combine(as_of, time(12, 0), tzinfo=UTC)
                 cashflows.append(
                     ImportedCashflow(
                         flow_timestamp=flow_timestamp,
@@ -2735,7 +2735,7 @@ class InvestmentExtractor:
                         )
                     )
                     continue
-                flow_timestamp = datetime.combine(as_of, time(12, 0), tzinfo=timezone.utc)
+                flow_timestamp = datetime.combine(as_of, time(12, 0), tzinfo=UTC)
                 income.append(
                     ImportedCashflow(
                         flow_timestamp=flow_timestamp,

@@ -35,7 +35,6 @@ from core.repositories.country_repository import CountryRepository
 from core.tenant_constants import SENTINEL_TENANT_ID
 from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 
-
 runner = CliRunner()
 
 _EXPECTED_REGION_COUNT = 12

@@ -33,7 +33,8 @@ to be able to reach it (an ``approved`` ticket has no gesture in v1).
 from __future__ import annotations
 
 import re
-from datetime import date as _date, datetime, timezone
+from datetime import UTC, datetime
+from datetime import date as _date
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
@@ -72,9 +73,8 @@ from services.transactions.constants import (
 from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 from web.routes.transactions import _flow_of
 
-
 _TRADE_DATE = _date(2026, 3, 2)
-_NOW = datetime(2026, 3, 2, 9, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 3, 2, 9, 0, tzinfo=UTC)
 _OTHER_TENANT_ID = UUID("11111111-2222-3333-4444-555555555555")
 
 

@@ -24,14 +24,13 @@ Coverage
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from core.repositories import tenant_context
 from core.repositories.irene_schedule_repository import IreneScheduleRepository
-
 
 # ---------------------------------------------------------------------------
 # ISC-01: upsert roundtrip
@@ -40,7 +39,7 @@ from core.repositories.irene_schedule_repository import IreneScheduleRepository
 
 async def test_isc01_upsert_tenant_schedule_roundtrip(app_engine: AsyncEngine, seed_tenant) -> None:
     tenant_id = await seed_tenant("ISC-01")
-    due = datetime(2026, 7, 3, 6, 0, tzinfo=timezone.utc)
+    due = datetime(2026, 7, 3, 6, 0, tzinfo=UTC)
 
     async with tenant_context(app_engine, tenant_id) as session:
         repo = IreneScheduleRepository(session)
@@ -76,8 +75,8 @@ async def test_isc01_upsert_tenant_schedule_roundtrip(app_engine: AsyncEngine, s
 
 async def test_isc02_upsert_updates_in_place(app_engine: AsyncEngine, seed_tenant) -> None:
     tenant_id = await seed_tenant("ISC-02")
-    due0 = datetime(2026, 7, 3, 6, 0, tzinfo=timezone.utc)
-    due1 = datetime(2026, 7, 4, 5, 0, tzinfo=timezone.utc)
+    due0 = datetime(2026, 7, 3, 6, 0, tzinfo=UTC)
+    due1 = datetime(2026, 7, 4, 5, 0, tzinfo=UTC)
 
     async with tenant_context(app_engine, tenant_id) as session:
         repo = IreneScheduleRepository(session)
@@ -116,7 +115,7 @@ async def test_isc02_upsert_updates_in_place(app_engine: AsyncEngine, seed_tenan
 async def test_isc03_cross_tenant_invisibility(app_engine: AsyncEngine, seed_tenant) -> None:
     tenant_a = await seed_tenant(name="A")
     tenant_b = await seed_tenant(name="B")
-    due = datetime(2026, 7, 3, 6, 0, tzinfo=timezone.utc)
+    due = datetime(2026, 7, 3, 6, 0, tzinfo=UTC)
 
     async with tenant_context(app_engine, tenant_a) as session:
         await IreneScheduleRepository(session).upsert_tenant_schedule(
@@ -141,9 +140,9 @@ async def test_isc03_cross_tenant_invisibility(app_engine: AsyncEngine, seed_ten
 
 async def test_isc04_mark_beat_done_advances_schedule(app_engine: AsyncEngine, seed_tenant) -> None:
     tenant_id = await seed_tenant("ISC-04")
-    due0 = datetime(2026, 7, 3, 6, 0, tzinfo=timezone.utc)
-    beat_at = datetime(2026, 7, 3, 6, 0, 5, tzinfo=timezone.utc)
-    next_due = datetime(2026, 7, 4, 6, 0, tzinfo=timezone.utc)
+    due0 = datetime(2026, 7, 3, 6, 0, tzinfo=UTC)
+    beat_at = datetime(2026, 7, 3, 6, 0, 5, tzinfo=UTC)
+    next_due = datetime(2026, 7, 4, 6, 0, tzinfo=UTC)
 
     async with tenant_context(app_engine, tenant_id) as session:
         repo = IreneScheduleRepository(session)

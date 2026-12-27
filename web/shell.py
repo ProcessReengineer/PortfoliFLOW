@@ -31,7 +31,6 @@ from dataclasses import dataclass
 
 from fastapi import Request
 
-
 _SIDEBAR_COOKIE_NAME: str = "pf_sidebar_collapsed"
 
 

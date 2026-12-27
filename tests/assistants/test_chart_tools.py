@@ -20,7 +20,6 @@ import pytest
 
 from services.tools.chart_tools import generate_chart
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -196,7 +195,6 @@ class TestChartToolRegistration:
     def test_generate_chart_registered_on_import(self) -> None:
         """generate_chart tool is present in the ToolRegistry after import."""
         import services.tools.chart_tools  # noqa: F401 — triggers registration
-
         from services.tool_registry import get_tool_registry
 
         reg = get_tool_registry()

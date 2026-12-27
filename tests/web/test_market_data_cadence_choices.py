@@ -21,7 +21,7 @@ someone adds it to the vocabulary. That is what this test is for.
 from __future__ import annotations
 
 from services.irene.scheduling import _SUPPORTED_CADENCES
-from web.routes.market_data import CADENCE_LABELS, _CADENCE_CHOICES
+from web.routes.market_data import _CADENCE_CHOICES, CADENCE_LABELS
 
 
 def test_market_data_offers_the_sub_hourly_intervals() -> None:

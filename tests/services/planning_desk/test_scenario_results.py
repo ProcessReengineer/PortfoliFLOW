@@ -27,7 +27,7 @@ What is pinned here, one section per §5 verification of the S34.3 brief:
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -57,7 +57,7 @@ from services.planning_desk.scenario_results import (
 
 _TENANT = UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 _USER = UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
-_NOW = datetime(2026, 7, 14, 12, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 7, 14, 12, 0, tzinfo=UTC)
 
 #: A quarter-end seam so the grid's arithmetic is readable.
 _T0 = date(2026, 6, 30)

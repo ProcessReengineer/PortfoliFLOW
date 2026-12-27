@@ -23,12 +23,11 @@ from __future__ import annotations
 
 import secrets
 from typing import cast
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
-
-from uuid import UUID
 
 from core.repositories._session import tenant_context
 from core.tenant_constants import SYSTEM_TENANT_ID

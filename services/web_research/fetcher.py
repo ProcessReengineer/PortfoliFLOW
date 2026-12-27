@@ -24,7 +24,7 @@ import logging
 import re
 from calendar import timegm
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import feedparser
@@ -267,7 +267,7 @@ def _coerce_published_at(entry: Any) -> tuple[datetime | None, list[str]]:
         if struct_time is not None:
             try:
                 epoch = timegm(struct_time)
-                return datetime.fromtimestamp(epoch, tz=timezone.utc), tried
+                return datetime.fromtimestamp(epoch, tz=UTC), tried
             except (TypeError, ValueError, OverflowError):
                 pass
 
@@ -305,8 +305,8 @@ def _to_utc(dt: datetime) -> datetime:
     timezone are rare and the safer default is UTC over the local wall clock.
     """
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def parse_feed(raw: bytes, source_name: str, tags: tuple[str, ...] = ()) -> list[FeedItem]:

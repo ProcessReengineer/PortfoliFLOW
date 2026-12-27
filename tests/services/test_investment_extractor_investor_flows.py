@@ -31,11 +31,10 @@ Coverage
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from services.data_normalization import InvestmentExtractor
-
 
 # ---------------------------------------------------------------------------
 # Payload builders (shared idiom with the sibling extractor suites)
@@ -100,11 +99,11 @@ def test_cash_column_yields_investor_flows_on_all_four_sheets() -> None:
     # Cash Flow In plan → a planned contribution: positive, plan.
     contribution_plan = by_kind_sign[("plan", "in")]
     assert contribution_plan.amount == Decimal("7000.0")
-    assert contribution_plan.flow_timestamp == datetime(2024, 9, 30, 12, 0, tzinfo=timezone.utc)
+    assert contribution_plan.flow_timestamp == datetime(2024, 9, 30, 12, 0, tzinfo=UTC)
     # Cash Flow Out actual → a realised withdrawal: negative, actual.
     withdrawal_actual = by_kind_sign[("actual", "out")]
     assert withdrawal_actual.amount == Decimal("-2000.0")
-    assert withdrawal_actual.flow_timestamp == datetime(2024, 6, 30, 12, 0, tzinfo=timezone.utc)
+    assert withdrawal_actual.flow_timestamp == datetime(2024, 6, 30, 12, 0, tzinfo=UTC)
     # And the other two corners of the 2×2.
     assert by_kind_sign[("actual", "in")].amount == Decimal("5000.0")
     assert by_kind_sign[("plan", "out")].amount == Decimal("-3000.0")

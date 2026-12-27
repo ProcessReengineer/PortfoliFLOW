@@ -107,9 +107,9 @@ from __future__ import annotations
 import json
 import logging
 import re
-from datetime import datetime, timezone
-from typing import Any
 from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
 
 from core.exceptions import PortfoliFlowError
 from services.tool_classes import ToolClass
@@ -170,7 +170,7 @@ def _wrap_untrusted(tool_name: str, raw_result: str) -> str:
         A single ``<external_content>`` block with ``trust="untrusted"``.
     """
     source = f"tool:{tool_name}"
-    fetched_at = datetime.now(timezone.utc).isoformat()
+    fetched_at = datetime.now(UTC).isoformat()
     body = raw_result
     try:
         parsed = json.loads(raw_result)

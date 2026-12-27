@@ -38,7 +38,6 @@ from cli import app
 from core.tenant_constants import SENTINEL_TENANT_ID
 from tests._db_fixtures import DATABASE_URL_SUPERUSER
 
-
 runner = CliRunner()
 
 

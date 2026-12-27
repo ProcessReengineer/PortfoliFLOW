@@ -80,7 +80,7 @@ import logging
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, cast
 from urllib.parse import quote
@@ -113,6 +113,14 @@ from core.models.watchpoint import (
 )
 from core.repositories._session import tenant_context
 from core.repositories.case_repository import CaseDTO, CaseRepository
+from core.repositories.floor_calibration_repository import (
+    CAP_COLUMNS,
+    DELTA_COLUMNS,
+    FLOOR_COLUMNS,
+    WARN_COLUMNS,
+    FloorCalibrationDTO,
+    FloorCalibrationRepository,
+)
 from core.repositories.investment_identifier_repository import (
     InvestmentIdentifierRepository,
 )
@@ -128,14 +136,6 @@ from core.repositories.irene_finding_repository import (
 from core.repositories.irene_schedule_repository import (
     IreneScheduleDTO,
     IreneScheduleRepository,
-)
-from core.repositories.floor_calibration_repository import (
-    CAP_COLUMNS,
-    DELTA_COLUMNS,
-    FLOOR_COLUMNS,
-    WARN_COLUMNS,
-    FloorCalibrationDTO,
-    FloorCalibrationRepository,
 )
 from core.repositories.limits_repository import LimitsRepository
 from core.repositories.user_repository import UserDTO, UserRepository
@@ -485,7 +485,7 @@ def _engine(request: Request) -> AsyncEngine:
 
 def _now() -> datetime:
     """Return the current instant as a timezone-aware UTC datetime."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 # ---------------------------------------------------------------------------
@@ -1865,7 +1865,7 @@ def _journal_period_start(period: str, *, now: datetime, zone: ZoneInfo) -> date
     if period == "quarter":
         local = now.astimezone(zone)
         month = 3 * ((local.month - 1) // 3) + 1
-        return datetime(local.year, month, 1, tzinfo=zone).astimezone(timezone.utc)
+        return datetime(local.year, month, 1, tzinfo=zone).astimezone(UTC)
     return None
 
 
@@ -2075,7 +2075,7 @@ async def _journal_page(
             rows = [row for row in rows if row["event_at"].astimezone(zone).date() != oldest_day]
             next_before = datetime.combine(
                 oldest_day + timedelta(days=1), datetime.min.time(), tzinfo=zone
-            ).astimezone(timezone.utc)
+            ).astimezone(UTC)
         else:
             # One day overflows a page: continue inside it. A tie on the
             # exact instant across sources would be skipped — accepted, the

@@ -14,7 +14,7 @@ and identical ``subject_key``s.
 from __future__ import annotations
 
 import random
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from services.analytics.rss_bucketing import form_subject_key, item_identity
 from services.irene.delta_config import DEFAULT_DELTA_THRESHOLDS
@@ -23,11 +23,11 @@ from tests.services.irene._rss_fixtures import StubEmbedder, make_item
 
 
 def _dt(day: int, hour: int, minute: int = 0) -> datetime:
-    return datetime(2026, 6, day, hour, minute, tzinfo=timezone.utc)
+    return datetime(2026, 6, day, hour, minute, tzinfo=UTC)
 
 
 def _now() -> datetime:
-    return datetime(2026, 6, 30, 12, 0, tzinfo=timezone.utc)
+    return datetime(2026, 6, 30, 12, 0, tzinfo=UTC)
 
 
 # ---------------------------------------------------------------------------

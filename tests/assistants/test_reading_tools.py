@@ -31,7 +31,7 @@ import logging
 from collections.abc import AsyncIterator, Callable, Generator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from importlib.util import resolve_name
 from pathlib import Path
 from typing import Any
@@ -63,11 +63,10 @@ from services.tools.reading_tools import get_reading, list_readings, search_read
 from services.turn_state import TurnState, run_in_turn
 from tests._db_fixtures import DATABASE_URL
 
-
 _TOOL_NAMES = ("list_readings", "get_reading", "search_readings")
 _ENVELOPE_KEYS = {"source", "fetched_at", "body"}
 
-_T0 = datetime(2026, 10, 1, 9, 0, tzinfo=timezone.utc)
+_T0 = datetime(2026, 10, 1, 9, 0, tzinfo=UTC)
 _HOUR = timedelta(hours=1)
 
 _NO_READING = (

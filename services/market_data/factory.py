@@ -32,10 +32,9 @@ matrix's declaration for a ``forced_only`` provider.
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from collections.abc import Callable
 
 import yaml
 

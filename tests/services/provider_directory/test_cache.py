@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
@@ -52,9 +52,7 @@ _ETAG: Final[str] = '"v1-abc123"'
 def _noon_utc(iso_day: object, *, plus_days: int = 0) -> datetime:
     """Noon UTC on a day stated by the document under test, never a literal."""
     assert isinstance(iso_day, str)
-    return datetime.fromisoformat(iso_day).replace(hour=12, tzinfo=timezone.utc) + timedelta(
-        days=plus_days
-    )
+    return datetime.fromisoformat(iso_day).replace(hour=12, tzinfo=UTC) + timedelta(days=plus_days)
 
 
 def _meta(fetched_at: datetime, *, version: int = 1, etag: str | None = _ETAG) -> CacheMeta:

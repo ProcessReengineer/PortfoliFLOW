@@ -33,7 +33,7 @@ Test categories mirror Kickoff #2 §6.2:
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -58,7 +58,6 @@ from services.analytics.limit_coverage import (
     compute_coverage,
 )
 
-
 # ---------------------------------------------------------------------
 # Helpers — DTO fabrication
 # ---------------------------------------------------------------------
@@ -69,7 +68,7 @@ def _D(value: str | int | float) -> Decimal:
     return Decimal(str(value))
 
 
-_NOW: datetime = datetime(2024, 1, 1, tzinfo=timezone.utc)
+_NOW: datetime = datetime(2024, 1, 1, tzinfo=UTC)
 _TENANT_ID: UUID = UUID("00000000-0000-0000-0000-000000000001")
 _USER_ID: UUID = UUID("00000000-0000-0000-0000-0000000000aa")
 

@@ -25,6 +25,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
+from services.analytics.portfolio_aggregation import FundCompositionBreakdown
 from services.chart_specs import cash_flow_timeline, scenario_impact
 from services.chart_specs.scenario_impact import (
     SEAM_COLOUR,
@@ -35,7 +36,6 @@ from services.planning_desk.scenario_results import (
     ScenarioResult,
     ScenarioSeriesPair,
 )
-from services.analytics.portfolio_aggregation import FundCompositionBreakdown
 
 _GRID: tuple[date, ...] = (
     date(2025, 12, 31),

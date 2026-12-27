@@ -68,12 +68,12 @@ from core.repositories.case_working_file_repository import (
     CaseKeptDTO,
     CaseKeptRepository,
     CasePointRepository,
+    CaseProposalRepository,
     CaseThreadRepository,
 )
 from core.repositories.irene_briefing_repository import IreneBriefingRepository
 from core.repositories.irene_finding_repository import IreneFindingRepository
 from core.tenant_constants import SENTINEL_TENANT_ID
-from core.repositories.case_working_file_repository import CaseProposalRepository
 from services.ai_models import Message, MessageRole
 from services.ai_service_core import StreamEvent, SynthesisResult
 from services.auth.session import hash_session_token
@@ -95,7 +95,6 @@ from web.routes.chat import (
     _set_active_brief,
 )
 from web.settings import WebSettings
-
 
 # ---------------------------------------------------------------------------
 # Fake AIServiceCore — records the system prompt it is handed each turn.

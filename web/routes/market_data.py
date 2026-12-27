@@ -47,7 +47,7 @@ the web layer holds no provider dependency (ADR-0093 verification gate).
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, cast
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -169,7 +169,7 @@ def _engine(request: Request) -> AsyncEngine:
 
 def _now() -> datetime:
     """Return the current instant as a timezone-aware UTC datetime."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _panel_context(

@@ -24,7 +24,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
 
-
 _TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "web" / "templates"
 
 

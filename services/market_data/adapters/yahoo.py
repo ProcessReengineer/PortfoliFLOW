@@ -47,7 +47,7 @@ types; a Yahoo "symbol not found" error payload maps to
 
 from __future__ import annotations
 
-from datetime import datetime, time, timedelta, timezone
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -246,7 +246,7 @@ class YahooAdapter:
 
 def _to_epoch(day: Any) -> int:
     """Return the UTC-midnight epoch seconds for a calendar ``day``."""
-    return int(datetime.combine(day, time.min, tzinfo=timezone.utc).timestamp())
+    return int(datetime.combine(day, time.min, tzinfo=UTC).timestamp())
 
 
 def _local_date(unix_ts: Any, gmtoffset: int) -> Any:
@@ -256,7 +256,7 @@ def _local_date(unix_ts: Any, gmtoffset: int) -> Any:
     timestamp resolves to its exchange-local trading day rather than a UTC date
     that could roll across midnight for far-from-UTC exchanges.
     """
-    return datetime.fromtimestamp(int(unix_ts) + gmtoffset, tz=timezone.utc).date()
+    return datetime.fromtimestamp(int(unix_ts) + gmtoffset, tz=UTC).date()
 
 
 def _safe_json(response: httpx.Response) -> Any:

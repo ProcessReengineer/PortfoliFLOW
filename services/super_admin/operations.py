@@ -33,7 +33,7 @@ import logging
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -1148,7 +1148,7 @@ async def seed_tenant_defaults(
         await install_market_data_system_actor(UserRepository(session))
         await install_market_data_schedule(
             MarketDataScheduleRepository(session),
-            now=datetime.now(timezone.utc),
+            now=datetime.now(UTC),
         )
         _LOG.info(
             "seed_tenant_defaults: market-data system actor + schedule installed for tenant %s",
@@ -1161,7 +1161,7 @@ async def seed_tenant_defaults(
     async with tenant_context(engine, tenant_id, user_id=actor_user_id) as session:
         await install_irene_schedule(
             IreneScheduleRepository(session),
-            now=datetime.now(timezone.utc),
+            now=datetime.now(UTC),
         )
         _LOG.info(
             "seed_tenant_defaults: irene schedule installed for tenant %s",

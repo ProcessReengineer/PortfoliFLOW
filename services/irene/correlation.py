@@ -28,8 +28,8 @@ resolved it upstream (ADR-0087 §1.5 / ADR-0088).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 from services.irene.internal_delta import EligibleFinding
 from services.irene.rss_delta import RssEligibleFinding

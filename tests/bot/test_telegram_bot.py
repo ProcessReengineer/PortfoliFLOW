@@ -27,7 +27,6 @@ import pytest
 
 from core.exceptions import ConfigurationError
 
-
 _BOT_ENV_VARS = (
     "TELEGRAM_BOT_ENABLED",
     "TELEGRAM_BOT_TOKEN",

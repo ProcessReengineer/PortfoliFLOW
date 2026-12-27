@@ -31,7 +31,6 @@ from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
 from web.shell import all_sections, landing_section_for
 
-
 _REPO_ROOT: Path = Path(__file__).resolve().parents[2]
 
 

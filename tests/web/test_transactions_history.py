@@ -31,7 +31,8 @@ show, undo or refuse to undo.
 from __future__ import annotations
 
 import re
-from datetime import date as _date, datetime, timezone
+from datetime import UTC, datetime
+from datetime import date as _date
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
@@ -75,11 +76,10 @@ from services.transactions.ticket_service import TicketService
 from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 from web.routes.transactions import _flow_of
 
-
 _TRADE_DATE = _date(2026, 3, 2)
 _LATER_DATE = _date(2026, 4, 20)
 _OPENING_DATE = _date(2026, 1, 2)
-_NOW = datetime(2026, 3, 2, 9, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 3, 2, 9, 0, tzinfo=UTC)
 _TODAY = _date(2026, 3, 2)
 _REASON = "booked against the wrong custodian statement"
 

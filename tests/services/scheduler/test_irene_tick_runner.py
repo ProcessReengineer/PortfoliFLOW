@@ -41,7 +41,6 @@ from services.irene.scheduling import DueTenant
 from services.llm_defaults import DEFAULT_MODEL
 from services.scheduler.tick_runner import run_irene_tick
 
-
 # ---------------------------------------------------------------------------
 # Fakes
 # ---------------------------------------------------------------------------

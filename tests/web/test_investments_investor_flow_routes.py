@@ -37,7 +37,6 @@ from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
 from tests._db_fixtures import DATABASE_URL
 
-
 # ---------------------------------------------------------------------------
 # Fixtures (the house idiom of tests/web/test_investments_write_routes.py)
 # ---------------------------------------------------------------------------

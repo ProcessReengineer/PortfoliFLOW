@@ -30,7 +30,7 @@ Coverage
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -43,7 +43,6 @@ from core.repositories.trade_ticket_repository import TradeTicketDTO
 from services.transactions.constants import (
     INCOMPLETE_COMMITMENT_SHAPE,
     INCOMPLETE_MISSING_MASTER_DATA,
-    REVERSAL_CAUSE_UNRESTORABLE,
     MD_ACQUIRED_NAV,
     MD_ANLV_CODE,
     MD_ASSET_CLASS_ID,
@@ -59,6 +58,7 @@ from services.transactions.constants import (
     MD_PURCHASE_PRICE,
     MD_REGION,
     MD_VINTAGE_YEAR,
+    REVERSAL_CAUSE_UNRESTORABLE,
 )
 from services.transactions.emission import (
     CASH_UNIT_PRICE,
@@ -73,7 +73,7 @@ from services.transactions.emission import (
 )
 
 _TRADE_DATE = date(2026, 8, 31)
-_NOW = datetime(2026, 8, 31, 9, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 8, 31, 9, 0, tzinfo=UTC)
 _INSTRUMENT = UUID("11111111-1111-1111-1111-111111111111")
 _CASH = UUID("22222222-2222-2222-2222-222222222222")
 _ACTOR = UUID("33333333-3333-3333-3333-333333333333")
@@ -555,9 +555,7 @@ def test_te10_restores_a_false_flag_too() -> None:
 def test_te10_updated_at_may_move_without_blocking() -> None:
     """The booking's own ``set_active`` bumped it; comparing it would refuse everything."""
     image = investment_before_image(_same_investment())
-    moved = _same_investment(
-        is_active=False, updated_at=datetime(2026, 9, 1, 12, 0, tzinfo=timezone.utc)
-    )
+    moved = _same_investment(is_active=False, updated_at=datetime(2026, 9, 1, 12, 0, tzinfo=UTC))
 
     assert restore_from_before_image(moved, image) is True
 

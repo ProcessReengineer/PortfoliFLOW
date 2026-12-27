@@ -51,7 +51,7 @@ Coverage
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -97,8 +97,8 @@ from services.transactions.emission import (
     EFFECT_POSITION_TXN,
 )
 
-_NOW = datetime(2026, 8, 31, 9, 0, tzinfo=timezone.utc)
-_REVERSED_AT = datetime(2026, 9, 2, 14, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 8, 31, 9, 0, tzinfo=UTC)
+_REVERSED_AT = datetime(2026, 9, 2, 14, 0, tzinfo=UTC)
 _TRADE_DATE = date(2026, 8, 31)
 _TODAY = date(2026, 8, 31)
 _OPENING_DATE = date(2026, 1, 2)

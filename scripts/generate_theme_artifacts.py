@@ -42,9 +42,9 @@ import json
 import logging
 import re
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
-from collections.abc import Mapping
 
 logger = logging.getLogger(__name__)
 

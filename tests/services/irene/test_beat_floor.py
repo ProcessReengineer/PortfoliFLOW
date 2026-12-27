@@ -17,7 +17,7 @@ dropped rather than persisted at a fabricated urgency.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import text
@@ -37,7 +37,6 @@ from tests.services.irene._book_fixtures import (
     seed_user,
 )
 from tests.services.irene._rss_fixtures import StubEmbedder, make_item
-
 
 #: The per-tenant resolution the tick threads into every beat since
 #: ADR-0112 §4b. The beat no longer takes a bare model string.
@@ -78,7 +77,7 @@ class _StubCore:
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _surface(subject_key: str, **args: Any) -> dict[str, Any]:
@@ -160,7 +159,7 @@ async def test_informational_band_strips_options(app_engine: AsyncEngine, seed_t
     supplied are dropped from the persisted payload.
     """
     tenant_id = await seed_tenant("floor-info")
-    published = datetime(2026, 6, 30, 9, tzinfo=timezone.utc)
+    published = datetime(2026, 6, 30, 9, tzinfo=UTC)
     items = [
         make_item("https://m/1", "POLICY: one", published, tags=("macro",), source="ECB"),
         make_item("https://m/2", "POLICY: two", published, tags=("macro",), source="FT"),
@@ -228,7 +227,7 @@ async def test_corroborated_rss_persists_as_internal_and_is_not_capped(
     user_id = await seed_user(superuser_engine, tenant_id)
     await seed_book(app_engine, tenant_id, user_id, latest_nav=BREACH_NAV)
 
-    published = datetime(2026, 6, 30, 9, tzinfo=timezone.utc)
+    published = datetime(2026, 6, 30, 9, tzinfo=UTC)
     items = [
         make_item("https://e/1", "EQ: selloff", published, tags=("equities",), source="FT"),
         make_item("https://e/2", "EQ: rout", published, tags=("equities",), source="RTRS"),

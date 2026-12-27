@@ -15,11 +15,11 @@ from __future__ import annotations
 from typing import Any
 
 from services.chart_specs import build_rating_maturity_split_spec
+from services.chart_specs.base import get_chart_theme
 from services.chart_specs.investment_rating_maturity_split import (
     MATURITY_ORDER,
     RATING_ORDER,
 )
-from services.chart_specs.base import get_chart_theme
 
 
 def _ratings() -> dict[str, float]:

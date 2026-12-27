@@ -33,7 +33,7 @@ Coverage:
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timezone
+from datetime import UTC, date, datetime, time
 from decimal import Decimal
 
 import pytest
@@ -114,7 +114,7 @@ def _service(session, *, with_position_model: bool = False) -> InvestmentService
 
 
 def _noon(day: date) -> datetime:
-    return datetime.combine(day, time(12, 0), tzinfo=timezone.utc)
+    return datetime.combine(day, time(12, 0), tzinfo=UTC)
 
 
 async def _open_position(app_engine, tenant_id, actor, inv, *, units: str, on: date) -> None:

@@ -29,7 +29,6 @@ from uuid import UUID
 import numpy as np
 import pandas as pd
 
-from services.analytics.sample_window import restrict_to_common_window
 from core.repositories.fx_rate_repository import FxRateRepository
 from core.repositories.investment_cashflow_repository import (
     InvestmentCashflowRepository,
@@ -53,6 +52,7 @@ from services.analytics import (
     compute_tangency_portfolio,
     derive_expected_returns_and_cov,
 )
+from services.analytics.sample_window import restrict_to_common_window
 from services.fx.functional_currency import (
     PortfolioFxConverter,
     build_portfolio_fx_converter,

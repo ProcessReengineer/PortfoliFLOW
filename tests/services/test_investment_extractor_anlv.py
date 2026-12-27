@@ -23,7 +23,6 @@ from services.data_normalization.investment_extractor import (
     _normalise_anlv_code,
 )
 
-
 # ---------------------------------------------------------------------------
 # _normalise_anlv_code
 # ---------------------------------------------------------------------------

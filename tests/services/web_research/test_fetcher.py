@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from datetime import timezone
+from datetime import UTC
 
 import httpx
 import pytest
@@ -19,7 +19,6 @@ from services.web_research.fetcher import (
     fetch_url,
     parse_feed,
 )
-
 
 _ARTICLE_HTML = """
 <html>
@@ -198,7 +197,7 @@ class TestCoerceTimestamp:
         assert len(items) == 1
         assert items[0].url == ("https://www.esma.europa.eu/press-news/esma-news/jc-annual-report")
         # 13:58:36 +02:00 normalises to 11:58:36 UTC.
-        assert items[0].published_at.tzinfo is timezone.utc
+        assert items[0].published_at.tzinfo is UTC
         assert items[0].published_at.hour == 11
         assert items[0].published_at.minute == 58
 
@@ -350,7 +349,7 @@ class TestParseFeed:
         )
         assert items[0].title == "ECB holds rates"
         assert items[0].source_name == "ECB"
-        assert items[0].published_at.tzinfo is timezone.utc
+        assert items[0].published_at.tzinfo is UTC
         assert items[0].published_at.year == 2026
         assert items[0].description and "unchanged" in items[0].description
 

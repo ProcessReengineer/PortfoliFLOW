@@ -24,7 +24,7 @@ table before and after each test so no fixture data leaks across.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 from uuid import UUID
@@ -38,7 +38,6 @@ from core.tenant_constants import PRIMARY_TENANT_ID, SYSTEM_TENANT_ID
 from services.auth.session import hash_session_token
 from services.password_hashing import hash_password
 from web.tick_scheduler import TickSchedulerHandle, TickSchedulerStatus
-
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -651,7 +650,7 @@ def test_platform_card_reports_the_built_in_scheduler(
     """Internal mode: source, heartbeat, last completed tick, interval."""
     _present_internal_scheduler(
         super_admin_client,
-        last_tick_at=datetime(2026, 8, 11, 9, 14, tzinfo=timezone.utc),
+        last_tick_at=datetime(2026, 8, 11, 9, 14, tzinfo=UTC),
     )
     response = super_admin_client.get("/super-admin/tenants", headers={"host": "localhost"})
 

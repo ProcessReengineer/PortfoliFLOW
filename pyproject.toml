@@ -90,13 +90,14 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "PLC0415"]
 # RUF100 from flagging those directives as unused. ADR-0109 §1.
 external = ["ARG", "BLE", "PLC2701", "PLR0913", "PT", "SLF"]
 ignore = [
+    # Off for good, not staged (owner's decision of 2026-12-23): these flag
+    # typographic characters — dashes, quotes, multiplication signs — in
+    # strings, docstrings and comments, and here such characters are meant.
+    "RUF001",
+    "RUF002",
+    "RUF003",
     # Over the >50-hit threshold at adoption time — staged adoption, ADR-0109 §1.
-    "RUF002", # 276 hits — staged adoption, ADR-0109 §1
-    "UP017",  # 235 hits — staged adoption, ADR-0109 §1
-    "I001",   # 155 hits — staged adoption, ADR-0109 §1
     "E501",   # 131 hits — staged adoption, ADR-0109 §1
-    "RUF003", # 96 hits — staged adoption, ADR-0109 §1
-    "RUF001", # 89 hits — staged adoption, ADR-0109 §1
     # Under the threshold, but the fix demands restructuring or a per-site
     # semantic decision rather than a mechanical edit — staged on the same
     # mechanism, ADR-0109 §1, so the adoption commit stays reviewable.
@@ -129,9 +130,13 @@ extend-immutable-calls = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
+# A committed migration is not edited (AGENTS.md), so I001 and UP017, adopted
+# later, do not reach back into them.
+"db/migrations/versions/**" = ["I001", "UP017"]
 # The DataStore-coupled surface is scheduled for decommission, not
 # modernisation (#035, ADR-0094 §5). Findings here are recorded, not fixed.
-"modules/**" = ["RUF022", "RUF100", "SIM102", "SIM910"]
+# The order of a module registry's imports is its registration order (I001).
+"modules/**" = ["I001", "RUF022", "RUF100", "SIM102", "SIM910"]
 "services/reporting/**" = ["RUF022", "SIM103", "SIM108"]
 # Tests import inside test functions on purpose (fixtures, monkeypatched
 # modules, optional dependencies); PLC0415 guards production code only.

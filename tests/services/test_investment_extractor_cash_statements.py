@@ -43,7 +43,6 @@ from services.data_normalization.excel_workbook_loader import (
     validate_workbook,
 )
 
-
 # ---------------------------------------------------------------------------
 # Snapshot helpers — the JSONB shape the upload path persists
 # ---------------------------------------------------------------------------

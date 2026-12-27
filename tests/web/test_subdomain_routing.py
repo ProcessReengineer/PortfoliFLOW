@@ -24,7 +24,6 @@ from starlette.testclient import TestClient
 
 from core.tenant_constants import SENTINEL_TENANT_ID
 
-
 _PRIMARY_SUBDOMAIN: str = "minathena-capital"
 _OTHER_TENANT_ID: UUID = uuid4()
 _OTHER_SUBDOMAIN: str = "vwn"

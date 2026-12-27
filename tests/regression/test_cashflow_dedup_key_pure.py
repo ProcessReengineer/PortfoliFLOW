@@ -21,7 +21,7 @@ machine-enforces two properties of
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from uuid import UUID
@@ -48,7 +48,7 @@ _FORBIDDEN_IMPORT_TOKENS: tuple[str, ...] = (
 )
 
 _UUID = UUID("11111111-1111-1111-1111-111111111111")
-_TS = datetime(2024, 6, 1, 12, 0, tzinfo=timezone.utc)
+_TS = datetime(2024, 6, 1, 12, 0, tzinfo=UTC)
 
 
 def _base_key() -> str:
@@ -109,7 +109,7 @@ def test_every_identity_field_participates_in_the_key() -> None:
         ),
         compute_cashflow_dedup_key(
             investment_id=_UUID,
-            flow_timestamp=datetime(2024, 6, 2, 12, 0, tzinfo=timezone.utc),
+            flow_timestamp=datetime(2024, 6, 2, 12, 0, tzinfo=UTC),
             flow_type="dividend",
             flow_kind="actual",
             amount=Decimal("10.50"),

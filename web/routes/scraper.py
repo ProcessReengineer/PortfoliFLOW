@@ -72,7 +72,7 @@ import uuid
 from collections import OrderedDict
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
-from datetime import timezone
+from datetime import UTC
 from typing import Any, Literal, cast
 from uuid import UUID
 
@@ -777,7 +777,7 @@ def _dedup_rows(
         rows.append(
             {
                 "filename": document.filename,
-                "read_on": newest.read_at.astimezone(timezone.utc).date().isoformat(),
+                "read_on": newest.read_at.astimezone(UTC).date().isoformat(),
                 "label": newest.label,
                 "number": newest.reading_number,
                 "earlier": len(readings) - 1,

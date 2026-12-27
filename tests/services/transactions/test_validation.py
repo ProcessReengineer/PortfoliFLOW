@@ -32,7 +32,6 @@ import pytest
 
 from services.transactions.validation import price_deviation_ratio, signed_deviation_ratio
 
-
 # ---------------------------------------------------------------------------
 # TV-01: the sign
 # ---------------------------------------------------------------------------

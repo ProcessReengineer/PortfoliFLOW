@@ -16,7 +16,7 @@ module — it is a helper.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
@@ -118,7 +118,7 @@ async def resolution(session: AsyncSession) -> WatchDeskResolution:
     function rather than hand-building a resolution, so they exercise the
     composition and the overlay read the beat runs on.
     """
-    return await resolve_watch_desk(session, as_of=datetime.now(timezone.utc))
+    return await resolve_watch_desk(session, as_of=datetime.now(UTC))
 
 
 async def seed_user(superuser_engine: AsyncEngine, tenant_id: UUID) -> UUID:

@@ -22,7 +22,6 @@ import pytest
 
 from core import ui_theme
 
-
 _CONFIG_DIR = Path(__file__).resolve().parent.parent.parent / "config"
 _UI_THEME_FILES = [
     _CONFIG_DIR / "ui_theme.json",

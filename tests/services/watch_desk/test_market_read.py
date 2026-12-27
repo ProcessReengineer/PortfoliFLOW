@@ -22,7 +22,7 @@ The claims that carry weight:
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pandas as pd
@@ -387,7 +387,7 @@ async def test_an_already_watched_instrument_stays_in_the_read(
             family="price",
             subject_key=f"price:{seeded['euro']}",
             display_name="Euro Equity",
-            effective_from=datetime.now(timezone.utc) - timedelta(hours=1),
+            effective_from=datetime.now(UTC) - timedelta(hours=1),
             instrument_id=seeded["euro"],
             drop_pct=D("5.0"),
             window_days=5,

@@ -19,7 +19,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import delete as sa_delete, func, select, text, update
+from sqlalchemy import delete as sa_delete
+from sqlalchemy import func, select, text, update
 
 from core.models.sector import Sector
 from core.repositories.base import BaseRepository

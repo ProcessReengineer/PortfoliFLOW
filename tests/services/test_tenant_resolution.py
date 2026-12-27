@@ -25,7 +25,6 @@ from services.tenant_resolution import (
     UnknownSubdomainError,
 )
 
-
 # ---------------------------------------------------------------------------
 # Pure subdomain extraction (synchronous, no DB)
 # ---------------------------------------------------------------------------

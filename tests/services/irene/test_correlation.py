@@ -12,7 +12,7 @@ is suppressed.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from services.irene.correlation import correlate
@@ -43,7 +43,7 @@ def _rss(subject_key: str, tag: str) -> RssEligibleFinding:
         url="https://x/1",
         title="RATE: something",
         source_name="ECB",
-        published_at=datetime(2026, 6, 30, 9, tzinfo=timezone.utc),
+        published_at=datetime(2026, 6, 30, 9, tzinfo=UTC),
     )
     return RssEligibleFinding(
         subject_key=subject_key,

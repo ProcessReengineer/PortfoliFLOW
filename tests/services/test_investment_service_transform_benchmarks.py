@@ -44,7 +44,6 @@ from core.repositories import (
 )
 from services.investments import InvestmentService
 
-
 # ---------------------------------------------------------------------------
 # Helpers — DataFrame builders that round-trip through the documented JSONB
 # ---------------------------------------------------------------------------

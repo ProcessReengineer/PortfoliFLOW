@@ -24,8 +24,8 @@ from services.analytics.irene_delta import (
     AcknowledgedState,
     DeltaDecision,
     SubjectObservation,
-    edge_band_from_status,
     decide_delta,
+    edge_band_from_status,
     mute_suppresses,
     subject_type_from_key,
 )

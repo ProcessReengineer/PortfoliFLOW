@@ -26,7 +26,7 @@ tests in ``test_watch_desk.py``.
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -165,7 +165,7 @@ def _observation(
 def _watch(
     *, subject_key: str, acknowledged_magnitude: str, acknowledged_at: datetime
 ) -> IreneWatchStateDTO:
-    now = datetime(2026, 8, 11, 8, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 8, 11, 8, 0, tzinfo=UTC)
     return IreneWatchStateDTO(
         id=uuid4(),
         tenant_id=_TENANT,
@@ -390,7 +390,7 @@ def test_note_explains_a_silence_below_the_re_trigger() -> None:
         watch=_watch(
             subject_key="price:x",
             acknowledged_magnitude="6.0",
-            acknowledged_at=datetime(2026, 8, 4, 8, 0, tzinfo=timezone.utc),
+            acknowledged_at=datetime(2026, 8, 4, 8, 0, tzinfo=UTC),
         ),
         fired=False,
         re_trigger_delta=Decimal("5.0"),

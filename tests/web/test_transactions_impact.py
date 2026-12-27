@@ -24,7 +24,8 @@ What they pin, and why each is worth a live-DB test rather than a pure one:
 
 from __future__ import annotations
 
-from datetime import date as _date, datetime, timezone
+from datetime import UTC, datetime
+from datetime import date as _date
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
@@ -65,14 +66,13 @@ from services.transactions.constants import (
 )
 from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 
-
 #: The seeded book's seam — its only actual statement date.
 T0 = _date(2026, 3, 31)
 
 #: A trade date comfortably inside the plan horizon.
 _TRADE_DATE = _date(2026, 6, 30)
 
-_NOW = datetime(2026, 3, 2, 9, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 3, 2, 9, 0, tzinfo=UTC)
 
 
 def _url(value: str | None) -> str:

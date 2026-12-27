@@ -27,7 +27,7 @@ repository owns (ADR-0116 §1/§3):
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -36,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from core.exceptions import WatchpointInvalid, WatchpointNotFound
 from core.repositories import WatchpointRepository, tenant_context
 
-_T0 = datetime(2026, 8, 1, 9, 0, tzinfo=timezone.utc)
+_T0 = datetime(2026, 8, 1, 9, 0, tzinfo=UTC)
 _T1 = _T0 + timedelta(days=7)
 _T2 = _T1 + timedelta(days=7)
 

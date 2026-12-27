@@ -53,7 +53,6 @@ from core.repositories import (
 from services.data_normalization import InvestmentExtractor
 from services.investments import InvestmentService
 
-
 # ---------------------------------------------------------------------------
 # Fixtures / helpers
 # ---------------------------------------------------------------------------

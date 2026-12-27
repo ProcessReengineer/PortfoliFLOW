@@ -67,7 +67,6 @@ from services.investments.pacing_rows import NO_PLAN_NOTE
 from services.password_hashing import hash_password
 from tests._db_fixtures import DATABASE_URL
 
-
 SECTION_URL = "/api/planning-desk/cash-flow-planning"
 
 #: The seeded book's seam — the only actual statement date it carries.

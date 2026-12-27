@@ -34,7 +34,7 @@ sector aggregations are covered by the unit tests under
 from __future__ import annotations
 
 import math
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from uuid import UUID, uuid4
 
 import pandas as pd
@@ -67,7 +67,7 @@ _QT_TOLERANCE = 1e-6
 
 
 def _make_investment_dto(name: str, vintage_year: int) -> InvestmentDTO:
-    now = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    now = datetime(2024, 1, 1, tzinfo=UTC)
     return InvestmentDTO(
         id=uuid4(),
         tenant_id=uuid4(),

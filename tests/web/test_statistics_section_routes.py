@@ -46,7 +46,6 @@ from core.repositories import (
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
 
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------

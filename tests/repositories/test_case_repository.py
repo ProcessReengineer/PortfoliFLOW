@@ -68,7 +68,7 @@ Legacy record rows (``note``, ``pin``, ``decision_record``) are seeded through
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from sqlalchemy import text
@@ -103,7 +103,7 @@ from tests._case_record_seed import seed_record_entry
 #: The b031 kinds retired for new writes (ADR-0138 §9, D-CS-B-91).
 _RETIRED_KINDS: tuple[str, ...] = ("note", "pin", "decision_record")
 
-_T0 = datetime(2026, 7, 21, 9, 0, tzinfo=timezone.utc)
+_T0 = datetime(2026, 7, 21, 9, 0, tzinfo=UTC)
 
 
 class _FakeUniqueViolation(Exception):
@@ -415,7 +415,7 @@ async def test_cr05_close_requires_note_and_writes_atomically(
 ) -> None:
     tenant_id = await seed_tenant("CR-05")
     user_id = await _seed_user(app_engine, tenant_id, "pm@cr05.example")
-    close_at = datetime(2026, 7, 22, 15, 30, tzinfo=timezone.utc)
+    close_at = datetime(2026, 7, 22, 15, 30, tzinfo=UTC)
 
     async with tenant_context(app_engine, tenant_id) as session:
         case = await CaseRepository(session).create(
@@ -521,7 +521,7 @@ async def test_cr07_lists_order_and_filter(app_engine: AsyncEngine, seed_tenant)
     tenant_id = await seed_tenant("CR-07a")
     pm1 = await _seed_user(app_engine, tenant_id, "pm1@cr07.example")
     pm2 = await _seed_user(app_engine, tenant_id, "pm2@cr07.example")
-    base = datetime(2026, 7, 21, 8, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 7, 21, 8, 0, tzinfo=UTC)
 
     async with tenant_context(app_engine, tenant_id) as session:
         repo = CaseRepository(session)

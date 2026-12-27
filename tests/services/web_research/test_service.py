@@ -11,7 +11,7 @@ not the real network or real LLM.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -26,7 +26,6 @@ from services.web_research.fetcher import (
 )
 from services.web_research.models import FeedItem
 from services.web_research.service import WebResearchService
-
 
 _FETCHER_PROMPT = "fake fetcher prompt"
 _FILTER_PROMPT = "fake feed-filter prompt"
@@ -71,7 +70,7 @@ def _svc(allowlist: AllowlistConfig | None = None) -> WebResearchService:
 
 
 def _now_utc() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _feed_item(

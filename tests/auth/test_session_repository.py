@@ -18,7 +18,7 @@ Covers:
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -95,7 +95,7 @@ async def test_idle_timeout_hides_session(
     # Roll last_seen_at back further than IDLE_TIMEOUT. Computing the
     # target timestamp in Python avoids asyncpg's interval-inference
     # quirk on `NOW() - $1`.
-    backdated_at = datetime.now(timezone.utc) - (IDLE_TIMEOUT + timedelta(minutes=1))
+    backdated_at = datetime.now(UTC) - (IDLE_TIMEOUT + timedelta(minutes=1))
     async with superuser_engine.begin() as conn:
         await conn.execute(
             text("UPDATE sessions SET last_seen_at = :ts WHERE id = :id"),
@@ -145,7 +145,7 @@ async def test_touch_bumps_last_seen_at(
         created = await repo.create_session(user, ip=None, ua=None)
 
     # Backdate slightly so we can observe the bump.
-    backdated_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+    backdated_at = datetime.now(UTC) - timedelta(minutes=5)
     async with superuser_engine.begin() as conn:
         await conn.execute(
             text("UPDATE sessions SET last_seen_at = :ts WHERE id = :id"),
@@ -230,7 +230,7 @@ async def test_delete_expired_removes_the_dead_sessions_of_the_tenant_only(
         )
         foreign = await SessionRepository(session).create_session(other_user, ip=None, ua=None)
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     idle_at = now - (IDLE_TIMEOUT + timedelta(minutes=1))
     async with superuser_engine.begin() as conn:
         await conn.execute(

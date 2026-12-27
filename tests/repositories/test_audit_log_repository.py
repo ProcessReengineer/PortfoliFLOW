@@ -33,7 +33,7 @@ Coverage
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import uuid4
 
@@ -138,7 +138,7 @@ async def test_ta02_the_creating_insert_is_not_reported(
     """A booking must not report itself as having modified what it wrote."""
     tenant_id = await seed_tenant("TA-02")
     actor, _, row = await _seed(app_engine, tenant_id, email="pm@ta02.example")
-    long_before = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    long_before = datetime(2020, 1, 1, tzinfo=UTC)
 
     async with tenant_context(app_engine, tenant_id, user_id=actor.id) as session:
         audit = AuditLogRepository(session)

@@ -30,7 +30,6 @@ from services.investments.live_refresh import TenantRefreshReport
 from services.investments.live_schedule import DueMarketDataTenant
 from services.scheduler.tick_runner import run_market_data_tick
 
-
 # ---------------------------------------------------------------------------
 # Fakes
 # ---------------------------------------------------------------------------

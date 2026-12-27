@@ -25,7 +25,7 @@ from __future__ import annotations
 import ast
 import pathlib
 from collections.abc import AsyncGenerator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -152,7 +152,7 @@ async def _roll_last_seen_back(engine: AsyncEngine, by: timedelta) -> None:
     async with engine.begin() as conn:
         await conn.execute(
             text("UPDATE sessions SET last_seen_at = :ts"),
-            {"ts": datetime.now(timezone.utc) - by},
+            {"ts": datetime.now(UTC) - by},
         )
 
 

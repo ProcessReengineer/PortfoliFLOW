@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator, Callable, Mapping
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
 
@@ -124,9 +124,7 @@ def now(fixture_document: dict[str, object]) -> datetime:
     """
     issued_at = fixture_document["issued_at"]
     assert isinstance(issued_at, str)
-    return datetime.fromisoformat(issued_at).replace(hour=12, tzinfo=timezone.utc) + timedelta(
-        days=1
-    )
+    return datetime.fromisoformat(issued_at).replace(hour=12, tzinfo=UTC) + timedelta(days=1)
 
 
 @pytest.fixture

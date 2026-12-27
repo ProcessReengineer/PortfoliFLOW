@@ -65,7 +65,7 @@ import threading
 import time
 from collections.abc import Callable
 from contextlib import AsyncExitStack, suppress
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -116,7 +116,6 @@ from web.routes.scraper import (
     readings_in_flight,
 )
 from web.settings import WebSettings
-
 
 #: A PDF-capable model per the shipped capability map, and one that is not.
 _SUPPORTED_MODEL = "anthropic/claude-opus-4-7"
@@ -915,7 +914,7 @@ async def test_run_store_lru_eviction(
     client, app = await web_client_factory()
     await _login_and_get_csrf(client, email, password)
 
-    from web.routes.scraper import _stash_run, _RUNS_LIMIT
+    from web.routes.scraper import _RUNS_LIMIT, _stash_run
 
     class _MockRequest:
         def __init__(self, app: Any) -> None:
@@ -947,11 +946,10 @@ async def test_logout_drops_inflight_runs(
     client, app = await web_client_factory()
     csrf = await _login_and_get_csrf(client, email, password)
 
-    from web.routes.scraper import _stash_run
-
     # Resolve the logged-in session id by looking at the session
     # cookie and reading it back through the auth helper.
     from web.auth import get_optional_session
+    from web.routes.scraper import _stash_run
 
     class _MockRequest:
         def __init__(self, app: Any, cookies: dict[str, str]) -> None:
@@ -998,8 +996,8 @@ async def test_session_isolation_blocks_cross_session_access(
     del csrf_a  # we just need to be logged in for the POST
 
     # Sneak a run owned by A into the store directly.
-    from web.routes.scraper import _stash_run
     from web.auth import get_optional_session
+    from web.routes.scraper import _stash_run
 
     class _MockRequest:
         def __init__(self, app: Any, cookies: dict[str, str]) -> None:
@@ -1297,7 +1295,7 @@ async def test_dedup_gate_holds_a_second_upload(
 
     assert post.status_code == 200
     first = (await _readings(app))[0]
-    read_on = first.read_at.astimezone(timezone.utc).date().isoformat()
+    read_on = first.read_at.astimezone(UTC).date().isoformat()
     assert "This file has been read before." in post.text
     assert f"fund-again.pdf — read on {read_on} as <a " in post.text
     assert 'href="/assistants/readings/1"' in post.text
@@ -1418,7 +1416,7 @@ async def test_dedup_is_per_tenant(
         model=_SUPPORTED_MODEL,
         prompt_version="0f1e2d3c",
         keywords=[],
-        now=datetime(2026, 11, 2, 9, 0, tzinfo=timezone.utc),
+        now=datetime(2026, 11, 2, 9, 0, tzinfo=UTC),
     )
     async with tenant_context(app.state.engine, other_tenant, user_id=other_user.id) as session:
         await DocumentReadingRepository(session).create(**kwargs)

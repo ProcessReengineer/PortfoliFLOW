@@ -23,7 +23,7 @@ Coverage
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -37,7 +37,7 @@ from core.repositories.case_attachment_repository import (
 )
 from core.repositories.case_repository import CaseRepository
 
-_T0 = datetime(2026, 7, 21, 9, 0, tzinfo=timezone.utc)
+_T0 = datetime(2026, 7, 21, 9, 0, tzinfo=UTC)
 
 
 async def _seed_user(app_engine: AsyncEngine, tenant_id, email: str):

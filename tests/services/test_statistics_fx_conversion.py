@@ -50,7 +50,6 @@ from core.repositories import (
 )
 from services.statistics import StatisticsService
 
-
 # ---------------------------------------------------------------------------
 # Wiring / seeding helpers
 # ---------------------------------------------------------------------------

@@ -21,7 +21,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from core.tenant_constants import SYSTEM_TENANT_ID
 
-
 # Each table here has a ``tenant_id`` column. Any row scoped to the
 # system tenant indicates a leak.
 _TENANT_DATA_TABLES: tuple[str, ...] = (

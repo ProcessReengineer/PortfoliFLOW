@@ -35,7 +35,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from core.tenant_constants import SENTINEL_TENANT_ID
 
-
 # Mirrors the post-rename values inside the b012 migration. b008
 # seeded "Sentinel Tenant"; b012 renamed it to "Minathena Capital"
 # with subdomain "minathena-capital". This test pins the b012

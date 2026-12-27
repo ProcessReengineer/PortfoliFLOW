@@ -28,7 +28,8 @@ pins what the surface does with it:
 
 from __future__ import annotations
 
-from datetime import date as _date, timedelta
+from datetime import date as _date
+from datetime import timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -47,7 +48,6 @@ from core.repositories.position_transaction_repository import (
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
 from tests._db_fixtures import DATABASE_URL
-
 
 _OPENING_DATE = _date(2026, 1, 15)
 _INDICATOR_URL = "/api/transactions/negative-cash"

@@ -48,17 +48,16 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+import web.routes.chat as chat_routes
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.ai_models import Message, MessageRole
 from services.ai_service_core import AIServiceCore, ResolvedLLM, StreamEvent
-from services.turn_gate import GateStats, TurnKey, get_turn_gate
 from services.password_hashing import hash_password
-import web.routes.chat as chat_routes
+from services.turn_gate import GateStats, TurnKey, get_turn_gate
 from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 from web.main import create_app
 from web.routes.chat import _CHART_SPEC_BYTE_CAP
 from web.settings import WebSettings
-
 
 # ---------------------------------------------------------------------------
 # Fake AIServiceCore — yields a scripted event sequence.

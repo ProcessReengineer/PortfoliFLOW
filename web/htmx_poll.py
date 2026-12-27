@@ -33,7 +33,7 @@ The contract every caller implements, in the ADR-0120 branch order:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi.responses import Response
 
@@ -85,4 +85,4 @@ def parse_poll_since(raw: str | None) -> datetime | None:
         return None
     if parsed.tzinfo is None:
         return None
-    return parsed.astimezone(timezone.utc)
+    return parsed.astimezone(UTC)

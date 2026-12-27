@@ -35,7 +35,7 @@ from __future__ import annotations
 import html
 import json
 import re
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -54,7 +54,6 @@ from core.repositories import (
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
 from tests._db_fixtures import DATABASE_URL
-
 
 _DATA_SPEC_PATTERN = re.compile(r"data-spec=(['\"])(.*?)\1", re.DOTALL)
 
@@ -187,7 +186,7 @@ async def _seed_universe(user_id: UUID) -> UUID:
                 )
             await cf_repo.create(
                 investment_id=alpha.id,
-                flow_timestamp=datetime(2024, 1, 31, 12, 0, tzinfo=timezone.utc),
+                flow_timestamp=datetime(2024, 1, 31, 12, 0, tzinfo=UTC),
                 flow_type="capital_call",
                 flow_kind="actual",
                 amount=Decimal("-100"),
@@ -197,7 +196,7 @@ async def _seed_universe(user_id: UUID) -> UUID:
             )
             await cf_repo.create(
                 investment_id=alpha.id,
-                flow_timestamp=datetime(2025, 6, 30, 12, 0, tzinfo=timezone.utc),
+                flow_timestamp=datetime(2025, 6, 30, 12, 0, tzinfo=UTC),
                 flow_type="distribution",
                 flow_kind="actual",
                 amount=Decimal("30"),
@@ -207,7 +206,7 @@ async def _seed_universe(user_id: UUID) -> UUID:
             )
             await cf_repo.create(
                 investment_id=beta.id,
-                flow_timestamp=datetime(2024, 1, 31, 12, 0, tzinfo=timezone.utc),
+                flow_timestamp=datetime(2024, 1, 31, 12, 0, tzinfo=UTC),
                 flow_type="capital_call",
                 flow_kind="actual",
                 amount=Decimal("-200"),

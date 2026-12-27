@@ -16,7 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from core.repositories import UserRepository, tenant_context
 
-
 # ---------------------------------------------------------------------------
 # set_active
 # ---------------------------------------------------------------------------

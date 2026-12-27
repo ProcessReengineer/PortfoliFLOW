@@ -49,7 +49,6 @@ from core.repositories import (
 from services.data_normalization.excel_workbook_loader import load_excel
 from services.investments import InvestmentService
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

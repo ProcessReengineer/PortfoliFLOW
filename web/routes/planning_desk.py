@@ -84,7 +84,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, cast
 from urllib.parse import urlencode
@@ -146,13 +146,6 @@ from services.investments import (
     project_cash_flow_planning,
 )
 from services.investments.archetype import Archetype, resolve_archetype
-from services.planning_desk import (
-    CompositionPair,
-    FamilyHeadroomDelta,
-    KpiDelta,
-    ScenarioResult,
-    assemble_scenario_from_book,
-)
 
 # `derive_consideration` is the executor's own derivation, reused rather than
 # mirrored (S2.6, §1.2): the cash-effect cell has to state exactly the amount
@@ -177,7 +170,13 @@ from services.overlay import (
     parse_overlay,
     serialise_overlay,
 )
-
+from services.planning_desk import (
+    CompositionPair,
+    FamilyHeadroomDelta,
+    KpiDelta,
+    ScenarioResult,
+    assemble_scenario_from_book,
+)
 from web.auth import require_session, verify_csrf
 from web.brief_stash import BRIEF_KIND_CASE, ActiveBrief, _get_active_brief, _set_active_brief
 from web.case_keep import (
@@ -3230,7 +3229,7 @@ async def post_keep(
                     payload={"snapshot": snapshot},
                     caption=_snapshot_caption(snapshot["chips"]),
                     kept_by=session.user_id,
-                    now=datetime.now(timezone.utc),
+                    now=datetime.now(UTC),
                 )
             except (CaseClosedError, CaseStateInvalid):
                 # Closed or vanished between the gate and the write.

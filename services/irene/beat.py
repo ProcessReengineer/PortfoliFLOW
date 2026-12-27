@@ -48,10 +48,10 @@ tenant.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
-from collections.abc import Sequence
 from uuid import UUID
 
 from sqlalchemy import text
@@ -59,6 +59,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.exceptions import FloorCalibrationInvalid
 from core.repositories.irene_finding_repository import IreneFindingDTO, IreneFindingRepository
+from services.analytics.irene_delta import KIND_FALLING_EDGE
 from services.analytics.irene_floor import (
     DEFAULT_FLOOR_CONFIG,
     SOURCE_INTERNAL,
@@ -70,7 +71,6 @@ from services.analytics.irene_floor import (
     final_urgency,
     options_allowed,
 )
-from services.analytics.irene_delta import KIND_FALLING_EDGE
 from services.analytics.rss_bucketing import item_identity
 from services.cases.system_lines import subject_within_ceiling
 from services.irene.briefing_step import run_briefing_step

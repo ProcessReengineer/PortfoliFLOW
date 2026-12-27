@@ -56,7 +56,7 @@ Coverage
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -104,12 +104,12 @@ from services.transactions.constants import (
     WARNING_NEGATIVE_CASH,
 )
 
-_NOW = datetime(2026, 8, 31, 9, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 8, 31, 9, 0, tzinfo=UTC)
 _TRADE_DATE = date(2026, 8, 31)
 _TODAY = date(2026, 8, 31)
 _OPENING_DATE = date(2026, 1, 2)
 _PRIOR_NAV_DATE = date(2026, 6, 30)
-_NOON = datetime(2026, 8, 31, 12, 0, tzinfo=timezone.utc)
+_NOON = datetime(2026, 8, 31, 12, 0, tzinfo=UTC)
 
 _NEW_NAME = "Continuation Fund V"
 

@@ -26,7 +26,7 @@ exercised only as the *public* half already shipped in the ring.
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
@@ -111,9 +111,7 @@ def _fixture_instant(document: dict[str, Any]) -> datetime:
     """
     issued_at = document["issued_at"]
     assert isinstance(issued_at, str)
-    return datetime.fromisoformat(issued_at).replace(hour=12, tzinfo=timezone.utc) + timedelta(
-        days=1
-    )
+    return datetime.fromisoformat(issued_at).replace(hour=12, tzinfo=UTC) + timedelta(days=1)
 
 
 def _serve_the_published_fixture(httpx_mock: HTTPXMock) -> None:
@@ -280,7 +278,7 @@ def test_the_default_cache_root_comes_from_the_data_dir_seam(
 def test_the_instant_handed_to_the_library_is_the_modules_own_clock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    moment = datetime(2026, 9, 11, 12, 0, tzinfo=timezone.utc)
+    moment = datetime(2026, 9, 11, 12, 0, tzinfo=UTC)
     monkeypatch.setattr(directory, "_now", lambda: moment)
     calls = _install_refresh(
         monkeypatch,

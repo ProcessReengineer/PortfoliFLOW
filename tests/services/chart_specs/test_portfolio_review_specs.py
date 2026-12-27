@@ -37,7 +37,6 @@ from services.chart_specs import (
 )
 from services.chart_specs.base import get_chart_theme
 
-
 # ---------------------------------------------------------------------------
 # Sample inputs
 # ---------------------------------------------------------------------------

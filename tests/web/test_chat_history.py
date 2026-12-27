@@ -30,6 +30,8 @@ sentinel-tenant user and the SSE core is stubbed with a scripted
 
 from __future__ import annotations
 
+import functools
+import operator
 import re
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
@@ -53,19 +55,17 @@ from services.password_hashing import hash_password
 from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 from web.main import create_app
 from web.routes.chat import (
-    _CHAT_HISTORIES_LIMIT,
     _CHART_SPEC_BYTE_CAP,
+    _CHAT_HISTORIES_LIMIT,
     _HISTORY_MAX_CHARS,
     _HISTORY_MAX_MESSAGES,
-    _TurnRecorder,
     _chart_artifacts,
     _get_or_create_history,
     _history_items,
     _trim_history,
+    _TurnRecorder,
 )
 from web.settings import WebSettings
-import functools
-import operator
 
 if TYPE_CHECKING:
     from services.tools._tool_context import ToolExecutionContext

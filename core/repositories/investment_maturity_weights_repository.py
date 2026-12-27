@@ -18,7 +18,8 @@ batched, N+1-free reader.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date as _date, datetime
+from datetime import date as _date
+from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 

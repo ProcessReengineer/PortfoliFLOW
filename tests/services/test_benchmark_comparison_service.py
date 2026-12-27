@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -44,7 +44,6 @@ from core.repositories.saa_configuration_repository import (
 from services.benchmark_comparison import BenchmarkComparisonService
 from services.saa import SAAValidationError
 
-
 _TENANT_ID = UUID("00000000-0000-0000-0000-000000000001")
 _USER_ID = UUID("00000000-0000-0000-0000-0000000000aa")
 
@@ -55,7 +54,7 @@ _USER_ID = UUID("00000000-0000-0000-0000-0000000000aa")
 
 
 def _now() -> datetime:
-    return datetime(2026, 1, 1, tzinfo=timezone.utc)
+    return datetime(2026, 1, 1, tzinfo=UTC)
 
 
 def _ac_dto(code: str, display_name: str | None = None) -> AssetClassDTO:

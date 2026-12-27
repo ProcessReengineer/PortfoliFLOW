@@ -65,8 +65,8 @@ from core.models.case import (
     CaseProposal,
     CaseThread,
 )
-from core.repositories.base import BaseRepository
 from core.repositories._case_common import _MUTABLE_STATES, _UNSET
+from core.repositories.base import BaseRepository
 
 # ---------------------------------------------------------------------------
 # Vocabularies (ADR-0138 §3, §8, §9 and Object model)

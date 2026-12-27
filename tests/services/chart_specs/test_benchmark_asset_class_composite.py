@@ -18,10 +18,10 @@ from __future__ import annotations
 
 import pandas as pd
 
+from services.chart_specs.base import get_chart_theme
 from services.chart_specs.benchmark_asset_class_composite import (
     build_benchmark_asset_class_composite_spec,
 )
-from services.chart_specs.base import get_chart_theme
 
 
 def _ts_index(n: int) -> pd.DatetimeIndex:

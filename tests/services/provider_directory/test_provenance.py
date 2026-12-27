@@ -15,15 +15,15 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Final
 
 import pytest
 
 from services.provider_directory.cache import (
-    CacheMeta,
     META_SCHEMA_VERSION,
+    CacheMeta,
     read_cache,
     write_cache,
 )
@@ -40,9 +40,7 @@ SignFactory = Callable[[Mapping[str, object], bytes], tuple[bytes, bytes]]
 def _noon_utc(iso_day: object, *, plus_days: int = 0) -> datetime:
     """Noon UTC on a day stated by the document under test, never a literal."""
     assert isinstance(iso_day, str)
-    return datetime.fromisoformat(iso_day).replace(hour=12, tzinfo=timezone.utc) + timedelta(
-        days=plus_days
-    )
+    return datetime.fromisoformat(iso_day).replace(hour=12, tzinfo=UTC) + timedelta(days=plus_days)
 
 
 def _store(

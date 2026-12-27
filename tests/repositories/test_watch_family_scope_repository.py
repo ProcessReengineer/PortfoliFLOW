@@ -32,7 +32,7 @@ Coverage
 from __future__ import annotations
 
 import inspect
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
@@ -42,7 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from core.exceptions import WatchFamilyScopeInvalid
 from core.repositories import UserRepository, WatchFamilyScopeRepository, tenant_context
 
-_T0 = datetime(2026, 10, 1, 9, 0, tzinfo=timezone.utc)
+_T0 = datetime(2026, 10, 1, 9, 0, tzinfo=UTC)
 _HOUR = timedelta(hours=1)
 
 

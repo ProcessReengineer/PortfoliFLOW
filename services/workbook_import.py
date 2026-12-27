@@ -32,7 +32,7 @@ from __future__ import annotations
 import hashlib
 import pathlib
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
@@ -305,7 +305,7 @@ async def import_workbook_upload(
     # lines back too.
     before = await snapshot_actual_series(db, await linked_investment_ids(db))
     result = await _transform_investments(service, db, upload_id, user_id=user_id, dry_run=False)
-    await nav_restated_after(db, before=before, now=datetime.now(timezone.utc))
+    await nav_restated_after(db, before=before, now=datetime.now(UTC))
 
     # Benchmark sheets, if the workbook has them. The service returns a
     # zero result when none are present.

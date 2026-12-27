@@ -10,7 +10,6 @@ the caller (the login route); these tests pass it directly.
 
 from __future__ import annotations
 
-
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -19,7 +18,6 @@ from services.auth.local_password import (
     LOCKOUT_THRESHOLD,
     LocalPasswordAuthBackend,
 )
-
 
 # ---------------------------------------------------------------------------
 # Happy path

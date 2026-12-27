@@ -23,7 +23,7 @@ Two behaviours are pinned here:
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -45,7 +45,7 @@ from services.analytics.irene_floor import (
     validate_pinned_invariants,
 )
 
-_EFFECTIVE_FROM = datetime(2026, 8, 1, tzinfo=timezone.utc)
+_EFFECTIVE_FROM = datetime(2026, 8, 1, tzinfo=UTC)
 
 
 def _calibration(**overrides) -> FloorCalibrationDTO:

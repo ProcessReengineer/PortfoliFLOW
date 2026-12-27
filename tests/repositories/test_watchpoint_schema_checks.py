@@ -30,7 +30,7 @@ and each forbidden combination is rejected.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -45,7 +45,7 @@ from core.repositories import (
     tenant_context,
 )
 
-_NOW = datetime(2026, 8, 10, 12, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 8, 10, 12, 0, tzinfo=UTC)
 
 _INSERT = text(
     """

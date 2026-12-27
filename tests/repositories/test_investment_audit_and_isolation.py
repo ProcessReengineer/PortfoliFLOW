@@ -20,7 +20,7 @@ new Phase-4 tables.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -157,7 +157,7 @@ async def test_is01c_audit_log_captures_cashflow_insert(
     async with tenant_context(app_engine, tenant_id, user_id=actor.id) as session:
         cashflow = await InvestmentCashflowRepository(session).create(
             investment_id=investment.id,
-            flow_timestamp=datetime(2025, 6, 15, 12, 0, tzinfo=timezone.utc),
+            flow_timestamp=datetime(2025, 6, 15, 12, 0, tzinfo=UTC),
             flow_type="capital_call",
             flow_kind="actual",
             amount=Decimal("-1"),

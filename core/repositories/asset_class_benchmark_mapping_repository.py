@@ -23,7 +23,8 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import delete as sa_delete, select, text
+from sqlalchemy import delete as sa_delete
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from core.models.asset_class_benchmark_mapping import (

@@ -73,7 +73,6 @@ from core.repositories import (
 from services.benchmark_comparison import BenchmarkComparisonService
 from services.saa import SAAService
 
-
 # ---------------------------------------------------------------------------
 # Wiring / seeding helpers
 # ---------------------------------------------------------------------------

@@ -18,7 +18,7 @@ Coverage:
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import uuid4
 
@@ -67,7 +67,7 @@ async def test_ic01_create_appends_no_upsert(app_engine: AsyncEngine, seed_tenan
     tenant_id = await seed_tenant()
     actor, investment = await _seed_investment(app_engine, tenant_id, email="ic01@example.com")
 
-    ts = datetime(2025, 6, 15, 12, 0, tzinfo=timezone.utc)
+    ts = datetime(2025, 6, 15, 12, 0, tzinfo=UTC)
 
     async with tenant_context(app_engine, tenant_id, user_id=actor.id) as session:
         repo = InvestmentCashflowRepository(session)
@@ -111,9 +111,9 @@ async def test_ic02_list_orders_by_timestamp_ascending(
     actor, investment = await _seed_investment(app_engine, tenant_id, email="ic02@example.com")
 
     timestamps = [
-        datetime(2025, 6, 15, 12, 0, tzinfo=timezone.utc),
-        datetime(2024, 6, 15, 12, 0, tzinfo=timezone.utc),
-        datetime(2025, 12, 1, 12, 0, tzinfo=timezone.utc),
+        datetime(2025, 6, 15, 12, 0, tzinfo=UTC),
+        datetime(2024, 6, 15, 12, 0, tzinfo=UTC),
+        datetime(2025, 12, 1, 12, 0, tzinfo=UTC),
     ]
 
     async with tenant_context(app_engine, tenant_id, user_id=actor.id) as session:
@@ -145,7 +145,7 @@ async def test_ic03_list_by_kind_filters(app_engine: AsyncEngine, seed_tenant) -
     tenant_id = await seed_tenant()
     actor, investment = await _seed_investment(app_engine, tenant_id, email="ic03@example.com")
 
-    ts = datetime(2025, 6, 15, 12, 0, tzinfo=timezone.utc)
+    ts = datetime(2025, 6, 15, 12, 0, tzinfo=UTC)
 
     async with tenant_context(app_engine, tenant_id, user_id=actor.id) as session:
         repo = InvestmentCashflowRepository(session)
@@ -188,7 +188,7 @@ async def test_ic04_update_modifies_requested_fields(app_engine: AsyncEngine, se
     tenant_id = await seed_tenant()
     actor, investment = await _seed_investment(app_engine, tenant_id, email="ic04@example.com")
 
-    ts = datetime(2025, 6, 15, 12, 0, tzinfo=timezone.utc)
+    ts = datetime(2025, 6, 15, 12, 0, tzinfo=UTC)
 
     async with tenant_context(app_engine, tenant_id, user_id=actor.id) as session:
         repo = InvestmentCashflowRepository(session)
@@ -227,7 +227,7 @@ async def test_ic05_delete_by_investment_reports_rowcount(
     tenant_id = await seed_tenant()
     actor, investment = await _seed_investment(app_engine, tenant_id, email="ic05@example.com")
 
-    ts = datetime(2025, 6, 15, 12, 0, tzinfo=timezone.utc)
+    ts = datetime(2025, 6, 15, 12, 0, tzinfo=UTC)
 
     async with tenant_context(app_engine, tenant_id, user_id=actor.id) as session:
         repo = InvestmentCashflowRepository(session)
@@ -261,7 +261,7 @@ async def test_ic06_delete_reports_rowcount_signal(app_engine: AsyncEngine, seed
     tenant_id = await seed_tenant()
     actor, investment = await _seed_investment(app_engine, tenant_id, email="ic06@example.com")
 
-    ts = datetime(2025, 6, 15, 12, 0, tzinfo=timezone.utc)
+    ts = datetime(2025, 6, 15, 12, 0, tzinfo=UTC)
 
     async with tenant_context(app_engine, tenant_id, user_id=actor.id) as session:
         cashflow = await InvestmentCashflowRepository(session).create(
@@ -296,7 +296,7 @@ async def test_ic07_cross_tenant_isolation(app_engine: AsyncEngine, seed_tenant)
     actor_a, inv_a = await _seed_investment(app_engine, tenant_a, email="a@example.com")
     actor_b, inv_b = await _seed_investment(app_engine, tenant_b, email="b@example.com")
 
-    ts = datetime(2025, 6, 15, 12, 0, tzinfo=timezone.utc)
+    ts = datetime(2025, 6, 15, 12, 0, tzinfo=UTC)
 
     async with tenant_context(app_engine, tenant_a, user_id=actor_a.id) as session:
         await InvestmentCashflowRepository(session).create(
@@ -345,7 +345,7 @@ async def test_ic08_invalid_flow_type_raises(app_engine: AsyncEngine, seed_tenan
         async with tenant_context(app_engine, tenant_id, user_id=actor.id) as session:
             await InvestmentCashflowRepository(session).create(
                 investment_id=investment.id,
-                flow_timestamp=datetime(2025, 6, 15, 12, 0, tzinfo=timezone.utc),
+                flow_timestamp=datetime(2025, 6, 15, 12, 0, tzinfo=UTC),
                 flow_type="bogus_type",
                 flow_kind="actual",
                 amount=Decimal("-1"),
@@ -368,7 +368,7 @@ async def test_ic09_invalid_flow_kind_raises(app_engine: AsyncEngine, seed_tenan
         async with tenant_context(app_engine, tenant_id, user_id=actor.id) as session:
             await InvestmentCashflowRepository(session).create(
                 investment_id=investment.id,
-                flow_timestamp=datetime(2025, 6, 15, 12, 0, tzinfo=timezone.utc),
+                flow_timestamp=datetime(2025, 6, 15, 12, 0, tzinfo=UTC),
                 flow_type="capital_call",
                 flow_kind="bogus_kind",
                 amount=Decimal("-1"),
@@ -421,7 +421,7 @@ async def _seed_three_investments_with_cashflows(app_engine: AsyncEngine, tenant
         # Inv A: two actuals + one plan.
         await cf_repo.create(
             investment_id=inv_a.id,
-            flow_timestamp=datetime(2024, 1, 15, 12, 0, tzinfo=timezone.utc),
+            flow_timestamp=datetime(2024, 1, 15, 12, 0, tzinfo=UTC),
             flow_type="capital_call",
             flow_kind="actual",
             amount=Decimal("-100"),
@@ -431,7 +431,7 @@ async def _seed_three_investments_with_cashflows(app_engine: AsyncEngine, tenant
         )
         await cf_repo.create(
             investment_id=inv_a.id,
-            flow_timestamp=datetime(2024, 6, 15, 12, 0, tzinfo=timezone.utc),
+            flow_timestamp=datetime(2024, 6, 15, 12, 0, tzinfo=UTC),
             flow_type="distribution",
             flow_kind="actual",
             amount=Decimal("20"),
@@ -441,7 +441,7 @@ async def _seed_three_investments_with_cashflows(app_engine: AsyncEngine, tenant
         )
         await cf_repo.create(
             investment_id=inv_a.id,
-            flow_timestamp=datetime(2025, 6, 15, 12, 0, tzinfo=timezone.utc),
+            flow_timestamp=datetime(2025, 6, 15, 12, 0, tzinfo=UTC),
             flow_type="capital_call",
             flow_kind="plan",
             amount=Decimal("-50"),
@@ -452,7 +452,7 @@ async def _seed_three_investments_with_cashflows(app_engine: AsyncEngine, tenant
         # Inv B: one actual.
         await cf_repo.create(
             investment_id=inv_b.id,
-            flow_timestamp=datetime(2024, 3, 1, 12, 0, tzinfo=timezone.utc),
+            flow_timestamp=datetime(2024, 3, 1, 12, 0, tzinfo=UTC),
             flow_type="capital_call",
             flow_kind="actual",
             amount=Decimal("-200"),

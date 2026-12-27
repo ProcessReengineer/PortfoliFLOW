@@ -27,7 +27,6 @@ from typing import Any
 from services.tool_classes import ToolClass
 from services.tool_registry import ToolRegistry
 
-
 _DEFAULT_PARAMS: dict[str, Any] = {"type": "object", "properties": {}, "required": []}
 
 

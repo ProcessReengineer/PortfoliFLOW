@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
@@ -85,7 +85,7 @@ def _now() -> datetime:
         The current instant in UTC, timezone-aware as every consumer below
         requires (D-clock).
     """
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _default_data_dir() -> str:

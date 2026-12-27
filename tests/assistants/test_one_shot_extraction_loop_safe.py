@@ -26,7 +26,6 @@ import pytest
 
 from services.ai_service_core import AIServiceCore, ResolvedLLM
 
-
 _BASE_URL = "https://openrouter.ai/api/v1"
 _API_KEY = "sk-test-key"
 _MODEL = "anthropic/claude-haiku-4.5"

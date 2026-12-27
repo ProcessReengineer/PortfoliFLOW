@@ -35,7 +35,6 @@ from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
 from web.settings import get_web_settings
 
-
 # ---------------------------------------------------------------------------
 # Fixtures: seed one tenant with three users (owner, member, auditor)
 # ---------------------------------------------------------------------------

@@ -29,7 +29,7 @@ from __future__ import annotations
 import re
 from collections.abc import Generator
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -82,7 +82,6 @@ from services.tools.analysis_tools import (
     get_saa_hypothetical_comparison,
 )
 from tests._db_fixtures import DATABASE_URL
-
 
 _TOOL_NAMES = (
     "get_limit_coverage",
@@ -876,7 +875,7 @@ async def seeded_overview(
 
         await cf_repo.create(
             investment_id=alpha.id,
-            flow_timestamp=datetime(2022, 1, 15, 12, tzinfo=timezone.utc),
+            flow_timestamp=datetime(2022, 1, 15, 12, tzinfo=UTC),
             flow_type="capital_call",
             flow_kind="actual",
             amount=Decimal("-2000000"),
@@ -886,7 +885,7 @@ async def seeded_overview(
         )
         await cf_repo.create(
             investment_id=alpha.id,
-            flow_timestamp=datetime(2023, 6, 30, 12, tzinfo=timezone.utc),
+            flow_timestamp=datetime(2023, 6, 30, 12, tzinfo=UTC),
             flow_type="distribution",
             flow_kind="actual",
             amount=Decimal("1000000"),

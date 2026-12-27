@@ -24,7 +24,7 @@ Pure-function coverage — no DB, no network:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -34,7 +34,6 @@ import pytest
 from core.exceptions import IreneCadenceInvalid
 from services.irene.scheduling import advisory_lock_key, compute_next_due_at
 
-
 # ---------------------------------------------------------------------------
 # compute_next_due_at — daily cadence
 # ---------------------------------------------------------------------------
@@ -42,37 +41,37 @@ from services.irene.scheduling import advisory_lock_key, compute_next_due_at
 
 def test_daily_before_preferred_hour_schedules_same_day() -> None:
     """Now earlier than the preferred hour ⇒ today at the preferred hour."""
-    now = datetime(2026, 7, 2, 3, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 2, 3, 0, tzinfo=UTC)
     result = compute_next_due_at(now, "daily", 6, "UTC")
-    assert result == datetime(2026, 7, 2, 6, 0, tzinfo=timezone.utc)
+    assert result == datetime(2026, 7, 2, 6, 0, tzinfo=UTC)
 
 
 def test_daily_after_preferred_hour_rolls_to_next_day() -> None:
     """Now past the preferred hour ⇒ tomorrow at the preferred hour."""
-    now = datetime(2026, 7, 2, 9, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 2, 9, 0, tzinfo=UTC)
     result = compute_next_due_at(now, "daily", 6, "UTC")
-    assert result == datetime(2026, 7, 3, 6, 0, tzinfo=timezone.utc)
+    assert result == datetime(2026, 7, 3, 6, 0, tzinfo=UTC)
 
 
 def test_daily_at_exactly_preferred_hour_rolls_to_next_day() -> None:
     """A beat running *at* the preferred hour schedules the following day."""
-    now = datetime(2026, 7, 2, 6, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 2, 6, 0, tzinfo=UTC)
     result = compute_next_due_at(now, "daily", 6, "UTC")
-    assert result == datetime(2026, 7, 3, 6, 0, tzinfo=timezone.utc)
+    assert result == datetime(2026, 7, 3, 6, 0, tzinfo=UTC)
 
 
 def test_daily_none_preferred_hour_uses_midnight() -> None:
     """An unset preferred hour means midnight in the tenant timezone."""
-    now = datetime(2026, 7, 2, 9, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 2, 9, 0, tzinfo=UTC)
     result = compute_next_due_at(now, "daily", None, "UTC")
-    assert result == datetime(2026, 7, 3, 0, 0, tzinfo=timezone.utc)
+    assert result == datetime(2026, 7, 3, 0, 0, tzinfo=UTC)
 
 
 def test_timezone_conversion_to_utc_summer() -> None:
     """Berlin summer is UTC+2 ⇒ 06:00 local resolves to 04:00 UTC."""
-    now = datetime(2026, 7, 2, 1, 0, tzinfo=timezone.utc)  # 03:00 Berlin
+    now = datetime(2026, 7, 2, 1, 0, tzinfo=UTC)  # 03:00 Berlin
     result = compute_next_due_at(now, "daily", 6, "Europe/Berlin")
-    assert result == datetime(2026, 7, 2, 4, 0, tzinfo=timezone.utc)
+    assert result == datetime(2026, 7, 2, 4, 0, tzinfo=UTC)
 
 
 def test_dst_offset_sanity_winter_differs_from_summer() -> None:
@@ -81,17 +80,17 @@ def test_dst_offset_sanity_winter_differs_from_summer() -> None:
     Paired with the summer case above, this shows the UTC endpoint shifts
     with the DST offset — the conversion is zone-aware, not a fixed skew.
     """
-    now = datetime(2026, 1, 15, 3, 0, tzinfo=timezone.utc)  # 04:00 Berlin
+    now = datetime(2026, 1, 15, 3, 0, tzinfo=UTC)  # 04:00 Berlin
     result = compute_next_due_at(now, "daily", 6, "Europe/Berlin")
-    assert result == datetime(2026, 1, 15, 5, 0, tzinfo=timezone.utc)
+    assert result == datetime(2026, 1, 15, 5, 0, tzinfo=UTC)
 
 
 def test_result_is_timezone_aware_utc() -> None:
     """The returned datetime is always timezone-aware UTC."""
-    now = datetime(2026, 7, 2, 3, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 2, 3, 0, tzinfo=UTC)
     result = compute_next_due_at(now, "daily", 6, "Europe/Berlin")
     assert result.tzinfo is not None
-    assert result.utcoffset() == timezone.utc.utcoffset(None)
+    assert result.utcoffset() == UTC.utcoffset(None)
 
 
 # ---------------------------------------------------------------------------
@@ -105,7 +104,7 @@ def test_unknown_cadence_raises() -> None:
     ``weekly`` is the invalid example because ``hourly`` — this test's
     original one — joined the vocabulary in ADR-0119 §1.
     """
-    now = datetime(2026, 7, 2, 3, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 2, 3, 0, tzinfo=UTC)
     with pytest.raises(IreneCadenceInvalid):
         compute_next_due_at(now, "weekly", 6, "UTC")
 
@@ -120,7 +119,7 @@ def test_unknown_cadence_message_lists_the_v2_vocabulary() -> None:
     stale subset. ``every_5m`` is the invalid example on purpose — it is
     the cadence ADR-0125 §2 explicitly declines to offer.
     """
-    now = datetime(2026, 7, 2, 3, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 2, 3, 0, tzinfo=UTC)
     with pytest.raises(IreneCadenceInvalid) as excinfo:
         compute_next_due_at(now, "every_5m", 6, "UTC")
 
@@ -162,12 +161,10 @@ def test_each_cadence_member_steps_from_the_anchor(
     pins that ``daily`` is the 24-hour case of the same arithmetic rather
     than a separate branch.
     """
-    now = datetime(2026, 7, 2, 9, 30, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 2, 9, 30, tzinfo=UTC)
     result = compute_next_due_at(now, cadence, 8, "UTC")
     expected_day = 3 if cadence == "daily" else 2
-    assert result == datetime(
-        2026, 7, expected_day, expected_hour, expected_minute, tzinfo=timezone.utc
-    )
+    assert result == datetime(2026, 7, expected_day, expected_hour, expected_minute, tzinfo=UTC)
 
 
 def test_anchor_grid_wraps_backwards_across_midnight() -> None:
@@ -178,17 +175,17 @@ def test_anchor_grid_wraps_backwards_across_midnight() -> None:
     02:00 — not at the anchor itself. Stepping forward from the anchor
     alone would wrongly answer 08:00.
     """
-    now = datetime(2026, 7, 2, 1, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 2, 1, 0, tzinfo=UTC)
     result = compute_next_due_at(now, "every_6h", 8, "UTC")
-    assert result == datetime(2026, 7, 2, 2, 0, tzinfo=timezone.utc)
+    assert result == datetime(2026, 7, 2, 2, 0, tzinfo=UTC)
 
 
 def test_sub_daily_last_slot_of_day_rolls_to_the_first_of_the_next() -> None:
     """After the last candidate of a local day, the next is tomorrow's first."""
-    now = datetime(2026, 7, 2, 21, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 2, 21, 0, tzinfo=UTC)
     # every_6h anchored at 08:00 ⇒ 02:00, 08:00, 14:00, 20:00.
     result = compute_next_due_at(now, "every_6h", 8, "UTC")
-    assert result == datetime(2026, 7, 3, 2, 0, tzinfo=timezone.utc)
+    assert result == datetime(2026, 7, 3, 2, 0, tzinfo=UTC)
 
 
 def test_sub_daily_at_exactly_a_candidate_hour_moves_to_the_next_slot() -> None:
@@ -197,22 +194,22 @@ def test_sub_daily_at_exactly_a_candidate_hour_moves_to_the_next_slot() -> None:
     This is what stops a beat that runs *at* a candidate hour from
     re-firing inside the same tick window.
     """
-    now = datetime(2026, 7, 2, 14, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 2, 14, 0, tzinfo=UTC)
     result = compute_next_due_at(now, "every_6h", 8, "UTC")
-    assert result == datetime(2026, 7, 2, 20, 0, tzinfo=timezone.utc)
+    assert result == datetime(2026, 7, 2, 20, 0, tzinfo=UTC)
 
 
 def test_sub_daily_none_anchor_uses_midnight_grid() -> None:
     """An unset anchor means the grid starts at local midnight."""
-    now = datetime(2026, 7, 2, 7, 15, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 2, 7, 15, tzinfo=UTC)
     # every_3h anchored at midnight ⇒ 0,3,6,9,12,15,18,21.
     result = compute_next_due_at(now, "every_3h", None, "UTC")
-    assert result == datetime(2026, 7, 2, 9, 0, tzinfo=timezone.utc)
+    assert result == datetime(2026, 7, 2, 9, 0, tzinfo=UTC)
 
 
 def test_hourly_anchor_is_inert() -> None:
     """N=1 makes the anchor practically inert (ADR-0119 §2, accepted)."""
-    now = datetime(2026, 7, 2, 9, 30, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 2, 9, 30, tzinfo=UTC)
     assert compute_next_due_at(now, "hourly", 0, "UTC") == compute_next_due_at(
         now, "hourly", 17, "UTC"
     )
@@ -270,9 +267,7 @@ def test_every_15m_grid_is_measured_from_the_full_hour(
 
     result = compute_next_due_at(now, "every_15m", 0, "Europe/Berlin")
 
-    assert result == datetime(
-        2026, 7, 2, expected_utc_hour, expected_utc_minute, tzinfo=timezone.utc
-    )
+    assert result == datetime(2026, 7, 2, expected_utc_hour, expected_utc_minute, tzinfo=UTC)
     assert result.astimezone(tz).minute in (0, 15, 30, 45)
 
 
@@ -290,7 +285,7 @@ def test_every_15m_at_exactly_a_slot_moves_to_the_following_slot() -> None:
 
     result = compute_next_due_at(now, "every_15m", 0, "Europe/Berlin")
 
-    assert result == datetime(2026, 7, 2, 8, 30, tzinfo=timezone.utc)
+    assert result == datetime(2026, 7, 2, 8, 30, tzinfo=UTC)
     assert result.astimezone(tz) == datetime(2026, 7, 2, 10, 30, tzinfo=tz)
 
 
@@ -304,7 +299,7 @@ def test_sub_hourly_anchor_is_inert() -> None:
     seed value ADR-0125 §3 specifies — the honest value for an anchor
     nothing reads — which strand M2 lands, not this one.
     """
-    now = datetime(2026, 7, 2, 9, 37, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 2, 9, 37, tzinfo=UTC)
     for cadence in ("every_30m", "every_15m"):
         assert compute_next_due_at(now, cadence, 0, "UTC") == compute_next_due_at(
             now, cadence, 17, "UTC"
@@ -328,14 +323,14 @@ def test_sub_daily_spring_forward_keeps_the_local_grid() -> None:
     """
     tz = ZoneInfo("Europe/Berlin")
     # 00:30 UTC = 01:30 CET, still before the 02:00 transition.
-    now = datetime(2026, 3, 29, 0, 30, tzinfo=timezone.utc)
+    now = datetime(2026, 3, 29, 0, 30, tzinfo=UTC)
     gap_slot = compute_next_due_at(now, "every_3h", 23, "Europe/Berlin")
-    assert gap_slot == datetime(2026, 3, 29, 1, 0, tzinfo=timezone.utc)
+    assert gap_slot == datetime(2026, 3, 29, 1, 0, tzinfo=UTC)
     assert gap_slot.astimezone(tz).hour == 3  # the gap pushed 02:00 → 03:00
 
     after = compute_next_due_at(gap_slot, "every_3h", 23, "Europe/Berlin")
     assert after.astimezone(tz).hour == 5
-    assert after == datetime(2026, 3, 29, 3, 0, tzinfo=timezone.utc)
+    assert after == datetime(2026, 3, 29, 3, 0, tzinfo=UTC)
 
 
 def test_sub_daily_fall_back_beats_the_repeated_hour_once() -> None:
@@ -349,14 +344,14 @@ def test_sub_daily_fall_back_beats_the_repeated_hour_once() -> None:
     time, which is what the due read requires.
     """
     tz = ZoneInfo("Europe/Berlin")
-    now = datetime(2026, 10, 24, 23, 30, tzinfo=timezone.utc)  # 01:30 CEST
+    now = datetime(2026, 10, 24, 23, 30, tzinfo=UTC)  # 01:30 CEST
 
     first = compute_next_due_at(now, "hourly", 0, "Europe/Berlin")
-    assert first == datetime(2026, 10, 25, 0, 0, tzinfo=timezone.utc)
+    assert first == datetime(2026, 10, 25, 0, 0, tzinfo=UTC)
     assert first.astimezone(tz).hour == 2  # 02:00 CEST, the first pass
 
     second = compute_next_due_at(first, "hourly", 0, "Europe/Berlin")
-    assert second == datetime(2026, 10, 25, 2, 0, tzinfo=timezone.utc)
+    assert second == datetime(2026, 10, 25, 2, 0, tzinfo=UTC)
     assert second.astimezone(tz).hour == 3  # 03:00 CET — the repeat is skipped
     assert second > first
 
@@ -392,7 +387,7 @@ def test_every_15m_spring_forward_chain_keeps_fifteen_minute_spacing() -> None:
     Consequences statement, pinned.
     """
     tz = ZoneInfo("Europe/Berlin")
-    now = datetime(2026, 3, 29, 0, 45, tzinfo=timezone.utc)  # 01:45 CET
+    now = datetime(2026, 3, 29, 0, 45, tzinfo=UTC)  # 01:45 CET
 
     results: list[datetime] = []
     for _ in range(6):
@@ -400,12 +395,12 @@ def test_every_15m_spring_forward_chain_keeps_fifteen_minute_spacing() -> None:
         results.append(now)
 
     assert results == [
-        datetime(2026, 3, 29, 1, 0, tzinfo=timezone.utc),
-        datetime(2026, 3, 29, 1, 15, tzinfo=timezone.utc),
-        datetime(2026, 3, 29, 1, 30, tzinfo=timezone.utc),
-        datetime(2026, 3, 29, 1, 45, tzinfo=timezone.utc),
-        datetime(2026, 3, 29, 2, 0, tzinfo=timezone.utc),
-        datetime(2026, 3, 29, 2, 15, tzinfo=timezone.utc),
+        datetime(2026, 3, 29, 1, 0, tzinfo=UTC),
+        datetime(2026, 3, 29, 1, 15, tzinfo=UTC),
+        datetime(2026, 3, 29, 1, 30, tzinfo=UTC),
+        datetime(2026, 3, 29, 1, 45, tzinfo=UTC),
+        datetime(2026, 3, 29, 2, 0, tzinfo=UTC),
+        datetime(2026, 3, 29, 2, 15, tzinfo=UTC),
     ]
     for earlier, later in pairwise(results):
         assert later > earlier
@@ -437,7 +432,7 @@ def test_every_15m_fall_back_chain_fires_the_repeated_hour_once() -> None:
     backwards, which the due read cannot tolerate.
     """
     tz = ZoneInfo("Europe/Berlin")
-    now = datetime(2026, 10, 25, 0, 30, tzinfo=timezone.utc)  # 02:30 CEST
+    now = datetime(2026, 10, 25, 0, 30, tzinfo=UTC)  # 02:30 CEST
 
     results: list[datetime] = []
     for _ in range(5):
@@ -445,11 +440,11 @@ def test_every_15m_fall_back_chain_fires_the_repeated_hour_once() -> None:
         results.append(now)
 
     assert results == [
-        datetime(2026, 10, 25, 0, 45, tzinfo=timezone.utc),
-        datetime(2026, 10, 25, 2, 0, tzinfo=timezone.utc),
-        datetime(2026, 10, 25, 2, 15, tzinfo=timezone.utc),
-        datetime(2026, 10, 25, 2, 30, tzinfo=timezone.utc),
-        datetime(2026, 10, 25, 2, 45, tzinfo=timezone.utc),
+        datetime(2026, 10, 25, 0, 45, tzinfo=UTC),
+        datetime(2026, 10, 25, 2, 0, tzinfo=UTC),
+        datetime(2026, 10, 25, 2, 15, tzinfo=UTC),
+        datetime(2026, 10, 25, 2, 30, tzinfo=UTC),
+        datetime(2026, 10, 25, 2, 45, tzinfo=UTC),
     ]
 
     # Strictly increasing throughout — the property the due read needs.

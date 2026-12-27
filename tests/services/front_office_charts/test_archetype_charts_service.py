@@ -18,7 +18,7 @@ Fixed-Income KPI wiring, and the unknown-id ``None`` contract.
 from __future__ import annotations
 
 from dataclasses import asdict
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
@@ -57,7 +57,6 @@ from services.front_office_charts.archetype_charts_service import (
 from services.investments import InvestmentChartsBundle
 from services.investments.archetype import Archetype
 
-
 _TENANT_ID = UUID("00000000-0000-0000-0000-000000000001")
 _USER_ID = UUID("00000000-0000-0000-0000-0000000000aa")
 
@@ -68,7 +67,7 @@ _USER_ID = UUID("00000000-0000-0000-0000-0000000000aa")
 
 
 def _now() -> datetime:
-    return datetime(2026, 1, 1, tzinfo=timezone.utc)
+    return datetime(2026, 1, 1, tzinfo=UTC)
 
 
 def _investment_dto(
@@ -415,8 +414,8 @@ def _capital_account_bundle(name: str) -> InvestmentChartsBundle:
     cashflows_actual = pd.DataFrame(
         {
             "flow_timestamp": [
-                datetime(2023, 12, 31, tzinfo=timezone.utc),
-                datetime(2024, 3, 31, tzinfo=timezone.utc),
+                datetime(2023, 12, 31, tzinfo=UTC),
+                datetime(2024, 3, 31, tzinfo=UTC),
             ],
             "flow_type": ["capital_call", "distribution"],
             "amount": [-100.0, 50.0],
@@ -521,7 +520,7 @@ async def test_income_aware_total_return_differs_from_pct_change() -> None:
     inv = _investment_dto("Equity Fund", "listed_equity")
     navs = _flat_nav_series(inv.id, value=100.0)
     # +5 dividend inside the February interval (Jan-31, Feb-29].
-    dividend = _cashflow_dto(inv.id, datetime(2024, 2, 15, tzinfo=timezone.utc), "dividend", 5.0)
+    dividend = _cashflow_dto(inv.id, datetime(2024, 2, 15, tzinfo=UTC), "dividend", 5.0)
     service = _build_service(
         investments=[inv],
         navs_by_inv={inv.id: navs},
@@ -550,7 +549,7 @@ async def test_coupon_income_added_back_for_fixed_income() -> None:
     """Coupons (not just dividends) feed the Fixed-Income TR reconstruction."""
     inv = _investment_dto("Bond Fund", "listed_bonds")
     navs = _flat_nav_series(inv.id, value=100.0)
-    coupon = _cashflow_dto(inv.id, datetime(2024, 2, 10, tzinfo=timezone.utc), "coupon", 2.0)
+    coupon = _cashflow_dto(inv.id, datetime(2024, 2, 10, tzinfo=UTC), "coupon", 2.0)
     service = _build_service(
         investments=[inv],
         navs_by_inv={inv.id: navs},
@@ -575,7 +574,7 @@ async def test_no_benchmark_mapping_leaves_neutral_state() -> None:
             inv.id: [
                 _cashflow_dto(
                     inv.id,
-                    datetime(2024, 2, 15, tzinfo=timezone.utc),
+                    datetime(2024, 2, 15, tzinfo=UTC),
                     "dividend",
                     5.0,
                 )
@@ -616,7 +615,7 @@ async def test_mapped_benchmark_populates_hero_and_metrics() -> None:
             inv.id: [
                 _cashflow_dto(
                     inv.id,
-                    datetime(2024, 2, 15, tzinfo=timezone.utc),
+                    datetime(2024, 2, 15, tzinfo=UTC),
                     "dividend",
                     5.0,
                 )

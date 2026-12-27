@@ -82,8 +82,8 @@ from services.analytics.limit_coverage import (
     FamilyCoverageResult,
     classify_coverage_status,
 )
-from services.watch_desk.overlay import WatchDeskResolution
 from services.limits import LimitsCoverageService
+from services.watch_desk.overlay import WatchDeskResolution
 
 _LOG = logging.getLogger(__name__)
 

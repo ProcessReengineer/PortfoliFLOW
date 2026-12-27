@@ -27,7 +27,6 @@ from uuid import UUID, uuid4
 
 from services.data_normalization import InvestmentExtractor
 
-
 # Synthetic region display-name → UUID lookup used by every test.
 # Mirrors what the service builds from
 # ``RegionRepository.list_all()``.

@@ -68,11 +68,10 @@ from services.voice import (
     VoiceTranscriptionError,
 )
 from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
+from tests._vision_catalog import stub_vision_catalog  # noqa: F401 — autouse fixture
 from web.main import create_app
 from web.routes import chat as chat_routes
 from web.settings import WebSettings
-from tests._vision_catalog import stub_vision_catalog  # noqa: F401 — autouse fixture
-
 
 # A tiny stand-in PNG for the mixed-mode case. The route never decodes the
 # bytes; only the MIME type and size are inspected.

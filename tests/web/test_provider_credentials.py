@@ -96,7 +96,6 @@ from web.main import create_app
 from web.routes import provider_credentials
 from web.settings import WebSettings
 
-
 _PASSWORD = "correct-horse-battery-staple"
 
 #: A real Fernet key, generated per test session rather than committed —

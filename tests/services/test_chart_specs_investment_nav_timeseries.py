@@ -17,7 +17,7 @@ into a Plotly figure dict. Tests exercise:
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import uuid4
 
@@ -30,7 +30,7 @@ from services.chart_specs.base import get_chart_theme
 
 
 def _make_investment(currency: str = "EUR", name: str = "Test Fund") -> InvestmentDTO:
-    now = datetime(2026, 5, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 5, 1, tzinfo=UTC)
     return InvestmentDTO(
         id=uuid4(),
         tenant_id=uuid4(),
@@ -51,7 +51,7 @@ def _make_investment(currency: str = "EUR", name: str = "Test Fund") -> Investme
 
 
 def _make_nav(investment_id, kind: str, as_of: date, value: str) -> InvestmentNavDTO:
-    now = datetime(2026, 5, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 5, 1, tzinfo=UTC)
     return InvestmentNavDTO(
         id=uuid4(),
         tenant_id=uuid4(),

@@ -48,7 +48,6 @@ from core.repositories.region_repository import RegionDTO
 from core.repositories.sector_repository import SectorDTO
 from services.reporting.data_providers._calculations import compute_irr
 
-
 # ---------------------------------------------------------------------------
 # Output dataclasses
 # ---------------------------------------------------------------------------

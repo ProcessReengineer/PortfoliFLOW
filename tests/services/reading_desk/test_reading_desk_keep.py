@@ -19,14 +19,14 @@ Coverage
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from typing import Any
 from uuid import uuid4
 
 from core.repositories import DocumentReadingDTO
 from services.reading_desk import KeptFinding, excerpt_payload, keepable, kept_finding
 
-_T0 = datetime(2026, 11, 20, 9, 15, tzinfo=timezone.utc)
+_T0 = datetime(2026, 11, 20, 9, 15, tzinfo=UTC)
 
 _PASSAGE = "  We expect to call a further 8–10% of commitments before the end of Q1 2027.\n"
 

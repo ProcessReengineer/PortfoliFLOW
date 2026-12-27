@@ -26,6 +26,7 @@ from uuid import UUID
 
 import pandas as pd
 
+from core.repositories.fx_rate_repository import FxRateRepository
 from core.repositories.investment_cashflow_repository import (
     InvestmentCashflowDTO,
     InvestmentCashflowRepository,
@@ -46,7 +47,6 @@ from core.repositories.investment_sector_weights_repository import (
     InvestmentSectorWeightsRepository,
     SectorWeightDTO,
 )
-from core.repositories.fx_rate_repository import FxRateRepository
 from core.repositories.region_repository import RegionDTO, RegionRepository
 from core.repositories.sector_repository import SectorDTO, SectorRepository
 from core.repositories.tenant_repository import TenantRepository

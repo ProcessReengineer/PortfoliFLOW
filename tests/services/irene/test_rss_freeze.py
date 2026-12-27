@@ -14,7 +14,7 @@ that makes the freeze necessary, not incidental.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -35,11 +35,11 @@ _MODEL_B = "embed-model-B"
 
 
 def _dt(hour: int) -> datetime:
-    return datetime(2026, 6, 30, hour, tzinfo=timezone.utc)
+    return datetime(2026, 6, 30, hour, tzinfo=UTC)
 
 
 def _now() -> datetime:
-    return datetime(2026, 6, 30, 12, 0, tzinfo=timezone.utc)
+    return datetime(2026, 6, 30, 12, 0, tzinfo=UTC)
 
 
 class _SplitByModelEmbedder:

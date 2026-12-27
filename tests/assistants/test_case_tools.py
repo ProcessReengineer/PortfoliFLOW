@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -53,10 +53,9 @@ from services.tools._tool_context import (
 from services.tools.case_tools import get_case, list_cases, search_cases
 from tests._db_fixtures import DATABASE_URL
 
-
 _TOOL_NAMES = ("list_cases", "get_case", "search_cases")
 
-_T0 = datetime(2026, 10, 1, 9, 0, tzinfo=timezone.utc)
+_T0 = datetime(2026, 10, 1, 9, 0, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)

@@ -52,7 +52,6 @@ from web.main import create_app
 from web.permissions import require_role
 from web.settings import WebSettings
 
-
 # Long enough to observe the parked handler reliably, short enough to
 # keep the suite snappy.
 _SLOW_SECONDS = 1.0

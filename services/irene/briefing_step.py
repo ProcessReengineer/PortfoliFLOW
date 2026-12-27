@@ -35,7 +35,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -142,7 +142,7 @@ async def run_briefing_step(
             status = "written" if skip_reason is None else "skipped"
             await IreneBriefingRepository(session).append(
                 beat_at=now,
-                written_at=datetime.now(timezone.utc),
+                written_at=datetime.now(UTC),
                 status=status,
                 skip_reason=skip_reason,
                 text_markets=texts[0] if texts is not None else None,

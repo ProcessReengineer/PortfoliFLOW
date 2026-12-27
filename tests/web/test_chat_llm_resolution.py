@@ -57,7 +57,6 @@ from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 from web.main import create_app
 from web.settings import WebSettings
 
-
 _MASTER_KEY = Fernet.generate_key().decode()
 
 _ENV_KEY = "sk-env-application-scope"

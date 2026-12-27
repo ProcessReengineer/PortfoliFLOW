@@ -50,7 +50,7 @@ it commit promptly.*
 from __future__ import annotations
 
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import cast
 
 from fastapi import Depends, HTTPException, Request, Response, status
@@ -66,7 +66,6 @@ from services.auth.session import (
     hash_session_token,
 )
 from web.settings import WebSettings
-
 
 # ---------------------------------------------------------------------------
 # Cookie helpers
@@ -233,7 +232,7 @@ async def require_session(
     Returns the :class:`SessionDTO`; handlers open their own
     ``tenant_context`` for the actual work.
     """
-    seen_before = datetime.now(timezone.utc) - session.last_seen_at
+    seen_before = datetime.now(UTC) - session.last_seen_at
     if seen_before < timedelta(seconds=TOUCH_THROTTLE_SECONDS):
         return session
     engine = _engine(request)

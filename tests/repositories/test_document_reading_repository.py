@@ -42,7 +42,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import asdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -71,7 +71,7 @@ from core.repositories import (
     tenant_context,
 )
 
-_T0 = datetime(2026, 11, 22, 9, 0, tzinfo=timezone.utc)
+_T0 = datetime(2026, 11, 22, 9, 0, tzinfo=UTC)
 _T1 = _T0 + timedelta(hours=1)
 _T2 = _T0 + timedelta(hours=2)
 _TODAY = date(2026, 11, 22)
@@ -858,7 +858,7 @@ async def test_dr09_retention_run(app_engine: AsyncEngine, seed_tenant) -> None:
     user_a = await _seed_user(app_engine, tenant_a, "pm@dr09a.example")
     user_b = await _seed_user(app_engine, tenant_b, "pm@dr09b.example")
     cutoff = date(2021, 11, 22)
-    long_ago = datetime(2020, 5, 1, 9, 0, tzinfo=timezone.utc)
+    long_ago = datetime(2020, 5, 1, 9, 0, tzinfo=UTC)
 
     async def reading(document_date: date | None, now: datetime = _T0) -> DocumentReadingDTO:
         return await _create(app_engine, tenant_a, user_a, document_date=document_date, now=now)
@@ -866,7 +866,7 @@ async def test_dr09_retention_run(app_engine: AsyncEngine, seed_tenant) -> None:
     day_before = await reading(cutoff - timedelta(days=1))
     undated_old = await reading(None, long_ago)
     # Still 21 November in UTC, whatever the session's time zone says.
-    undated_boundary = await reading(None, datetime(2021, 11, 21, 23, 30, tzinfo=timezone.utc))
+    undated_boundary = await reading(None, datetime(2021, 11, 21, 23, 30, tzinfo=UTC))
     on_cutoff = await reading(cutoff)
     newer = await reading(cutoff + timedelta(days=1))
     undated_recent = await reading(None)

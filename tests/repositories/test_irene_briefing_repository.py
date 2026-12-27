@@ -31,7 +31,7 @@ Coverage
 from __future__ import annotations
 
 import inspect
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -40,7 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from core.exceptions import IreneBriefingInvalid
 from core.repositories import IreneBriefingRepository, tenant_context
 
-_BEAT = datetime(2026, 10, 6, 7, 0, tzinfo=timezone.utc)
+_BEAT = datetime(2026, 10, 6, 7, 0, tzinfo=UTC)
 _DAY = timedelta(days=1)
 
 

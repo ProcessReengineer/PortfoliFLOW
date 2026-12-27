@@ -62,7 +62,6 @@ from web.main import create_app
 from web.routes.tenant_users import _ROLE_OPTIONS, _banner_for
 from web.settings import WebSettings
 
-
 _PASSWORD = "correct-horse-battery-staple"
 #: Passes the policy (>= 12 chars, >= 2 character classes).
 _NEW_PASSWORD = "Another-Horse-2026"

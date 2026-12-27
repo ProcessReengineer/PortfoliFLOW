@@ -31,7 +31,6 @@ import pandas as pd
 from services.analytics._dtos import TrailingReturns
 from services.reporting.data_providers._calculations import compute_irr
 
-
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------

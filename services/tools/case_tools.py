@@ -70,7 +70,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable, Sequence
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -196,7 +196,7 @@ def _day(value: date) -> str:
 
 def _short(moment: datetime) -> str:
     """``dd Mon``, in UTC."""
-    return f"{moment.astimezone(timezone.utc):%d %b}"
+    return f"{moment.astimezone(UTC):%d %b}"
 
 
 def _case_line(case: CaseDTO, names: dict[UUID, str]) -> str:
@@ -503,9 +503,7 @@ def get_case(case_number: int) -> str:
             if case is None:
                 return None
             names = await _resolve_names(db, await file_user_ids(db, case))
-            return await render_case_file_text(
-                db, case, now=datetime.now(timezone.utc), user_names=names
-            )
+            return await render_case_file_text(db, case, now=datetime.now(UTC), user_names=names)
 
     text = run_async_in_fresh_loop(_workflow)
     if text is None:
@@ -624,7 +622,7 @@ def case_add(  # noqa: PLR0913 — the schema's flat arguments
                 return _UNKNOWN_CASE_MSG.format(badge=_badge(number))
             if case.state not in _MUTABLE_STATES:
                 return _CLOSED_CASE_MSG.format(badge=_badge(number))
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             title, appended = "", None
             try:
                 if chosen == "figure":

@@ -27,7 +27,7 @@ Coverage targets:
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -47,7 +47,6 @@ from core.repositories import (
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
 from tests._db_fixtures import DATABASE_URL
-
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -323,13 +322,13 @@ async def test_get_investment_detail_renders_with_navs_and_cashflows(
         ],
         cashflow_rows=[
             (
-                datetime(2025, 3, 15, 12, 0, tzinfo=timezone.utc),
+                datetime(2025, 3, 15, 12, 0, tzinfo=UTC),
                 "capital_call",
                 "actual",
                 "-500.00",
             ),
             (
-                datetime(2025, 9, 30, 12, 0, tzinfo=timezone.utc),
+                datetime(2025, 9, 30, 12, 0, tzinfo=UTC),
                 "distribution",
                 "actual",
                 "200.00",

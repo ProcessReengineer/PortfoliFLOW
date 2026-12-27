@@ -54,9 +54,9 @@ import re
 import services.analytics.irene_floor as irene_floor_module
 import services.analytics.signal_watch as signal_watch_module
 import services.cases.stand as cases_stand_module
+import services.irene.beat as beat_module
 import services.irene.briefing_material as briefing_material_module
 import services.irene.briefing_step as briefing_step_module
-import services.irene.beat as beat_module
 import services.irene.internal_delta as internal_delta_module
 import services.irene.signal_delta as signal_delta_module
 import services.watch_desk.family_status as family_status_module

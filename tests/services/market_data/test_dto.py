@@ -14,7 +14,7 @@ except for the ``provider`` provenance field.
 from __future__ import annotations
 
 import dataclasses
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -244,8 +244,8 @@ class TestNormalizedQuote:
 
 def _yahoo_chart_payload() -> dict:
     """A recorded-shape Yahoo chart payload for AAPL, gmtoffset 0, USD."""
-    ts1 = int(datetime(2026, 1, 2, 14, 30, tzinfo=timezone.utc).timestamp())
-    ts2 = int(datetime(2026, 1, 5, 14, 30, tzinfo=timezone.utc).timestamp())
+    ts1 = int(datetime(2026, 1, 2, 14, 30, tzinfo=UTC).timestamp())
+    ts2 = int(datetime(2026, 1, 5, 14, 30, tzinfo=UTC).timestamp())
     return {
         "chart": {
             "result": [

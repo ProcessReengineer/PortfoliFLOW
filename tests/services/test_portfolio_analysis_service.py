@@ -13,7 +13,7 @@ cross-tenant isolation holds.
 from __future__ import annotations
 
 import math
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import numpy as np
@@ -489,17 +489,17 @@ async def test_frontier_marker_uses_cashflow_adjusted_returns(
     # enough to make the adjusted series diverge from plain pct_change.
     alpha_flows = [
         (
-            datetime(2024, 5, 15, 12, tzinfo=timezone.utc),
+            datetime(2024, 5, 15, 12, tzinfo=UTC),
             "capital_call",
             Decimal("-5"),
         ),
         (
-            datetime(2024, 11, 15, 12, tzinfo=timezone.utc),
+            datetime(2024, 11, 15, 12, tzinfo=UTC),
             "capital_call",
             Decimal("-4"),
         ),
         (
-            datetime(2025, 5, 15, 12, tzinfo=timezone.utc),
+            datetime(2025, 5, 15, 12, tzinfo=UTC),
             "distribution",
             Decimal("3"),
         ),

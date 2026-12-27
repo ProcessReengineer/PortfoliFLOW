@@ -20,7 +20,7 @@ Coverage:
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
@@ -36,11 +36,11 @@ from tests.services.irene._rss_fixtures import StubEmbedder, make_item
 
 
 def _dt(day: int, hour: int) -> datetime:
-    return datetime(2026, 6, day, hour, tzinfo=timezone.utc)
+    return datetime(2026, 6, day, hour, tzinfo=UTC)
 
 
 def _now() -> datetime:
-    return datetime(2026, 6, 30, 12, 0, tzinfo=timezone.utc)
+    return datetime(2026, 6, 30, 12, 0, tzinfo=UTC)
 
 
 async def _buckets(session: AsyncSession, items: Sequence[FeedItem]) -> list[RssBucket]:

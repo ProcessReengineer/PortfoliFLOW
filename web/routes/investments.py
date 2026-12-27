@@ -47,7 +47,8 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from datetime import date as _date, datetime, time, timezone
+from datetime import UTC, datetime, time
+from datetime import date as _date
 from decimal import Decimal, InvalidOperation
 from typing import cast
 from uuid import UUID
@@ -76,24 +77,24 @@ from core.repositories.document_reading_repository import (
 from core.repositories.instrument_price_repository import (
     InstrumentPriceRepository,
 )
-from core.repositories.position_transaction_repository import (
-    PositionTransactionRepository,
-)
-from core.repositories.region_repository import RegionRepository
 from core.repositories.investment_cashflow_repository import (
     InvestmentCashflowRepository,
-)
-from core.repositories.investment_region_weights_repository import (
-    InvestmentRegionWeightsRepository,
 )
 from core.repositories.investment_identifier_repository import (
     InvestmentIdentifierRepository,
 )
 from core.repositories.investment_nav_repository import InvestmentNavRepository
+from core.repositories.investment_region_weights_repository import (
+    InvestmentRegionWeightsRepository,
+)
 from core.repositories.investment_repository import InvestmentRepository
 from core.repositories.investment_sector_weights_repository import (
     InvestmentSectorWeightsRepository,
 )
+from core.repositories.position_transaction_repository import (
+    PositionTransactionRepository,
+)
+from core.repositories.region_repository import RegionRepository
 from core.repositories.sector_repository import SectorRepository
 from core.repositories.user_repository import UserRepository
 from services.auth.session import SessionDTO
@@ -281,7 +282,7 @@ def _parse_flow_timestamp(payload: dict) -> datetime:
                 detail=f"flow_timestamp must be ISO-8601 ({exc}).",
             )
         if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=timezone.utc)
+            parsed = parsed.replace(tzinfo=UTC)
         return parsed
 
     raw_date = payload.get("flow_date")
@@ -291,7 +292,7 @@ def _parse_flow_timestamp(payload: dict) -> datetime:
             detail="flow_timestamp or flow_date is required.",
         )
     parsed_date = _parse_iso_date(raw_date, field="flow_date")
-    return datetime.combine(parsed_date, time(12, 0), tzinfo=timezone.utc)
+    return datetime.combine(parsed_date, time(12, 0), tzinfo=UTC)
 
 
 def _investment_payload(investment, asset_classes_by_id: dict[str, dict]) -> dict:
@@ -1332,7 +1333,7 @@ async def investments_add_nav(
             source=source,
             created_by=session.user_id,
         )
-        await nav_restated_after(db_session, before=before, now=datetime.now(timezone.utc))
+        await nav_restated_after(db_session, before=before, now=datetime.now(UTC))
 
     logger.info(
         "investments-add-nav: tenant=%s user=%s investment=%s nav=%s",
@@ -1402,7 +1403,7 @@ async def investments_update_nav(
             source=source,
             created_by=session.user_id,
         )
-        await nav_restated_after(db_session, before=before, now=datetime.now(timezone.utc))
+        await nav_restated_after(db_session, before=before, now=datetime.now(UTC))
 
     if updated is None:
         raise HTTPException(

@@ -120,7 +120,7 @@ import hashlib
 import html
 import json
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -130,6 +130,9 @@ from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+import modules  # noqa: F401 — importing the package populates the ModuleRegistry
+import services.cases.stand as stand_module
+import web.routes.cases as cases_module
 from core.config import get_config
 from core.repositories._session import tenant_context
 from core.repositories.case_attachment_repository import (
@@ -155,10 +158,6 @@ from core.repositories.investment_repository import InvestmentRepository
 from core.repositories.irene_finding_repository import IreneFindingRepository
 from core.repositories.trade_ticket_repository import TradeTicketDTO, TradeTicketRepository
 from core.tenant_constants import SENTINEL_TENANT_ID
-
-import modules  # noqa: F401 — importing the package populates the ModuleRegistry
-import services.cases.stand as stand_module
-import web.routes.cases as cases_module
 from modules.module_registry import registry
 from services.auth.session import hash_session_token
 from services.cases.proposals import items_from_tool_calls
@@ -175,7 +174,7 @@ from tests.web.conftest import cs, cs_block, cs_blocks, cs_count, cs_inline_text
 _SMALL_PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
 
 
-_T0 = datetime(2026, 7, 21, 9, 0, tzinfo=timezone.utc)
+_T0 = datetime(2026, 7, 21, 9, 0, tzinfo=UTC)
 
 
 # ---------------------------------------------------------------------------
@@ -710,7 +709,7 @@ async def test_row_columns_read_the_file(
 ) -> None:
     """CS3a-07: sub line, stand (labelled subject), threads, next · due, owner, updated."""
     pm1, email, password = seeded_user
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     today = now.date()
     finding_id = await _seed_finding(app_engine, opened_by=pm1)
     case = await _seed_case(
@@ -1972,7 +1971,7 @@ async def test_question_autosave_last_write_wins_with_a_note(
     assert (await _case_now(app_engine, pm1, case.id)).description == "From the older tab."
     note = cs_text(response.text, "note")
     assert note.startswith("Saved over a newer version from ")
-    assert f"{current.updated_at.astimezone(timezone.utc):%H:%M}" in note
+    assert f"{current.updated_at.astimezone(UTC):%H:%M}" in note
     assert "read the text once" in note
 
     fresh = await _case_now(app_engine, pm1, case.id)
@@ -2195,7 +2194,7 @@ async def test_attach_document_stores_a_document_kept_row_and_lists_it_from_the_
     document = cs_block(block, "document", data_pf_cs_kind="document")
     assert "memo.pdf" in document
     assert f'href="/api/cases/{case.id}/attachments/{atts[0].id}"' in document
-    assert f"kept {row.kept_at.astimezone(timezone.utc):%d %b} by S. Behrens" in cs_text(document)
+    assert f"kept {row.kept_at.astimezone(UTC):%d %b} by S. Behrens" in cs_text(document)
     assert cs_count(document, "kept-remove") == 1
     # A document lives in the documents list, never in the Threads block's file group.
     assert cs_count(_threads(response.text), "kept") == 0
@@ -3541,7 +3540,7 @@ async def test_points_add_owner_due_done_and_remove(
     await _login(web_client, email, password)
     csrf = await _session_csrf(web_client, superuser_engine)
     path = f"/api/cases/{case.id}/points"
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(UTC).date()
     soon, later = today + timedelta(days=3), today + timedelta(days=60)
 
     response = await _post_form(
@@ -4138,7 +4137,7 @@ async def _wait_through_the_route(
     client: AsyncClient, csrf: str, case_id: UUID, *, days: int = 10, note: str = ""
 ) -> date:
     """Set ``case_id`` waiting through ``POST …/wait``, ``days`` ahead of today (UTC)."""
-    until = datetime.now(timezone.utc).date() + timedelta(days=days)
+    until = datetime.now(UTC).date() + timedelta(days=days)
     response = await _post_form(
         client, f"/api/cases/{case_id}/wait", csrf, wait_until=until.isoformat(), note=note
     )
@@ -4250,9 +4249,7 @@ async def test_wait_until_sets_waiting_with_a_frozen_file_and_redirects(
     await _login(web_client, email, password)
     csrf = await _session_csrf(web_client, superuser_engine)
 
-    monkeypatch.setattr(
-        cases_module, "_now", lambda: datetime(2026, 11, 3, 12, tzinfo=timezone.utc)
-    )
+    monkeypatch.setattr(cases_module, "_now", lambda: datetime(2026, 11, 3, 12, tzinfo=UTC))
     composer = (await web_client.get(f"/api/cases/{case.id}/composer/wait")).text
     monkeypatch.undo()
     assert cs_text(composer, "composer").startswith("Wait until…")
@@ -4260,7 +4257,7 @@ async def test_wait_until_sets_waiting_with_a_frozen_file_and_redirects(
     assert wd_attr(field, "value") == "2026-12-03"
     assert wd_attr(field, "min") == "2026-11-04"
 
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(UTC).date()
     refused = await _post_form(
         web_client, f"/api/cases/{case.id}/wait", csrf, wait_until=today.isoformat(), note="LP"
     )
@@ -4619,7 +4616,7 @@ async def test_a_freeze_before_a_removal_still_renders_its_artefact(
     csrf = await _session_csrf(web_client, superuser_engine)
     await _wait_through_the_route(web_client, csrf, case.id)
     async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=pm1) as session:
-        removed = await CaseKeptRepository(session).remove(kept.id, now=datetime.now(timezone.utc))
+        removed = await CaseKeptRepository(session).remove(kept.id, now=datetime.now(UTC))
     assert removed.removed_at is not None
 
     entries = await _entries(app_engine, pm1, case.id)
@@ -5184,7 +5181,7 @@ async def test_attach_a_passage_into_a_thread_keeps_an_excerpt_there(
         "kept",
         data_pf_cs_kind="document_excerpt",
     )
-    day = f"{row.kept_at.astimezone(timezone.utc):%d %b}"
+    day = f"{row.kept_at.astimezone(UTC):%d %b}"
     assert "document · GPX_FundIII_PPM.pdf, p. 23" in cs_text(excerpt)
     assert passage in cs_text(excerpt, "excerpt-quote")
     assert cs_text(excerpt, "excerpt-cite") == (
@@ -5239,9 +5236,7 @@ async def test_attach_against_an_existing_attachment_refusals_and_atomicity(
 
     # (b) Atomicity: the thread is removed between the composer and the post.
     async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=pm1) as session:
-        removed = await CaseThreadRepository(session).remove(
-            thread.id, now=datetime.now(timezone.utc)
-        )
+        removed = await CaseThreadRepository(session).remove(thread.id, now=datetime.now(UTC))
     gone = await _attach(
         web_client,
         case.id,
@@ -5568,7 +5563,7 @@ async def test_file_as_renders_an_excerpt_removed_since_with_its_quote(
         options=[{"key": "a", "text": "Raise it with the GP"}],
         chosen_key="a",
         rationale="The undertaking was not kept.",
-        now=datetime.now(timezone.utc),
+        now=datetime.now(UTC),
     )
     removed = await _post_form(web_client, f"/api/cases/{case.id}/kept/{excerpt.id}/remove", csrf)
     assert removed.status_code == 200
@@ -6603,7 +6598,7 @@ async def test_file_as_renders_a_reading_excerpt_and_a_figure_reference(
         options=[{"key": "a", "text": "Hold the cash for the call"}],
         chosen_key="a",
         rationale="The GP expects a further call.",
-        now=datetime.now(timezone.utc),
+        now=datetime.now(UTC),
     )
     await _login(web_client, email, password)
     csrf = await _session_csrf(web_client, superuser_engine)
@@ -6699,7 +6694,7 @@ async def test_what_is_kept_from_a_reading_stays_inert(
         options=[{"key": "a", "text": "Hold"}],
         chosen_key="a",
         rationale="Read it.",
-        now=datetime.now(timezone.utc),
+        now=datetime.now(UTC),
     )
     await _login(web_client, email, password)
 

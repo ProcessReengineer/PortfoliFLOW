@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -54,7 +54,7 @@ from services.scraper.models import (
     ScraperResult,
 )
 
-_T0 = datetime(2026, 11, 23, 9, 0, tzinfo=timezone.utc)
+_T0 = datetime(2026, 11, 23, 9, 0, tzinfo=UTC)
 _MODEL = "vendor/model-a"
 _PROMPT_VERSION = "0f1e2d3c"
 _LOGGER = "services.reading_desk.writer"

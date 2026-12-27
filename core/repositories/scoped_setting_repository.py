@@ -44,7 +44,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import delete as sa_delete, select, text, update
+from sqlalchemy import delete as sa_delete
+from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from core.exceptions import ValidationError

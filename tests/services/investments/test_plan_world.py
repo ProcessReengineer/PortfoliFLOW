@@ -43,7 +43,7 @@ the book does not hold, and therefore the one that needs the most pinning:
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -64,7 +64,7 @@ from services.overlay import apply_overlay
 
 _TENANT = UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 _USER = UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
-_NOW = datetime(2026, 7, 14, 12, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 7, 14, 12, 0, tzinfo=UTC)
 
 _D = Decimal
 
@@ -162,7 +162,7 @@ def _flow(
         tenant_id=_TENANT,
         investment_id=investment.id,
         flow_timestamp=datetime.combine(date.fromisoformat(day), datetime.min.time()).replace(
-            hour=12, tzinfo=timezone.utc
+            hour=12, tzinfo=UTC
         ),
         flow_type=flow_type,
         flow_kind=flow_kind,

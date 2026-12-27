@@ -35,8 +35,8 @@ from __future__ import annotations
 
 import json
 import threading
-from typing import Any
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -64,7 +64,6 @@ from tests.fixtures.openrouter_responses import (
     TOOL_CALL_THEN_TEXT_RESPONSE,
 )
 from tests.fixtures.sse_helpers import encode_sse_events
-
 
 _BASE_URL = "https://openrouter.ai/api/v1"
 _API_KEY = "sk-test-key"
@@ -452,8 +451,8 @@ def test_C_17a_lock_serialises_concurrent_turns() -> None:
     import asyncio
     import time
 
-    from services.ai_models import Conversation, Message, MessageRole
     import services.tool_registry as tool_registry_module
+    from services.ai_models import Conversation, Message, MessageRole
     from services.ai_service_core import AIServiceCore, ResolvedLLM
 
     sleep_seconds = 0.3

@@ -22,7 +22,7 @@ Coverage:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from services.investments.live_refresh import (
@@ -33,7 +33,7 @@ from services.investments.live_refresh import (
 from services.market_data.dto import SeriesKind
 
 #: The reference instant for every case: a mid-day UTC run.
-_NOW = datetime(2026, 7, 7, 12, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 7, 7, 12, 0, tzinfo=UTC)
 
 
 def test_never_run_tenant_fetches_every_ingestable_kind() -> None:
@@ -47,7 +47,7 @@ def test_never_run_tenant_fetches_every_ingestable_kind() -> None:
 
 def test_first_run_of_the_utc_day_fetches_every_ingestable_kind() -> None:
     """ADR-0125 §4: ``last_run_at.date() < now.date()`` in UTC ⇒ all kinds."""
-    last_run = datetime(2026, 7, 6, 17, 45, tzinfo=timezone.utc)
+    last_run = datetime(2026, 7, 6, 17, 45, tzinfo=UTC)
     assert _kinds_for_run(_NOW, last_run) == _INGESTABLE_KINDS
 
 
@@ -67,8 +67,8 @@ def test_midnight_utc_boundary_reopens_the_daily_kinds() -> None:
     Twenty minutes separate the two instants, but they fall on different UTC
     dates, so the run is the first of its day and fetches everything.
     """
-    last_run = datetime(2026, 7, 6, 23, 50, tzinfo=timezone.utc)
-    now = datetime(2026, 7, 7, 0, 10, tzinfo=timezone.utc)
+    last_run = datetime(2026, 7, 6, 23, 50, tzinfo=UTC)
+    now = datetime(2026, 7, 7, 0, 10, tzinfo=UTC)
     assert _kinds_for_run(now, last_run) == _INGESTABLE_KINDS
 
 
@@ -81,9 +81,9 @@ def test_comparison_is_on_utc_dates_not_the_callers_zone() -> None:
     daily kinds.
     """
     last_run = datetime(2026, 7, 7, 1, 30, tzinfo=ZoneInfo("Europe/Berlin"))
-    now = datetime(2026, 7, 7, 0, 10, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 7, 0, 10, tzinfo=UTC)
 
-    assert last_run.astimezone(timezone.utc).date() == last_run.date() - timedelta(days=1)
+    assert last_run.astimezone(UTC).date() == last_run.date() - timedelta(days=1)
     assert _kinds_for_run(now, last_run) == _INGESTABLE_KINDS
 
 

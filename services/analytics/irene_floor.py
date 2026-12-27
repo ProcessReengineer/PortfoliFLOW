@@ -58,10 +58,10 @@ transport. This note is mirrored in the ADR-0088 file.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 from types import MappingProxyType
-from collections.abc import Mapping
 
 from services.analytics.irene_delta import KIND_FALLING_EDGE
 

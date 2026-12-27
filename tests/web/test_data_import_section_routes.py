@@ -36,38 +36,22 @@ from __future__ import annotations
 
 import datetime
 import io
-import os
-import pathlib
 from collections.abc import AsyncGenerator
 from uuid import UUID, uuid4
 
 import openpyxl
 import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import NullPool, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.data_normalization import ImportFormatError
 from services.password_hashing import hash_password
+from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 from web.main import create_app
 from web.settings import WebSettings
-
-load_dotenv(pathlib.Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
-
-
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; "
-            "skipping live-DB data-import section tests.",
-            allow_module_level=False,
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -76,40 +60,14 @@ def _require_db() -> None:
 
 
 @pytest_asyncio.fixture
-async def fresh_superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    _require_db()
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def reset_schema(
-    fresh_superuser_engine: AsyncEngine,
-) -> AsyncGenerator[None, None]:
-    async with fresh_superuser_engine.begin() as conn:
-        await conn.execute(
-            text(
-                "TRUNCATE TABLE data_upload_sheets, data_uploads, "
-                "login_audit, sessions, audit_log, "
-                "data_store_entries, users, tenants "
-                "RESTART IDENTITY CASCADE"
-            )
-        )
-    yield
-
-
-@pytest_asyncio.fixture
 async def seeded_user(
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     reset_schema: None,
 ) -> tuple[UUID, str, str]:
     plaintext = "correct-horse-battery-staple"
     user_id = uuid4()
     email = "uploader@example.com"
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO tenants (id, name, subdomain) VALUES (:id, :name, 'minathena-capital') "
@@ -139,7 +97,7 @@ async def seeded_user(
 
 @pytest_asyncio.fixture
 async def seeded_bootstrap(
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     seeded_user: tuple[UUID, str, str],
 ) -> tuple[UUID, str, str]:
     """Seed the bootstrap rows the dry-run extraction relies on.
@@ -151,7 +109,7 @@ async def seeded_bootstrap(
     so any test that posts a valid workbook needs the row in place.
     Returns the same tuple as :func:`seeded_user` for convenience.
     """
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 """
@@ -356,7 +314,7 @@ async def test_post_section_upload_without_csrf_returns_403(
 async def test_post_section_upload_with_valid_xlsx_returns_preview(
     web_client: AsyncClient,
     seeded_bootstrap: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The happy path now returns the preview fragment in one round-trip.
 
@@ -395,7 +353,7 @@ async def test_post_section_upload_with_valid_xlsx_returns_preview(
     assert "Import to Investments" not in body
 
     # Verify exactly one upload row landed.
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         rows = await conn.execute(
             text("SELECT filename, format_version FROM data_uploads WHERE tenant_id = :tid"),
             {"tid": str(SENTINEL_TENANT_ID)},
@@ -409,7 +367,7 @@ async def test_post_section_upload_with_valid_xlsx_returns_preview(
 async def test_post_section_upload_dedups_returns_existing_preview(
     web_client: AsyncClient,
     seeded_bootstrap: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     _id, email, password = seeded_bootstrap
     csrf = await _login_and_get_csrf(web_client, email, password)
@@ -452,7 +410,7 @@ async def test_post_section_upload_dedups_returns_existing_preview(
     assert "preview computed" in second.text
 
     # And the table still has exactly one row.
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         count = await conn.execute(
             text("SELECT COUNT(*) FROM data_uploads WHERE tenant_id = :tid"),
             {"tid": str(SENTINEL_TENANT_ID)},
@@ -523,7 +481,7 @@ async def test_post_section_upload_malformed_returns_upload_form_with_error(
 async def test_post_section_upload_dry_run_format_error_keeps_row(
     web_client: AsyncClient,
     seeded_bootstrap: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A parseable-but-not-transformable workbook surfaces an inline error.
@@ -565,7 +523,7 @@ async def test_post_section_upload_dry_run_format_error_keeps_row(
     assert "cannot be imported" in body
 
     # The row still landed in data_uploads despite the dry-run failure.
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         count = await conn.execute(
             text(
                 "SELECT COUNT(*) FROM data_uploads "
@@ -655,7 +613,7 @@ async def test_get_section_upload_404_for_unknown_id(
 async def test_post_section_upload_writes_audit_row(
     web_client: AsyncClient,
     seeded_bootstrap: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     user_id, email, password = seeded_bootstrap
     csrf = await _login_and_get_csrf(web_client, email, password)
@@ -675,7 +633,7 @@ async def test_post_section_upload_writes_audit_row(
     )
     assert upload_response.status_code == 200
 
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         result = await conn.execute(
             text(
                 """

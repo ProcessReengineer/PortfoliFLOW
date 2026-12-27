@@ -32,19 +32,14 @@ from __future__ import annotations
 
 import html
 import json
-import os
 import re
-from collections.abc import AsyncGenerator
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from pathlib import Path
 from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
-import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
@@ -70,13 +65,8 @@ from services.auth.session import hash_session_token
 from services.investments.cash_plan_materialisation import CASH_PLAN_SOURCE
 from services.investments.pacing_rows import NO_PLAN_NOTE
 from services.password_hashing import hash_password
-from web.main import create_app
-from web.settings import WebSettings
+from tests._db_fixtures import DATABASE_URL
 
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 
 SECTION_URL = "/api/planning-desk/cash-flow-planning"
 
@@ -84,55 +74,15 @@ SECTION_URL = "/api/planning-desk/cash-flow-planning"
 T0 = date(2026, 3, 31)
 
 
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; "
-            "skipping live-DB planning-desk tests.",
-            allow_module_level=False,
-        )
-
-
-@pytest_asyncio.fixture
-async def fresh_superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    _require_db()
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def reset_schema(
-    fresh_superuser_engine: AsyncEngine,
-) -> AsyncGenerator[None, None]:
-    truncate_sql = text(
-        "TRUNCATE TABLE investment_navs, investment_cashflows, "
-        "fx_rates, investments, asset_classes, "
-        "data_upload_sheets, data_uploads, "
-        "login_audit, sessions, audit_log, "
-        "data_store_entries, users, tenants "
-        "RESTART IDENTITY CASCADE"
-    )
-    async with fresh_superuser_engine.begin() as conn:
-        await conn.execute(truncate_sql)
-    try:
-        yield
-    finally:
-        async with fresh_superuser_engine.begin() as conn:
-            await conn.execute(truncate_sql)
-
-
 @pytest_asyncio.fixture
 async def seeded_user(
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     reset_schema: None,
 ) -> tuple[UUID, str, str]:
     plaintext = "correct-horse-battery-staple"
     user_id = uuid4()
     email = "planning-desk@example.com"
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO tenants (id, name, subdomain) "
@@ -159,28 +109,6 @@ async def seeded_user(
             },
         )
     return user_id, email, plaintext
-
-
-@pytest_asyncio.fixture
-async def web_client(
-    seeded_user: tuple[UUID, str, str],
-) -> AsyncGenerator[AsyncClient, None]:
-    settings = WebSettings(
-        web_host="127.0.0.1",
-        web_port=8000,
-        session_cookie_name="portfoliflow_session",
-        csrf_cookie_name="portfoliflow_csrf_pre_session",
-        database_url=DATABASE_URL,
-        database_url_superuser=DATABASE_URL_SUPERUSER,
-        session_cookie_secure=False,
-    )
-    app = create_app(settings)
-    transport = ASGITransport(app=app)
-    async with (
-        AsyncClient(transport=transport, base_url="http://testserver") as client,
-        app.router.lifespan_context(app),
-    ):
-        yield client
 
 
 async def _login(client: AsyncClient, email: str, password: str) -> None:
@@ -2372,7 +2300,7 @@ async def test_a_stale_or_bad_marker_never_breaks_the_desk(
 async def test_a_kept_snapshot_equals_the_rendered_results(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS4a-08a: Keep → under the capturing marker keeps exactly what the region renders.
 
@@ -2388,7 +2316,7 @@ async def test_a_kept_snapshot_equals_the_rendered_results(
     await _seed_limit_sets(actor_id)
     case_id, case_number = await _seed_case(actor_id, title="Snapshot target")
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     state = _keep_state(equity_id)
     response = await web_client.post(
@@ -2433,7 +2361,7 @@ async def test_a_kept_snapshot_equals_the_rendered_results(
 async def test_keep_without_a_target_answers_the_picker_and_refuses_a_closed_case(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS4a-08b: no marker and no stash → the picker; a closed marker is silent; a closed pick refused."""
     actor_id, email, password = seeded_user
@@ -2443,7 +2371,7 @@ async def test_keep_without_a_target_answers_the_picker_and_refuses_a_closed_cas
     other_id, other_number = await _seed_case(actor_id, title="Other live case")
     closed_id, _ = await _seed_case(actor_id, title="Shut case", closed=True)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     state = dict(_keep_state(equity_id))
 
     for extra in ({}, {"case": str(closed_id)}):
@@ -2488,7 +2416,7 @@ async def test_keep_without_a_target_answers_the_picker_and_refuses_a_closed_cas
 async def test_keep_of_a_state_without_a_result_writes_nothing_and_the_pin_route_is_gone(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS4a-08c: a state that cannot be scored keeps nothing; the pin route answers 404.
 
@@ -2499,7 +2427,7 @@ async def test_keep_of_a_state_without_a_result_writes_nothing_and_the_pin_route
     await _seed_book(actor_id)  # deliberately no _seed_limit_sets
     case_id, _ = await _seed_case(actor_id, title="Gate case")
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     base = {
         "periodisation": "quarterly",
@@ -2529,7 +2457,7 @@ async def test_keep_of_a_state_without_a_result_writes_nothing_and_the_pin_route
 async def test_a_waiting_marker_captures_and_the_stash_thread_follows_the_same_case(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS4a-08 (D-CS-B-89, D-CS-B-93): a waiting case captures; its stashed thread applies."""
     actor_id, email, password = seeded_user
@@ -2539,7 +2467,7 @@ async def test_a_waiting_marker_captures_and_the_stash_thread_follows_the_same_c
     thread_id = await _add_thread(actor_id, case_id, "Liquidity in 2027")
     await _wait_case(actor_id, case_id)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     state = dict(_keep_state(equity_id))
 
     body = (await web_client.get(f"{SECTION_URL}?case={case_id}")).text
@@ -2575,7 +2503,7 @@ async def test_a_waiting_marker_captures_and_the_stash_thread_follows_the_same_c
 async def test_a_kept_snapshot_is_captioned_by_its_chips_and_the_kept_line_undoes_it(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS4b-12 (D-CS-B-103, D-CS-B-99): *Scenario snapshot · {chips}* / *· baseline*; Undo."""
     actor_id, email, password = seeded_user
@@ -2583,7 +2511,7 @@ async def test_a_kept_snapshot_is_captioned_by_its_chips_and_the_kept_line_undoe
     await _seed_limit_sets(actor_id)
     case_id, _ = await _seed_case(actor_id, title="Captions")
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     kept = await web_client.post(
         KEEP_URL,

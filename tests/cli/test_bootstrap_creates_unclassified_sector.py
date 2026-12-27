@@ -21,13 +21,9 @@ Coverage:
 from __future__ import annotations
 
 import asyncio
-import os
-from collections.abc import Iterator
-from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
-from dotenv import load_dotenv
 from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from typer.testing import CliRunner
@@ -40,45 +36,10 @@ from core.repositories import (
     tenant_context,
 )
 from core.tenant_constants import SENTINEL_TENANT_ID
+from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 
 runner = CliRunner()
-
-_TRUNCATE_SQL = (
-    "TRUNCATE TABLE investment_region_weights, "
-    "region_country_memberships, regions, "
-    "investment_country_weights, "
-    "investment_sector_weights, sectors, "
-    "investment_cashflows, investment_navs, investments, "
-    "saa_correlations, saa_asset_class_inputs, "
-    "saa_configurations, asset_classes, "
-    "data_upload_sheets, data_uploads, "
-    "login_audit, sessions, audit_log, "
-    "data_store_entries, users, tenants "
-    "RESTART IDENTITY CASCADE"
-)
-
-
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; "
-            "cannot run bootstrap-sector tests.",
-            allow_module_level=False,
-        )
-
-
-async def _truncate_async() -> None:
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        async with engine.begin() as conn:
-            await conn.execute(text(_TRUNCATE_SQL))
-    finally:
-        await engine.dispose()
 
 
 async def _count_unclassified_sectors_async() -> int:
@@ -100,22 +61,8 @@ async def _count_unclassified_sectors_async() -> int:
         await engine.dispose()
 
 
-def _truncate() -> None:
-    asyncio.run(_truncate_async())
-
-
 def _count_unclassified_sectors() -> int:
     return asyncio.run(_count_unclassified_sectors_async())
-
-
-@pytest.fixture
-def clean_db() -> Iterator[None]:
-    _require_db()
-    _truncate()
-    try:
-        yield
-    finally:
-        _truncate()
 
 
 # ---------------------------------------------------------------------------
@@ -124,7 +71,7 @@ def clean_db() -> Iterator[None]:
 
 
 def test_bss01_first_bootstrap_installs_sector(
-    clean_db: None, monkeypatch: pytest.MonkeyPatch
+    reset_schema: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SENTINEL_EMAIL", "ops@example.com")
     monkeypatch.setenv("SENTINEL_PASSWORD", "test-only-password")
@@ -141,7 +88,7 @@ def test_bss01_first_bootstrap_installs_sector(
 
 
 def test_bss02_second_bootstrap_is_idempotent(
-    clean_db: None, monkeypatch: pytest.MonkeyPatch
+    reset_schema: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SENTINEL_EMAIL", "ops@example.com")
     monkeypatch.setenv("SENTINEL_PASSWORD", "test-only-password")
@@ -208,7 +155,7 @@ async def _count_for_tenant_async(tenant_id: UUID) -> int:
         await engine.dispose()
 
 
-def test_bss03_per_tenant_unclassified_isolation(clean_db: None) -> None:
+def test_bss03_per_tenant_unclassified_isolation(reset_schema: None) -> None:
     tenant_a = uuid4()
     tenant_b = uuid4()
 

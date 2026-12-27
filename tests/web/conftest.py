@@ -15,12 +15,14 @@ import os
 import re
 from collections.abc import AsyncGenerator, Generator
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 import pytest_asyncio
 from dotenv import load_dotenv
 from httpx import ASGITransport, AsyncClient
 
+from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 from web.main import create_app
 from web.settings import WebSettings
 
@@ -181,6 +183,35 @@ async def web_client_no_db() -> AsyncGenerator[AsyncClient, None]:
     Health endpoint should report ``status: degraded`` in this mode.
     """
     app = create_app(_build_settings(database_url=None))
+    transport = ASGITransport(app=app)
+    async with (
+        AsyncClient(transport=transport, base_url="http://testserver") as client,
+        app.router.lifespan_context(app),
+    ):
+        yield client
+
+
+@pytest_asyncio.fixture
+async def web_client(
+    seeded_user: tuple[UUID, str, str],
+) -> AsyncGenerator[AsyncClient, None]:
+    """Client on the test database, for the tenant and user the module seeds.
+
+    ``seeded_user`` is deliberately not defined here: each module defines its
+    own, with the tenant, the roles and the rows its tests need, and returns
+    ``(user_id, email, password)``. A module that has to build its app
+    differently defines its own ``web_client``.
+    """
+    settings = WebSettings(
+        web_host="127.0.0.1",
+        web_port=8000,
+        session_cookie_name="portfoliflow_session",
+        csrf_cookie_name="portfoliflow_csrf_pre_session",
+        database_url=DATABASE_URL,
+        database_url_superuser=DATABASE_URL_SUPERUSER,
+        session_cookie_secure=False,
+    )
+    app = create_app(settings)
     transport = ASGITransport(app=app)
     async with (
         AsyncClient(transport=transport, base_url="http://testserver") as client,
@@ -570,6 +601,28 @@ def cs_text(markup_or_block: str, name: str | None = None, **where: str) -> str:
     """
     literal = cs(name) if name is not None else ""
     return _hook_text(markup_or_block, CS_HOOK, literal, name, **where)
+
+
+def cs_inline_text(markup: str, name: str) -> str:
+    """The text of one Cases element as a browser shows it: tags join without a gap.
+
+    ``cs_text`` turns each tag into a space, so ``<a>R-0047</a>, p. 7`` reads
+    ``R-0047 , p. 7``; this reads ``R-0047, p. 7``. Use ``cs_text`` where the
+    tags are blocks, this where they are inline.
+
+    Args:
+        markup: The markup to find the element in.
+        name: The hook name; it must match exactly once.
+
+    Returns:
+        The text with tags removed, entities unescaped and whitespace
+        collapsed to single spaces, trimmed.
+
+    Raises:
+        AssertionError: If no element or more than one matches.
+    """
+    bare = _ANY_TAG.sub("", cs_block(markup, name))
+    return re.sub(r"\s+", " ", html.unescape(bare)).strip()
 
 
 def wd_attr(block: str, attr: str) -> str | None:

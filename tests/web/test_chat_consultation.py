@@ -44,24 +44,21 @@ from __future__ import annotations
 
 import html
 import json
-import os
 import re
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
 from fastapi import Request
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import NullPool, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from core.repositories._session import tenant_context
 from core.repositories.case_repository import CaseRepository
@@ -84,6 +81,7 @@ from services.irene.briefing_material import MATERIAL_VERSION
 from services.password_hashing import hash_password
 from services.tools import case_tools
 from tests._case_record_seed import seed_record_entry
+from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 from web.case_keep import CASE_WRITE_KIND_LABELS, resolve_keep_target
 from web.main import create_app
 from web.routes.chat import (
@@ -97,20 +95,6 @@ from web.routes.chat import (
     _set_active_brief,
 )
 from web.settings import WebSettings
-
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
-
-
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; "
-            "skipping live-DB consultation tests.",
-            allow_module_level=False,
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -165,50 +149,20 @@ class _FakeCore:
 
 
 # ---------------------------------------------------------------------------
-# DB fixtures — the case-tables truncate set (mirrors test_cases_area.py).
+# DB fixtures
 # ---------------------------------------------------------------------------
-
-_TRUNCATE = text(
-    "TRUNCATE TABLE case_attachments, case_entries, cases, "
-    "irene_finding, irene_schedule, irene_watch_state, "
-    "login_audit, sessions, audit_log, "
-    "data_store_entries, users, tenants RESTART IDENTITY CASCADE"
-)
-
-
-@pytest_asyncio.fixture
-async def fresh_superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    _require_db()
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def reset_schema(
-    fresh_superuser_engine: AsyncEngine,
-) -> AsyncGenerator[None, None]:
-    async with fresh_superuser_engine.begin() as conn:
-        await conn.execute(_TRUNCATE)
-    try:
-        yield
-    finally:
-        async with fresh_superuser_engine.begin() as conn:
-            await conn.execute(_TRUNCATE)
 
 
 @pytest_asyncio.fixture
 async def seeded_user(
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     reset_schema: None,
 ) -> tuple[UUID, str, str]:
     """Seed the primary tenant and its owner (display name "S. Behrens")."""
     plaintext = "correct-horse-battery-staple"
     user_id = uuid4()
     email = "consult-owner@example.com"
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO tenants (id, name, subdomain) VALUES (:id, :name, 'minathena-capital')"
@@ -235,17 +189,6 @@ async def seeded_user(
             },
         )
     return user_id, email, plaintext
-
-
-@pytest_asyncio.fixture
-async def app_engine() -> AsyncGenerator[AsyncEngine, None]:
-    """App-role engine for seeding cases through the repository under RLS."""
-    _require_db()
-    engine = create_async_engine(DATABASE_URL, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
 
 
 @pytest_asyncio.fixture
@@ -1489,7 +1432,7 @@ async def _seed_finding(app_engine: AsyncEngine, user_id: UUID) -> UUID:
         return finding.id
 
 
-async def _seed_foreign_briefing(fresh_superuser_engine: AsyncEngine) -> UUID:
+async def _seed_foreign_briefing(superuser_engine: AsyncEngine) -> UUID:
     """A second tenant with one written briefing of its own, by SQL.
 
     Seeded as superuser: under RLS the primary tenant has no view of it, so
@@ -1497,7 +1440,7 @@ async def _seed_foreign_briefing(fresh_superuser_engine: AsyncEngine) -> UUID:
     """
     other_tenant = uuid4()
     briefing_id = uuid4()
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text("INSERT INTO tenants (id, name, subdomain) VALUES (:id, 'Other', 'other-tenant')"),
             {"id": str(other_tenant)},
@@ -1611,12 +1554,12 @@ async def test_a_skipped_unknown_foreign_or_malformed_id_sets_nothing(
     client_factory: Any,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Dropped silently: 200, no trigger, no banner, the turn runs on the base prompt."""
     actor_id, email, password = seeded_user
     skipped_id = await _seed_briefing(app_engine, actor_id, status="skipped")
-    foreign_id = await _seed_foreign_briefing(fresh_superuser_engine)
+    foreign_id = await _seed_foreign_briefing(superuser_engine)
 
     msg = Message(role=MessageRole.ASSISTANT, content="ok")
     client, core = await client_factory(_finish_events(msg), base_prompt="BASE")
@@ -1693,7 +1636,7 @@ async def test_a_vanished_briefing_stash_clears_and_runs_unbriefed(
     client_factory: Any,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """A row that vanished behind the stash's back clears it; the turn is plain."""
     actor_id, email, password = seeded_user
@@ -1704,7 +1647,7 @@ async def test_a_vanished_briefing_stash_clears_and_runs_unbriefed(
     csrf = await _login_and_csrf(client, email, password)
     await _hand_off(client, csrf, str(briefing_id))
 
-    async with fresh_superuser_engine.begin() as conn:  # vanished behind its back
+    async with superuser_engine.begin() as conn:  # vanished behind its back
         await conn.execute(
             text("DELETE FROM irene_briefing WHERE id = :id"), {"id": str(briefing_id)}
         )
@@ -1859,7 +1802,7 @@ async def test_summarise_lands_a_package_between_the_job_lines_and_writes_nothin
     client_factory: Any,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS5c-01 (D-CS-B-122/123/127): one package, two lines, the notice, nothing in the file."""
     actor_id, email, password = seeded_user
@@ -1868,7 +1811,7 @@ async def test_summarise_lands_a_package_between_the_job_lines_and_writes_nothin
     client, core = await client_factory()
     csrf = await _login_and_csrf(client, email, password)
     assert (await _consult(client, csrf, str(case_id))).status_code == 200
-    _converse(client, await _session_id(client, fresh_superuser_engine), *_TURNS)
+    _converse(client, await _session_id(client, superuser_engine), *_TURNS)
     before = await _file_rows(app_engine, actor_id, case_id)
     core.synthesis = _proposed(*_THREE)
 
@@ -1943,7 +1886,7 @@ async def test_summarise_lands_empty_on_a_failed_call_and_refuses_calmly(
     client_factory: Any,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """CS5c-02 (D-CS-B-122/123): the record stays the truth; no case, no call, no rows."""
@@ -1951,7 +1894,7 @@ async def test_summarise_lands_empty_on_a_failed_call_and_refuses_calmly(
     case_id, _ = await _seed_case(app_engine, opened_by=actor_id, title="Fee question")
     client, core = await client_factory()
     csrf = await _login_and_csrf(client, email, password)
-    session_id = await _session_id(client, fresh_superuser_engine)
+    session_id = await _session_id(client, superuser_engine)
     _converse(client, session_id, *_TURNS)
 
     # No case brief: the calm line, nothing written, no call.
@@ -2031,7 +1974,7 @@ async def test_make_this_a_case_drafts_the_form_the_creation_route_confirms(
     client_factory: Any,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS5c-07 (D-CS-B-126): the draft, the case on confirm, the manual form, the calm states."""
     actor_id, email, password = seeded_user
@@ -2042,7 +1985,7 @@ async def test_make_this_a_case_drafts_the_form_the_creation_route_confirms(
     assert _dock_notice(empty) == "Nothing to draft yet — talk to Shirley first."
     assert core.synthesis_calls == []
 
-    _converse(client, await _session_id(client, fresh_superuser_engine), *_TURNS)
+    _converse(client, await _session_id(client, superuser_engine), *_TURNS)
     core.synthesis = _scripted(
         "draft_case",
         {
@@ -2178,7 +2121,7 @@ async def test_a_failing_dock_gesture_answers_the_calm_line(
     client_factory: Any,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """CS-H1-05 (W2-01/02): a raising body → the calm line, 200; the row shows it is busy."""
@@ -2187,7 +2130,7 @@ async def test_a_failing_dock_gesture_answers_the_calm_line(
     client, core = await client_factory()
     csrf = await _login_and_csrf(client, email, password)
     await _consult(client, csrf, str(case_id))
-    _converse(client, await _session_id(client, fresh_superuser_engine), *_TURNS)
+    _converse(client, await _session_id(client, superuser_engine), *_TURNS)
 
     banner = (await client.get("/chat/brief/banner")).text
     assert re.search(

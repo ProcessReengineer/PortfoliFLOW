@@ -18,26 +18,19 @@ Layers, mirroring ``tests/assistants/test_analysis_tools.py``:
    DMS boundary on the tool path (CT-07), tenant isolation (CT-08) and a kept
    reading excerpt — its passage searched, its file name not, its line in
    ``get_case`` (CT-10, ADR-0141 §4/§5).
-
-The DB fixtures are defined locally (not imported from
-``tests._db_fixtures``) so the autouse ``reset_schema`` there does not leak
-into the no-database tests above — the analysis-tools idiom.
 """
 
 from __future__ import annotations
 
-import os
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import Generator
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
-from sqlalchemy import NullPool, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from core.repositories import UserRepository, tenant_context
 from core.repositories.case_attachment_repository import CaseAttachmentRepository
@@ -58,24 +51,12 @@ from services.tools._tool_context import (
     set_tool_context,
 )
 from services.tools.case_tools import get_case, list_cases, search_cases
+from tests._db_fixtures import DATABASE_URL
 
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 
 _TOOL_NAMES = ("list_cases", "get_case", "search_cases")
 
 _T0 = datetime(2026, 10, 1, 9, 0, tzinfo=timezone.utc)
-
-
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; "
-            "skipping live-DB case-tool tests.",
-            allow_module_level=False,
-        )
 
 
 @pytest.fixture(autouse=True)
@@ -160,47 +141,6 @@ class _Book:
     open_theirs: int
     waiting: int
     closed: int
-
-
-@pytest_asyncio.fixture
-async def superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    """Engine bound to the Postgres superuser — fixture-only, for seeding."""
-    _require_db()
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def app_engine() -> AsyncGenerator[AsyncEngine, None]:
-    """Engine bound to the unprivileged ``portfoliflow_app`` role (seeding)."""
-    _require_db()
-    engine = create_async_engine(DATABASE_URL, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-_TRUNCATE = text(
-    "TRUNCATE TABLE case_attachments, case_entries, cases, "
-    "login_audit, sessions, audit_log, data_store_entries, "
-    "users, tenants RESTART IDENTITY CASCADE"
-)
-
-
-@pytest_asyncio.fixture
-async def reset_schema(superuser_engine: AsyncEngine) -> AsyncGenerator[None, None]:
-    """Truncate the case and tenant tables before AND after every DB-backed test."""
-    async with superuser_engine.begin() as conn:
-        await conn.execute(_TRUNCATE)
-    try:
-        yield
-    finally:
-        async with superuser_engine.begin() as conn:
-            await conn.execute(_TRUNCATE)
 
 
 async def _seed_tenant(superuser_engine: AsyncEngine, name: str) -> UUID:

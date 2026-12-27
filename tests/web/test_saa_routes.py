@@ -38,16 +38,11 @@ in the same change.
 
 from __future__ import annotations
 
-import os
-import pathlib
 import re
-from collections.abc import AsyncGenerator
 from uuid import UUID, uuid4
 
-import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
@@ -65,22 +60,7 @@ from services.saa import (
     SAACorrelationSpec,
     SAAService,
 )
-from web.main import create_app
-from web.settings import WebSettings
-
-load_dotenv(pathlib.Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
-
-
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; "
-            "skipping live-DB SAA route tests.",
-            allow_module_level=False,
-        )
+from tests._db_fixtures import DATABASE_URL
 
 
 # ---------------------------------------------------------------------------
@@ -89,45 +69,14 @@ def _require_db() -> None:
 
 
 @pytest_asyncio.fixture
-async def fresh_superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    _require_db()
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def reset_schema(
-    fresh_superuser_engine: AsyncEngine,
-) -> AsyncGenerator[None, None]:
-    truncate_sql = text(
-        "TRUNCATE TABLE saa_correlations, saa_asset_class_inputs, "
-        "saa_configurations, asset_classes, "
-        "data_upload_sheets, data_uploads, "
-        "login_audit, sessions, audit_log, "
-        "data_store_entries, users, tenants "
-        "RESTART IDENTITY CASCADE"
-    )
-    async with fresh_superuser_engine.begin() as conn:
-        await conn.execute(truncate_sql)
-    try:
-        yield
-    finally:
-        async with fresh_superuser_engine.begin() as conn:
-            await conn.execute(truncate_sql)
-
-
-@pytest_asyncio.fixture
 async def seeded_user(
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     reset_schema: None,
 ) -> tuple[UUID, str, str]:
     plaintext = "correct-horse-battery-staple"
     user_id = uuid4()
     email = "saa@example.com"
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO tenants (id, name, subdomain) VALUES (:id, :name, 'minathena-capital') "
@@ -153,28 +102,6 @@ async def seeded_user(
             },
         )
     return user_id, email, plaintext
-
-
-@pytest_asyncio.fixture
-async def web_client(
-    seeded_user: tuple[UUID, str, str],
-) -> AsyncGenerator[AsyncClient, None]:
-    settings = WebSettings(
-        web_host="127.0.0.1",
-        web_port=8000,
-        session_cookie_name="portfoliflow_session",
-        csrf_cookie_name="portfoliflow_csrf_pre_session",
-        database_url=DATABASE_URL,
-        database_url_superuser=DATABASE_URL_SUPERUSER,
-        session_cookie_secure=False,
-    )
-    app = create_app(settings)
-    transport = ASGITransport(app=app)
-    async with (
-        AsyncClient(transport=transport, base_url="http://testserver") as client,
-        app.router.lifespan_context(app),
-    ):
-        yield client
 
 
 async def _login(client: AsyncClient, email: str, password: str) -> None:

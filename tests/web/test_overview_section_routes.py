@@ -52,9 +52,6 @@ from __future__ import annotations
 
 import html
 import json
-import os
-import pathlib
-from collections.abc import AsyncGenerator
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from urllib.parse import quote
@@ -62,8 +59,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
@@ -77,24 +73,9 @@ from core.repositories import (
 )
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
-from web.main import create_app
+from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 from web.routes.areas import _derive_first_name
 from web.routes.overview import _format_money_compact
-from web.settings import WebSettings
-
-load_dotenv(pathlib.Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
-
-
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; "
-            "skipping live-DB overview section tests.",
-            allow_module_level=False,
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -103,46 +84,14 @@ def _require_db() -> None:
 
 
 @pytest_asyncio.fixture
-async def fresh_superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    _require_db()
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def reset_schema(
-    fresh_superuser_engine: AsyncEngine,
-) -> AsyncGenerator[None, None]:
-    async with fresh_superuser_engine.begin() as conn:
-        await conn.execute(
-            text(
-                "TRUNCATE TABLE investment_navs, investment_cashflows, "
-                "investment_region_weights, region_country_memberships, "
-                "regions, "
-                "investment_country_weights, investment_sector_weights, "
-                "fx_rates, "
-                "investments, asset_classes, "
-                "data_upload_sheets, data_uploads, "
-                "login_audit, sessions, audit_log, "
-                "data_store_entries, users, tenants "
-                "RESTART IDENTITY CASCADE"
-            )
-        )
-    yield
-
-
-@pytest_asyncio.fixture
 async def seeded_user(
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     reset_schema: None,
 ) -> tuple[UUID, str, str]:
     plaintext = "correct-horse-battery-staple"
     user_id = uuid4()
     email = "overview-section@example.com"
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO tenants (id, name, subdomain) VALUES (:id, :name, 'minathena-capital') "
@@ -175,7 +124,7 @@ _MEMBER_EMAIL = "overview-member@example.com"
 
 @pytest_asyncio.fixture
 async def seeded_member(
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     seeded_user: tuple[UUID, str, str],
 ) -> tuple[UUID, str, str]:
     """Seed a second user in the same tenant holding ``member`` only.
@@ -187,7 +136,7 @@ async def seeded_member(
     """
     plaintext = "correct-horse-battery-staple"
     user_id = uuid4()
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 """
@@ -248,28 +197,6 @@ async def _seed_market_data_schedule(
 def _overview_poll_url(since: datetime) -> str:
     """The poll URL the confirmation partial builds, for a given instant."""
     return f"/api/overview/refresh/poll?since={quote(since.isoformat(), safe='')}"
-
-
-@pytest_asyncio.fixture
-async def web_client(
-    seeded_user: tuple[UUID, str, str],
-) -> AsyncGenerator[AsyncClient, None]:
-    settings = WebSettings(
-        web_host="127.0.0.1",
-        web_port=8000,
-        session_cookie_name="portfoliflow_session",
-        csrf_cookie_name="portfoliflow_csrf_pre_session",
-        database_url=DATABASE_URL,
-        database_url_superuser=DATABASE_URL_SUPERUSER,
-        session_cookie_secure=False,
-    )
-    app = create_app(settings)
-    transport = ASGITransport(app=app)
-    async with (
-        AsyncClient(transport=transport, base_url="http://testserver") as client,
-        app.router.lifespan_context(app),
-    ):
-        yield client
 
 
 async def _login(client: AsyncClient, email: str, password: str) -> None:
@@ -761,7 +688,7 @@ async def test_overview_meta_member_sees_stamp_without_control(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     seeded_member: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """A member reads when the book was refreshed, and can do nothing about it.
 
@@ -774,7 +701,7 @@ async def test_overview_meta_member_sees_stamp_without_control(
     owner_id, _email, _password = seeded_user
     _mid, member_email, member_password = seeded_member
     await _seed_two_investments(owner_id)
-    await _seed_market_data_schedule(fresh_superuser_engine, enabled=True)
+    await _seed_market_data_schedule(superuser_engine, enabled=True)
     await _login(web_client, member_email, member_password)
 
     response = await web_client.get(
@@ -793,7 +720,7 @@ async def test_overview_meta_member_sees_stamp_without_control(
 async def test_overview_meta_owner_enabled_sees_refresh_form(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The owner's control posts to the shared enqueue, tagged for this surface.
 
@@ -803,7 +730,7 @@ async def test_overview_meta_owner_enabled_sees_refresh_form(
     """
     owner_id, email, password = seeded_user
     await _seed_two_investments(owner_id)
-    await _seed_market_data_schedule(fresh_superuser_engine, enabled=True)
+    await _seed_market_data_schedule(superuser_engine, enabled=True)
     await _login(web_client, email, password)
 
     response = await web_client.get(
@@ -824,7 +751,7 @@ async def test_overview_meta_owner_enabled_sees_refresh_form(
 async def test_overview_meta_owner_disabled_sees_enable_link(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Live data off: the owner is pointed at Admin, not offered a no-op.
 
@@ -834,7 +761,7 @@ async def test_overview_meta_owner_disabled_sees_enable_link(
     """
     owner_id, email, password = seeded_user
     await _seed_two_investments(owner_id)
-    await _seed_market_data_schedule(fresh_superuser_engine, enabled=False)
+    await _seed_market_data_schedule(superuser_engine, enabled=False)
     await _login(web_client, email, password)
 
     response = await web_client.get(
@@ -854,7 +781,7 @@ async def test_overview_meta_owner_disabled_sees_enable_link(
 async def test_overview_meta_never_run_copy(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """An enabled-but-never-run schedule says so, rather than showing a blank.
 
@@ -864,7 +791,7 @@ async def test_overview_meta_never_run_copy(
     """
     owner_id, email, password = seeded_user
     await _seed_two_investments(owner_id)
-    await _seed_market_data_schedule(fresh_superuser_engine, enabled=True, last_run_at=None)
+    await _seed_market_data_schedule(superuser_engine, enabled=True, last_run_at=None)
     await _login(web_client, email, password)
 
     response = await web_client.get(
@@ -883,7 +810,7 @@ async def test_overview_meta_never_run_copy(
 async def test_overview_meta_updated_time_in_schedule_timezone(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The stamp is local to the *schedule's* timezone, not UTC.
 
@@ -895,7 +822,7 @@ async def test_overview_meta_updated_time_in_schedule_timezone(
     owner_id, email, password = seeded_user
     await _seed_two_investments(owner_id)
     await _seed_market_data_schedule(
-        fresh_superuser_engine,
+        superuser_engine,
         enabled=True,
         last_run_at=datetime(2026, 1, 15, 13, 32, tzinfo=timezone.utc),
         timezone_name="Europe/Berlin",
@@ -922,7 +849,7 @@ async def test_overview_meta_updated_time_in_schedule_timezone(
 async def test_overview_poll_pending_204(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """No run yet: 204, which HTMX does not swap, so the body stands.
 
@@ -932,7 +859,7 @@ async def test_overview_poll_pending_204(
     """
     owner_id, email, password = seeded_user
     await _seed_two_investments(owner_id)
-    await _seed_market_data_schedule(fresh_superuser_engine, enabled=True, last_run_at=None)
+    await _seed_market_data_schedule(superuser_engine, enabled=True, last_run_at=None)
     await _login(web_client, email, password)
 
     response = await web_client.get(
@@ -946,7 +873,7 @@ async def test_overview_poll_pending_204(
 async def test_overview_poll_landed_286_renders_section_body(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The done condition: 286 carrying the **whole** re-rendered body.
 
@@ -961,7 +888,7 @@ async def test_overview_poll_landed_286_renders_section_body(
     since = now - timedelta(seconds=30)
     await _seed_two_investments(owner_id)
     await _seed_market_data_schedule(
-        fresh_superuser_engine,
+        superuser_engine,
         enabled=True,
         last_run_at=since + timedelta(seconds=5),
     )
@@ -991,7 +918,7 @@ async def test_overview_poll_landed_286_renders_section_body(
 async def test_overview_poll_stops_on_unusable_since(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     query: str,
 ) -> None:
     """A hand-edited marker terminates the poll — it never 500s.
@@ -1002,7 +929,7 @@ async def test_overview_poll_stops_on_unusable_since(
     """
     owner_id, email, password = seeded_user
     await _seed_two_investments(owner_id)
-    await _seed_market_data_schedule(fresh_superuser_engine, enabled=True)
+    await _seed_market_data_schedule(superuser_engine, enabled=True)
     await _login(web_client, email, password)
 
     response = await web_client.get(f"/api/overview/refresh/poll{query}")

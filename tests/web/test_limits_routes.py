@@ -24,17 +24,13 @@ Coverage targets — Kickoff #3b sub-stream 3:
 
 from __future__ import annotations
 
-import os
-import pathlib
-from collections.abc import AsyncGenerator
 from datetime import date
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
@@ -47,22 +43,7 @@ from core.repositories import (
 )
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
-from web.main import create_app
-from web.settings import WebSettings
-
-load_dotenv(pathlib.Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
-
-
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; "
-            "skipping live-DB limits section tests.",
-            allow_module_level=False,
-        )
+from tests._db_fixtures import DATABASE_URL
 
 
 # ---------------------------------------------------------------------------
@@ -71,46 +52,14 @@ def _require_db() -> None:
 
 
 @pytest_asyncio.fixture
-async def fresh_superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    _require_db()
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def reset_schema(
-    fresh_superuser_engine: AsyncEngine,
-) -> AsyncGenerator[None, None]:
-    async with fresh_superuser_engine.begin() as conn:
-        await conn.execute(
-            text(
-                "TRUNCATE TABLE limits, limit_sets, "
-                "investment_navs, investment_cashflows, "
-                "investment_region_weights, region_country_memberships, "
-                "regions, "
-                "investment_country_weights, investment_sector_weights, "
-                "investments, asset_classes, "
-                "data_upload_sheets, data_uploads, "
-                "login_audit, sessions, audit_log, "
-                "data_store_entries, users, tenants "
-                "RESTART IDENTITY CASCADE"
-            )
-        )
-    yield
-
-
-@pytest_asyncio.fixture
 async def seeded_user(
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     reset_schema: None,
 ) -> tuple[UUID, str, str]:
     plaintext = "correct-horse-battery-staple"
     user_id = uuid4()
     email = "limits-section@example.com"
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO tenants (id, name, subdomain) VALUES (:id, :name, 'minathena-capital') "
@@ -136,28 +85,6 @@ async def seeded_user(
             },
         )
     return user_id, email, plaintext
-
-
-@pytest_asyncio.fixture
-async def web_client(
-    seeded_user: tuple[UUID, str, str],
-) -> AsyncGenerator[AsyncClient, None]:
-    settings = WebSettings(
-        web_host="127.0.0.1",
-        web_port=8000,
-        session_cookie_name="portfoliflow_session",
-        csrf_cookie_name="portfoliflow_csrf_pre_session",
-        database_url=DATABASE_URL,
-        database_url_superuser=DATABASE_URL_SUPERUSER,
-        session_cookie_secure=False,
-    )
-    app = create_app(settings)
-    transport = ASGITransport(app=app)
-    async with (
-        AsyncClient(transport=transport, base_url="http://testserver") as client,
-        app.router.lifespan_context(app),
-    ):
-        yield client
 
 
 async def _login(client: AsyncClient, email: str, password: str) -> None:
@@ -862,7 +789,7 @@ async def test_status_badges_still_carry_lim_badge_classes(
 async def test_history_detail_returns_404_for_cross_tenant_set(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """RLS hides foreign-tenant rows → repository reports absence →
     route returns 404."""
@@ -872,7 +799,7 @@ async def test_history_detail_returns_404_for_cross_tenant_set(
     # Mint a separate tenant + actor + limit set in that other tenant.
     other_tenant_id = uuid4()
     other_actor_id = uuid4()
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO tenants (id, name, subdomain) VALUES (:id, :name, gen_random_uuid()::text)"

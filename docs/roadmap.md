@@ -618,13 +618,6 @@ and a run may start one further file in that time. What was read is written
 either way (RD-D-23). The chat's watcher is interwoven with its own stream
 and cannot be reused as it is.
 
-**One helper for visible text in web tests (from #098).** `cs_text` in
-`tests/web/conftest.py` puts a space where a tag was, so a word with inline
-markup comes apart, and `tests/web/test_reading_desk_routes.py` and
-`tests/web/test_cases_area.py` each carry a local helper for inline text.
-One shared helper would replace both; the file is shared ground, so the
-change needs one full run of the fast tier.
-
 **Exception text inside tool bodies (from #098).** The registry no longer
 puts a tool's exception text into the answer the model reads (D-HS-4-11),
 but three places in tool bodies still do it themselves: one in

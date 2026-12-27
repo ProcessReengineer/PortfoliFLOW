@@ -21,60 +21,18 @@ Coverage:
 from __future__ import annotations
 
 import asyncio
-import os
-from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
-from dotenv import load_dotenv
 from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from typer.testing import CliRunner
 
 from cli import app
 from core.tenant_constants import SYSTEM_TENANT_ID
+from tests._db_fixtures import DATABASE_URL_SUPERUSER
 
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 
 runner = CliRunner()
-
-_TRUNCATE_SQL = (
-    "TRUNCATE TABLE investment_region_weights, "
-    "region_country_memberships, regions, "
-    "investment_country_weights, "
-    "investment_sector_weights, sectors, "
-    "investment_cashflows, investment_navs, investments, "
-    "saa_correlations, saa_asset_class_inputs, "
-    "saa_configurations, asset_classes, "
-    "data_upload_sheets, data_uploads, "
-    "super_admin_audit, "
-    "login_audit, sessions, audit_log, "
-    "data_store_entries, users, tenants "
-    "RESTART IDENTITY CASCADE"
-)
-
-
-def _require_db() -> None:
-    if not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL_SUPERUSER not set; cannot run live-DB tests.",
-            allow_module_level=False,
-        )
-
-
-async def _truncate_async() -> None:
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        async with engine.begin() as conn:
-            await conn.execute(text(_TRUNCATE_SQL))
-    finally:
-        await engine.dispose()
-
-
-def _truncate() -> None:
-    asyncio.run(_truncate_async())
 
 
 async def _count_super_admins_async() -> int:
@@ -111,18 +69,8 @@ def _count_super_admin_audit(action: str) -> int:
     return asyncio.run(_count_super_admin_audit_async(action))
 
 
-@pytest.fixture
-def clean_db() -> Iterator[None]:
-    _require_db()
-    _truncate()
-    try:
-        yield
-    finally:
-        _truncate()
-
-
 def test_bootstrap_creates_super_admin_when_env_set(
-    clean_db: None, monkeypatch: pytest.MonkeyPatch
+    reset_schema: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SENTINEL_EMAIL", "owner@example.com")
     monkeypatch.setenv("SENTINEL_PASSWORD", "owner-pw")
@@ -137,7 +85,7 @@ def test_bootstrap_creates_super_admin_when_env_set(
 
 
 def test_bootstrap_super_admin_is_idempotent(
-    clean_db: None, monkeypatch: pytest.MonkeyPatch
+    reset_schema: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SENTINEL_EMAIL", "owner@example.com")
     monkeypatch.setenv("SENTINEL_PASSWORD", "owner-pw")
@@ -156,7 +104,7 @@ def test_bootstrap_super_admin_is_idempotent(
 
 
 def test_bootstrap_skips_super_admin_without_env(
-    clean_db: None, monkeypatch: pytest.MonkeyPatch
+    reset_schema: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SENTINEL_EMAIL", "owner@example.com")
     monkeypatch.setenv("SENTINEL_PASSWORD", "owner-pw")
@@ -171,7 +119,7 @@ def test_bootstrap_skips_super_admin_without_env(
 
 
 def test_bootstrap_rejects_partial_super_admin_env(
-    clean_db: None, monkeypatch: pytest.MonkeyPatch
+    reset_schema: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SENTINEL_EMAIL", "owner@example.com")
     monkeypatch.setenv("SENTINEL_PASSWORD", "owner-pw")

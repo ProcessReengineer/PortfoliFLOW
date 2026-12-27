@@ -35,30 +35,23 @@ needed to observe other backends' queries) is unset.
 from __future__ import annotations
 
 import asyncio
-import os
-import pathlib
 from collections.abc import AsyncGenerator
 from uuid import uuid4
 
-import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
 from fastapi import Depends, FastAPI
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import NullPool, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from core.repositories.user_repository import UserDTO
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
+from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 from web.main import create_app
 from web.permissions import require_role
 from web.settings import WebSettings
 
-load_dotenv(pathlib.Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 
 # Long enough to observe the parked handler reliably, short enough to
 # keep the suite snappy.
@@ -72,43 +65,17 @@ _RENDEZVOUS_TIMEOUT_SECONDS = 10.0
 _RENDEZVOUS_ROUTE = "/__test__/rendezvous-authenticated"
 
 
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; "
-            "skipping live-DB transaction-lifetime regression test.",
-            allow_module_level=False,
-        )
-
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
 
 
 @pytest_asyncio.fixture
-async def observer_engine() -> AsyncGenerator[AsyncEngine, None]:
-    """Superuser engine used purely to read ``pg_stat_activity``."""
-    _require_db()
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
 async def seeded_owner(
-    observer_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> tuple[str, str]:
     """Seed the primary tenant plus an owner user; return (email, pw)."""
-    async with observer_engine.begin() as conn:
-        await conn.execute(
-            text(
-                "TRUNCATE TABLE sessions, login_audit, audit_log, "
-                "users, tenants RESTART IDENTITY CASCADE"
-            )
-        )
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO tenants (id, name, subdomain) "
@@ -258,7 +225,7 @@ async def _count_idle_in_transaction_auth(engine: AsyncEngine) -> int:
 async def test_no_idle_in_transaction_across_slow_handler(
     slow_client: AsyncClient,
     seeded_owner: tuple[str, str],
-    observer_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     email, password = seeded_owner
     await _login(slow_client, email, password)
@@ -266,7 +233,7 @@ async def test_no_idle_in_transaction_across_slow_handler(
     task = asyncio.create_task(slow_client.get(_SLOW_ROUTE))
     # Let the request pass through the auth chain and reach the sleep.
     await asyncio.sleep(_SLOW_SECONDS / 2)
-    idle = await _count_idle_in_transaction_auth(observer_engine)
+    idle = await _count_idle_in_transaction_auth(superuser_engine)
 
     response = await task
     assert response.status_code == 200

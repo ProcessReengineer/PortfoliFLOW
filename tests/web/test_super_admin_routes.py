@@ -17,7 +17,7 @@ plus the cross-cutting invariants:
   regression test).
 
 Tests run against the live compose Postgres. The ``reset_schema``
-autouse fixture from ``tests/_db_fixtures`` truncates every tenant
+fixture from ``tests/_db_fixtures.py`` truncates every tenant
 table before and after each test so no fixture data leaks across.
 """
 
@@ -68,7 +68,7 @@ async def _seed_baseline(superuser_engine: AsyncEngine, reset_schema):
     cross-tenant guard and the password-reset scenario.
 
     Depends on ``reset_schema`` so the seeding runs **after** the
-    autouse TRUNCATE; otherwise the truncate would wipe the seed
+    TRUNCATE; otherwise the truncate would wipe the seed
     rows before the test sees them.
     """
     del reset_schema  # depended-on for ordering, value unused

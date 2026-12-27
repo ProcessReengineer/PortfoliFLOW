@@ -28,17 +28,12 @@ pins what the surface does with it:
 
 from __future__ import annotations
 
-import os
-from collections.abc import AsyncGenerator
 from datetime import date as _date, timedelta
 from decimal import Decimal
-from pathlib import Path
 from uuid import UUID, uuid4
 
-import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
@@ -51,13 +46,8 @@ from core.repositories.position_transaction_repository import (
 )
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
-from web.main import create_app
-from web.settings import WebSettings
+from tests._db_fixtures import DATABASE_URL
 
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 
 _OPENING_DATE = _date(2026, 1, 15)
 _INDICATOR_URL = "/api/transactions/negative-cash"
@@ -91,49 +81,9 @@ def _url(value: str | None) -> str:
     return value
 
 
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; "
-            "skipping live-DB negative-cash tests.",
-            allow_module_level=False,
-        )
-
-
 # ---------------------------------------------------------------------------
 # Fixtures (live DB)
 # ---------------------------------------------------------------------------
-
-
-@pytest_asyncio.fixture
-async def superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    _require_db()
-    engine = create_async_engine(_url(DATABASE_URL_SUPERUSER), future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-_TRUNCATE = text(
-    "TRUNCATE TABLE trade_ticket_effects, trade_tickets, "
-    "case_entries, cases, "
-    "position_transactions, instrument_prices, "
-    "investment_cashflows, investment_navs, investments, asset_classes, "
-    "login_audit, sessions, audit_log, data_store_entries, users, tenants "
-    "RESTART IDENTITY CASCADE"
-)
-
-
-@pytest_asyncio.fixture
-async def reset_schema(superuser_engine: AsyncEngine) -> AsyncGenerator[None, None]:
-    async with superuser_engine.begin() as conn:
-        await conn.execute(_TRUNCATE)
-    try:
-        yield
-    finally:
-        async with superuser_engine.begin() as conn:
-            await conn.execute(_TRUNCATE)
 
 
 @pytest_asyncio.fixture
@@ -174,28 +124,6 @@ async def seeded_user(
             },
         )
     return user_id, email, plaintext
-
-
-@pytest_asyncio.fixture
-async def web_client(
-    seeded_user: tuple[UUID, str, str],
-) -> AsyncGenerator[AsyncClient, None]:
-    settings = WebSettings(
-        web_host="127.0.0.1",
-        web_port=8000,
-        session_cookie_name="portfoliflow_session",
-        csrf_cookie_name="portfoliflow_csrf_pre_session",
-        database_url=DATABASE_URL,
-        database_url_superuser=DATABASE_URL_SUPERUSER,
-        session_cookie_secure=False,
-    )
-    app = create_app(settings)
-    transport = ASGITransport(app=app)
-    async with (
-        AsyncClient(transport=transport, base_url="http://testserver") as client,
-        app.router.lifespan_context(app),
-    ):
-        yield client
 
 
 # ---------------------------------------------------------------------------

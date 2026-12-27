@@ -30,19 +30,14 @@ show, undo or refuse to undo.
 
 from __future__ import annotations
 
-import os
 import re
-from collections.abc import AsyncGenerator
 from datetime import date as _date, datetime, timezone
 from decimal import Decimal
-from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
-import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
@@ -77,14 +72,9 @@ from services.transactions.constants import (
     STATUS_PROPOSED,
 )
 from services.transactions.ticket_service import TicketService
-from web.main import create_app
+from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 from web.routes.transactions import _flow_of
-from web.settings import WebSettings
 
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 
 _TRADE_DATE = _date(2026, 3, 2)
 _LATER_DATE = _date(2026, 4, 20)
@@ -95,54 +85,14 @@ _REASON = "booked against the wrong custodian statement"
 
 
 def _url(value: str | None) -> str:
-    """Narrow a configured URL to ``str``; ``_require_db`` already skipped if unset."""
+    """Narrow a configured URL to ``str``; the shared engines already skipped if unset."""
     assert value is not None
     return value
-
-
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; skipping live-DB history tests.",
-            allow_module_level=False,
-        )
 
 
 # ---------------------------------------------------------------------------
 # Fixtures (live DB)
 # ---------------------------------------------------------------------------
-
-
-@pytest_asyncio.fixture
-async def superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    _require_db()
-    engine = create_async_engine(_url(DATABASE_URL_SUPERUSER), future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-_TRUNCATE = text(
-    "TRUNCATE TABLE trade_ticket_effects, trade_tickets, "
-    "case_entries, cases, "
-    "position_transactions, instrument_prices, "
-    "investment_cashflows, investment_navs, investment_identifiers, "
-    "investments, asset_classes, "
-    "login_audit, sessions, audit_log, data_store_entries, users, tenants "
-    "RESTART IDENTITY CASCADE"
-)
-
-
-@pytest_asyncio.fixture
-async def reset_schema(superuser_engine: AsyncEngine) -> AsyncGenerator[None, None]:
-    async with superuser_engine.begin() as conn:
-        await conn.execute(_TRUNCATE)
-    try:
-        yield
-    finally:
-        async with superuser_engine.begin() as conn:
-            await conn.execute(_TRUNCATE)
 
 
 @pytest_asyncio.fixture
@@ -209,28 +159,6 @@ async def member_user(seeded_user: tuple[UUID, str, str], superuser_engine: Asyn
             },
         )
     return email
-
-
-@pytest_asyncio.fixture
-async def web_client(
-    seeded_user: tuple[UUID, str, str],
-) -> AsyncGenerator[AsyncClient, None]:
-    settings = WebSettings(
-        web_host="127.0.0.1",
-        web_port=8000,
-        session_cookie_name="portfoliflow_session",
-        csrf_cookie_name="portfoliflow_csrf_pre_session",
-        database_url=DATABASE_URL,
-        database_url_superuser=DATABASE_URL_SUPERUSER,
-        session_cookie_secure=False,
-    )
-    app = create_app(settings)
-    transport = ASGITransport(app=app)
-    async with (
-        AsyncClient(transport=transport, base_url="http://testserver") as client,
-        app.router.lifespan_context(app),
-    ):
-        yield client
 
 
 # ---------------------------------------------------------------------------

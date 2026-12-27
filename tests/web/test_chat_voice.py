@@ -42,21 +42,18 @@ is the endpoint behaviour on either side of the gate.
 
 from __future__ import annotations
 
-import os
 import re
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
-from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import NullPool, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.ai_models import MessageRole
@@ -70,15 +67,12 @@ from services.voice import (
     VoiceSynthesisError,
     VoiceTranscriptionError,
 )
+from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 from web.main import create_app
 from web.routes import chat as chat_routes
 from web.settings import WebSettings
 from tests._vision_catalog import stub_vision_catalog  # noqa: F401 — autouse fixture
 
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 
 # A tiny stand-in PNG for the mixed-mode case. The route never decodes the
 # bytes; only the MIME type and size are inspected.
@@ -108,15 +102,6 @@ _VOICE_ENV_VARS = (
 
 _STT_KEY = "sk-env-stt"
 _TTS_KEY = "sk-env-tts"
-
-
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; "
-            "skipping live-DB chat voice tests.",
-            allow_module_level=False,
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -218,43 +203,14 @@ def voice_build(monkeypatch: pytest.MonkeyPatch) -> _ProviderRecorder:
 
 
 @pytest_asyncio.fixture
-async def fresh_superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    _require_db()
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def reset_schema(
-    fresh_superuser_engine: AsyncEngine,
-) -> AsyncGenerator[None, None]:
-    truncate_sql = text(
-        "TRUNCATE TABLE data_upload_sheets, data_uploads, "
-        "login_audit, sessions, audit_log, "
-        "data_store_entries, users, tenants "
-        "RESTART IDENTITY CASCADE"
-    )
-    async with fresh_superuser_engine.begin() as conn:
-        await conn.execute(truncate_sql)
-    try:
-        yield
-    finally:
-        async with fresh_superuser_engine.begin() as conn:
-            await conn.execute(truncate_sql)
-
-
-@pytest_asyncio.fixture
 async def seeded_user(
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     reset_schema: None,
 ) -> tuple[UUID, str, str]:
     plaintext = "correct-horse-battery-staple"
     user_id = uuid4()
     email = "voice@example.com"
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO tenants (id, name, subdomain) VALUES "

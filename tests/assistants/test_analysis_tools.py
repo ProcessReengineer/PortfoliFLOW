@@ -22,30 +22,22 @@ Layers, mirroring ``tests/assistants/test_investment_tools.py``:
    reads real data end-to-end (building its own loop-local engine from
    the context URL, exactly the production path). Skips cleanly when no
    test database is configured.
-
-The DB fixtures are defined locally (not imported from
-``tests._db_fixtures``) so the autouse ``reset_schema`` there does not
-leak into the no-database tests above. This mirrors the local-fixture
-pattern in ``tests/assistants/test_investment_tools.py``.
 """
 
 from __future__ import annotations
 
-import os
 import re
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import Generator
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from pathlib import Path
 from uuid import UUID, uuid4
 
 import pandas as pd
 import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
-from sqlalchemy import NullPool, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from core.repositories import (
     AssetClassRepository,
@@ -89,26 +81,14 @@ from services.tools.analysis_tools import (
     get_saa_configuration,
     get_saa_hypothetical_comparison,
 )
+from tests._db_fixtures import DATABASE_URL
 
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 
 _TOOL_NAMES = (
     "get_limit_coverage",
     "get_saa_hypothetical_comparison",
     "get_portfolio_statistics",
 )
-
-
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; "
-            "skipping live-DB analysis-tool tests.",
-            allow_module_level=False,
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -402,53 +382,6 @@ class _Seeded:
 
     database_url: str
     tenant_id: UUID
-
-
-@pytest_asyncio.fixture
-async def superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    """Engine bound to the Postgres superuser — fixture-only, for seeding."""
-    _require_db()
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def app_engine() -> AsyncGenerator[AsyncEngine, None]:
-    """Engine bound to the unprivileged ``portfoliflow_app`` role (seeding)."""
-    _require_db()
-    engine = create_async_engine(DATABASE_URL, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def reset_schema(
-    superuser_engine: AsyncEngine,
-) -> AsyncGenerator[None, None]:
-    """Truncate the domain tables before AND after every DB-backed test."""
-    truncate_sql = text(
-        "TRUNCATE TABLE limits, limit_sets, "
-        "asset_class_benchmark_mapping, benchmark_observations, benchmarks, "
-        "investment_region_weights, region_country_memberships, regions, "
-        "investment_country_weights, investment_sector_weights, sectors, "
-        "investment_cashflows, investment_navs, investments, "
-        "saa_correlations, saa_asset_class_inputs, saa_configurations, "
-        "asset_classes, data_upload_sheets, data_uploads, "
-        "login_audit, sessions, audit_log, data_store_entries, "
-        "users, tenants RESTART IDENTITY CASCADE"
-    )
-    async with superuser_engine.begin() as conn:
-        await conn.execute(truncate_sql)
-    try:
-        yield
-    finally:
-        async with superuser_engine.begin() as conn:
-            await conn.execute(truncate_sql)
 
 
 async def _seed_tenant(superuser_engine: AsyncEngine, name: str) -> UUID:

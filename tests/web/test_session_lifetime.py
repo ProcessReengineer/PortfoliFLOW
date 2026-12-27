@@ -23,7 +23,6 @@ cleanly when ``DATABASE_URL`` or ``DATABASE_URL_SUPERUSER`` is unset.
 from __future__ import annotations
 
 import ast
-import os
 import pathlib
 from collections.abc import AsyncGenerator
 from datetime import datetime, timedelta, timezone
@@ -31,25 +30,21 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
 from fastapi import Depends, FastAPI
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import NullPool, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.auth.session import IDLE_TIMEOUT, TOUCH_THROTTLE_SECONDS, SessionDTO
 from services.password_hashing import hash_password
+from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 from web.auth import require_session, require_session_without_touch
 from web.main import create_app
 from web.settings import WebSettings
 
 _ROOT = pathlib.Path(__file__).resolve().parents[2]
 
-load_dotenv(_ROOT / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 
 _PERSON_ROUTE = "/__test__/a-request-a-person-makes"
 _POLL_ROUTE = "/__test__/a-background-poll"
@@ -62,41 +57,15 @@ _POLLS: dict[str, str] = {
 }
 
 
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; "
-            "skipping the live-DB session lifetime tests.",
-            allow_module_level=False,
-        )
-
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
 
 
 @pytest_asyncio.fixture
-async def observer_engine() -> AsyncGenerator[AsyncEngine, None]:
-    """Superuser engine that rolls ``last_seen_at`` back and reads it."""
-    _require_db()
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def seeded_owner(observer_engine: AsyncEngine) -> tuple[str, str]:
+async def seeded_owner(superuser_engine: AsyncEngine) -> tuple[str, str]:
     """Seed the primary tenant plus an owner user; return (email, pw)."""
-    async with observer_engine.begin() as conn:
-        await conn.execute(
-            text(
-                "TRUNCATE TABLE sessions, login_audit, audit_log, "
-                "users, tenants RESTART IDENTITY CASCADE"
-            )
-        )
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO tenants (id, name, subdomain) "
@@ -204,57 +173,57 @@ async def _seconds_since_last_seen(engine: AsyncEngine) -> float:
 async def test_a_request_a_person_makes_resets_the_idle_timer(
     client: AsyncClient,
     seeded_owner: tuple[str, str],
-    observer_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     email, password = seeded_owner
     await _login(client, email, password)
-    await _roll_last_seen_back(observer_engine, timedelta(hours=1))
+    await _roll_last_seen_back(superuser_engine, timedelta(hours=1))
 
     response = await client.get(_PERSON_ROUTE)
 
     assert response.status_code == 200
-    assert await _seconds_since_last_seen(observer_engine) < TOUCH_THROTTLE_SECONDS
+    assert await _seconds_since_last_seen(superuser_engine) < TOUCH_THROTTLE_SECONDS
 
 
 async def test_inside_the_throttle_window_the_request_writes_nothing(
     client: AsyncClient,
     seeded_owner: tuple[str, str],
-    observer_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     email, password = seeded_owner
     await _login(client, email, password)
     rolled_back = TOUCH_THROTTLE_SECONDS / 2
-    await _roll_last_seen_back(observer_engine, timedelta(seconds=rolled_back))
+    await _roll_last_seen_back(superuser_engine, timedelta(seconds=rolled_back))
 
     response = await client.get(_PERSON_ROUTE)
 
     assert response.status_code == 200
-    assert await _seconds_since_last_seen(observer_engine) >= rolled_back - 1
+    assert await _seconds_since_last_seen(superuser_engine) >= rolled_back - 1
 
 
 async def test_a_background_poll_leaves_the_idle_timer_alone(
     client: AsyncClient,
     seeded_owner: tuple[str, str],
-    observer_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     email, password = seeded_owner
     await _login(client, email, password)
-    await _roll_last_seen_back(observer_engine, timedelta(hours=1))
+    await _roll_last_seen_back(superuser_engine, timedelta(hours=1))
 
     response = await client.get(_POLL_ROUTE)
 
     assert response.status_code == 200
-    assert await _seconds_since_last_seen(observer_engine) >= 3600 - 1
+    assert await _seconds_since_last_seen(superuser_engine) >= 3600 - 1
 
 
 async def test_a_poll_does_not_revive_a_session_that_idled_out(
     client: AsyncClient,
     seeded_owner: tuple[str, str],
-    observer_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     email, password = seeded_owner
     await _login(client, email, password)
-    await _roll_last_seen_back(observer_engine, IDLE_TIMEOUT + timedelta(minutes=1))
+    await _roll_last_seen_back(superuser_engine, IDLE_TIMEOUT + timedelta(minutes=1))
 
     poll = await client.get(_POLL_ROUTE, follow_redirects=False)
     person = await client.get(_PERSON_ROUTE, follow_redirects=False)
@@ -271,18 +240,18 @@ async def test_a_poll_does_not_revive_a_session_that_idled_out(
 async def test_a_sign_in_deletes_the_dead_sessions_of_the_tenant(
     client: AsyncClient,
     seeded_owner: tuple[str, str],
-    observer_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     email, password = seeded_owner
     await _login(client, email, password)
-    await _roll_last_seen_back(observer_engine, IDLE_TIMEOUT + timedelta(minutes=1))
+    await _roll_last_seen_back(superuser_engine, IDLE_TIMEOUT + timedelta(minutes=1))
 
     await _login(client, email, password)
 
-    async with observer_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         count = (await conn.execute(text("SELECT count(*) FROM sessions"))).scalar_one()
     assert count == 1
-    assert await _seconds_since_last_seen(observer_engine) < TOUCH_THROTTLE_SECONDS
+    assert await _seconds_since_last_seen(superuser_engine) < TOUCH_THROTTLE_SECONDS
 
 
 # ---------------------------------------------------------------------------

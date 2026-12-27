@@ -60,21 +60,17 @@ from __future__ import annotations
 
 import html
 import logging
-import os
 import re
-from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack
-from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
 from cryptography.fernet import Fernet
-from dotenv import load_dotenv
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import NullPool, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from bot.telegram_bot import BotStatus
 from core.repositories._session import tenant_context
@@ -95,14 +91,11 @@ from services.voice_call import (
     CallProviderError,
     CallVoice,
 )
+from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 from web.main import create_app
 from web.routes import provider_credentials
 from web.settings import WebSettings
 
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 
 _PASSWORD = "correct-horse-battery-staple"
 
@@ -173,18 +166,9 @@ def _bot_status_serving(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _url(value: str | None) -> str:
-    """Narrow a configured URL to ``str``; ``_require_db`` already skipped if unset."""
+    """Narrow a configured URL to ``str``; the shared engines already skipped if unset."""
     assert value is not None
     return value
-
-
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; "
-            "skipping live-DB provider-credentials tests.",
-            allow_module_level=False,
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -193,48 +177,8 @@ def _require_db() -> None:
 
 
 @pytest_asyncio.fixture
-async def fresh_superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    _require_db()
-    engine = create_async_engine(_url(DATABASE_URL_SUPERUSER), future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def app_engine() -> AsyncGenerator[AsyncEngine, None]:
-    """An RLS-subject engine for reading rows back the way the app writes them."""
-    _require_db()
-    engine = create_async_engine(_url(DATABASE_URL), future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def reset_schema(
-    fresh_superuser_engine: AsyncEngine,
-) -> AsyncGenerator[None, None]:
-    truncate_sql = text(
-        "TRUNCATE TABLE scoped_settings, data_upload_sheets, data_uploads, "
-        "login_audit, sessions, audit_log, "
-        "data_store_entries, users, tenants "
-        "RESTART IDENTITY CASCADE"
-    )
-    async with fresh_superuser_engine.begin() as conn:
-        await conn.execute(truncate_sql)
-    try:
-        yield
-    finally:
-        async with fresh_superuser_engine.begin() as conn:
-            await conn.execute(truncate_sql)
-
-
-@pytest_asyncio.fixture
 async def seeded_users(
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     reset_schema: None,
 ) -> dict[str, tuple[UUID, str]]:
     """Seed one user per role plus a second member, all in the Sentinel tenant.
@@ -257,7 +201,7 @@ async def seeded_users(
     }
     password_hash = hash_password(_PASSWORD)
 
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO tenants (id, name, subdomain) "

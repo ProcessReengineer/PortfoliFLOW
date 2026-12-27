@@ -26,20 +26,16 @@ from __future__ import annotations
 
 import datetime
 import io
-import os
-import pathlib
 import re
 from collections.abc import AsyncGenerator
 from uuid import UUID, uuid4
 
 import openpyxl
 
-import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import NullPool, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from cli.bootstrap import install_unclassified_asset_class
 from core.repositories import (
@@ -51,23 +47,10 @@ from core.repositories import (
 )
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
+from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 from tests.fixtures.workbooks import minimal_import_workbook
 from web.main import create_app
 from web.settings import WebSettings
-
-load_dotenv(pathlib.Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
-
-
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; "
-            "skipping live-DB import-as-investments tests.",
-            allow_module_level=False,
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -76,61 +59,15 @@ def _require_db() -> None:
 
 
 @pytest_asyncio.fixture
-async def fresh_superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    _require_db()
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def fresh_app_engine() -> AsyncGenerator[AsyncEngine, None]:
-    _require_db()
-    engine = create_async_engine(DATABASE_URL, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def reset_schema(
-    fresh_superuser_engine: AsyncEngine,
-) -> AsyncGenerator[None, None]:
-    truncate_sql = text(
-        "TRUNCATE TABLE investment_region_weights, "
-        "region_country_memberships, regions, "
-        "investment_country_weights, "
-        "investment_sector_weights, sectors, "
-        "investment_cashflows, investment_navs, investments, "
-        "saa_correlations, saa_asset_class_inputs, saa_configurations, "
-        "asset_classes, "
-        "data_upload_sheets, data_uploads, "
-        "login_audit, sessions, audit_log, "
-        "data_store_entries, users, tenants "
-        "RESTART IDENTITY CASCADE"
-    )
-    async with fresh_superuser_engine.begin() as conn:
-        await conn.execute(truncate_sql)
-    try:
-        yield
-    finally:
-        async with fresh_superuser_engine.begin() as conn:
-            await conn.execute(truncate_sql)
-
-
-@pytest_asyncio.fixture
 async def seeded_user_and_classes(
-    fresh_superuser_engine: AsyncEngine,
-    fresh_app_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
+    app_engine: AsyncEngine,
     reset_schema: None,
 ) -> tuple[UUID, str, str]:
     plaintext = "correct-horse-battery-staple"
     user_id = uuid4()
     email = "uploader@example.com"
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO tenants (id, name, subdomain) VALUES (:id, :name, 'minathena-capital') "
@@ -157,7 +94,7 @@ async def seeded_user_and_classes(
         )
     # Install the bootstrap "unclassified" asset class plus a couple
     # of resolvable codes so the importer has somewhere to land.
-    async with tenant_context(fresh_app_engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
+    async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
         repo = AssetClassRepository(session)
         await install_unclassified_asset_class(repo)
         await repo.create(code="private_equity", display_name="Private Equity")
@@ -231,8 +168,8 @@ async def _upload_workbook(client: AsyncClient, csrf: str, filename: str = "x.xl
     return filename
 
 
-async def _resolve_upload_id(fresh_superuser_engine: AsyncEngine, filename: str) -> UUID:
-    async with fresh_superuser_engine.connect() as conn:
+async def _resolve_upload_id(superuser_engine: AsyncEngine, filename: str) -> UUID:
+    async with superuser_engine.connect() as conn:
         result = await conn.execute(
             text(
                 "SELECT id FROM data_uploads WHERE filename = :fn ORDER BY created_at DESC LIMIT 1"
@@ -252,12 +189,12 @@ async def _resolve_upload_id(fresh_superuser_engine: AsyncEngine, filename: str)
 async def test_irt01_post_without_csrf_returns_403(
     web_client: AsyncClient,
     seeded_user_and_classes: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     _id, email, password = seeded_user_and_classes
     csrf = await _login_and_get_csrf(web_client, email, password)
     fname = await _upload_workbook(web_client, csrf, filename="csrf.xlsx")
-    upload_id = await _resolve_upload_id(fresh_superuser_engine, fname)
+    upload_id = await _resolve_upload_id(superuser_engine, fname)
 
     response = await web_client.post(
         f"/api/data-uploads/{upload_id}/import-as-investments",
@@ -275,12 +212,12 @@ async def test_irt01_post_without_csrf_returns_403(
 async def test_irt02_dry_run_returns_counts_no_writes(
     web_client: AsyncClient,
     seeded_user_and_classes: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     _id, email, password = seeded_user_and_classes
     csrf = await _login_and_get_csrf(web_client, email, password)
     fname = await _upload_workbook(web_client, csrf, filename="dry.xlsx")
-    upload_id = await _resolve_upload_id(fresh_superuser_engine, fname)
+    upload_id = await _resolve_upload_id(superuser_engine, fname)
 
     response = await web_client.post(
         f"/api/data-uploads/{upload_id}/import-as-investments?dry_run=true",
@@ -294,7 +231,7 @@ async def test_irt02_dry_run_returns_counts_no_writes(
     assert body["navs_replaced"] == 2
 
     # No rows landed.
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         result = await conn.execute(
             text("SELECT COUNT(*) FROM investments WHERE tenant_id = :tid"),
             {"tid": str(SENTINEL_TENANT_ID)},
@@ -311,12 +248,12 @@ async def test_irt02_dry_run_returns_counts_no_writes(
 async def test_irt03_real_run_writes_normalised_rows(
     web_client: AsyncClient,
     seeded_user_and_classes: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     _id, email, password = seeded_user_and_classes
     csrf = await _login_and_get_csrf(web_client, email, password)
     fname = await _upload_workbook(web_client, csrf, filename="real.xlsx")
-    upload_id = await _resolve_upload_id(fresh_superuser_engine, fname)
+    upload_id = await _resolve_upload_id(superuser_engine, fname)
 
     response = await web_client.post(
         f"/api/data-uploads/{upload_id}/import-as-investments",
@@ -328,7 +265,7 @@ async def test_irt03_real_run_writes_normalised_rows(
     assert body["dry_run"] is False
     assert body["investments_created"] == 2
 
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         invs = await conn.execute(
             text(
                 "SELECT name, investment_type FROM investments WHERE tenant_id = :tid ORDER BY name"
@@ -366,13 +303,13 @@ def _re_reported_workbook() -> bytes:
 async def test_sl07_import_writes_nav_restated_lines_for_linked_investments(
     web_client: AsyncClient,
     seeded_user_and_classes: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
-    fresh_app_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
+    app_engine: AsyncEngine,
 ) -> None:
     user_id, email, password = seeded_user_and_classes
     csrf = await _login_and_get_csrf(web_client, email, password)
     first = await _resolve_upload_id(
-        fresh_superuser_engine, await _upload_workbook(web_client, csrf, filename="sl07-a.xlsx")
+        superuser_engine, await _upload_workbook(web_client, csrf, filename="sl07-a.xlsx")
     )
     response = await web_client.post(
         f"/api/data-uploads/{first}/import-as-investments",
@@ -382,7 +319,7 @@ async def test_sl07_import_writes_nav_restated_lines_for_linked_investments(
     assert response.status_code == 200, response.text
 
     now = datetime.datetime.now(datetime.timezone.utc)
-    async with tenant_context(fresh_app_engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
+    async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
         by_name = {inv.name: inv for inv in await InvestmentRepository(session).list_active()}
         linked = by_name["Investition A"]
         case = await CaseRepository(session).create(
@@ -406,17 +343,17 @@ async def test_sl07_import_writes_nav_restated_lines_for_linked_investments(
         follow_redirects=False,
     )
     assert upload.status_code == 200, upload.text
-    second = await _resolve_upload_id(fresh_superuser_engine, "sl07-b.xlsx")
+    second = await _resolve_upload_id(superuser_engine, "sl07-b.xlsx")
 
     async def system_line_count() -> int:
-        async with fresh_superuser_engine.connect() as conn:
+        async with superuser_engine.connect() as conn:
             rows = await conn.execute(
                 text("SELECT count(*) FROM case_entries WHERE kind = 'system_line'")
             )
             return rows.scalar_one()
 
     async def system_lines() -> list[dict]:
-        async with tenant_context(fresh_app_engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
+        async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
             rows = await CaseRepository(session).list_system_lines(case.id)
         return sorted((row.payload for row in rows), key=lambda p: p["subject"])
 
@@ -481,7 +418,7 @@ async def test_irt04_unknown_upload_id_returns_404(
 async def test_irt05_missing_attributes_sheet_returns_400(
     web_client: AsyncClient,
     seeded_user_and_classes: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Route translates ``ImportFormatError`` to a 400 with a message body.
 
@@ -499,10 +436,10 @@ async def test_irt05_missing_attributes_sheet_returns_400(
     _id, email, password = seeded_user_and_classes
     csrf = await _login_and_get_csrf(web_client, email, password)
     fname = await _upload_workbook(web_client, csrf, filename="malformed.xlsx")
-    upload_id = await _resolve_upload_id(fresh_superuser_engine, fname)
+    upload_id = await _resolve_upload_id(superuser_engine, fname)
 
     # Drop the Attributes sheet from the JSONB snapshot.
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 "DELETE FROM data_upload_sheets "

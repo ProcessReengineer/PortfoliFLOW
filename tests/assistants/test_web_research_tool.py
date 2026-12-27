@@ -19,17 +19,14 @@ second needs Postgres and skips cleanly without it, like
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import AsyncGenerator, Generator
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
-from sqlalchemy import NullPool, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from core.repositories import ScopedSettingRepository, tenant_context
 from services.tool_classes import ToolClass
@@ -40,11 +37,7 @@ from services.tools._tool_context import (
     set_tool_context,
 )
 from services.web_research.llm import NO_RESEARCH_LLM_MESSAGE
-
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
+from tests._db_fixtures import DATABASE_URL
 
 
 @pytest.fixture(autouse=True)
@@ -282,37 +275,6 @@ class TestResolutionWithoutContext:
 # ---------------------------------------------------------------------------
 # DB-backed: the tenant's row outranks the environment
 # ---------------------------------------------------------------------------
-
-
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; "
-            "skipping live-DB web-research resolution test.",
-            allow_module_level=False,
-        )
-
-
-@pytest_asyncio.fixture
-async def superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    """Engine bound to the Postgres superuser — fixture-only, for seeding."""
-    _require_db()
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def app_engine() -> AsyncGenerator[AsyncEngine, None]:
-    """Engine bound to the unprivileged role — fixture-only, for seeding."""
-    _require_db()
-    engine = create_async_engine(DATABASE_URL, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
 
 
 @pytest_asyncio.fixture

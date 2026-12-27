@@ -119,20 +119,16 @@ from __future__ import annotations
 import hashlib
 import html
 import json
-import os
 import re
-from collections.abc import AsyncGenerator
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
-from httpx import ASGITransport, AsyncClient
-from sqlalchemy import NullPool, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from httpx import AsyncClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from core.config import get_config
 from core.repositories._session import tenant_context
@@ -171,29 +167,15 @@ from services.money_format import format_money_compact
 from services.password_hashing import hash_password
 from tests._case_record_seed import seed_record_entry
 from tests.services.irene._book_fixtures import CALM_NAV, seed_book
-from tests.web.conftest import cs, cs_block, cs_blocks, cs_count, cs_text, wd_attr
-from web.main import create_app
-from web.settings import WebSettings
+from tests.web.conftest import cs, cs_block, cs_blocks, cs_count, cs_inline_text, cs_text, wd_attr
 
 # A tiny, valid-enough PDF byte payload for the attach tests. The route
 # trusts the declared content type (v1 does not sniff), so the bytes only need
 # to be stable — sha256 and size are computed over exactly these bytes.
 _SMALL_PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
 
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 
 _T0 = datetime(2026, 7, 21, 9, 0, tzinfo=timezone.utc)
-
-
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; skipping live-DB Cases tests.",
-            allow_module_level=False,
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -202,49 +184,15 @@ def _require_db() -> None:
 
 
 @pytest_asyncio.fixture
-async def fresh_superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    _require_db()
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-# Case tables are truncated explicitly (they would cascade off ``tenants``
-# too, but naming them keeps the intent obvious). ``irene_finding`` is here
-# because a from-finding case references it.
-_TRUNCATE = text(
-    "TRUNCATE TABLE case_attachments, case_entries, cases, "
-    "irene_finding, irene_schedule, irene_watch_state, "
-    "login_audit, sessions, audit_log, "
-    "data_store_entries, users, tenants RESTART IDENTITY CASCADE"
-)
-
-
-@pytest_asyncio.fixture
-async def reset_schema(
-    fresh_superuser_engine: AsyncEngine,
-) -> AsyncGenerator[None, None]:
-    async with fresh_superuser_engine.begin() as conn:
-        await conn.execute(_TRUNCATE)
-    try:
-        yield
-    finally:
-        async with fresh_superuser_engine.begin() as conn:
-            await conn.execute(_TRUNCATE)
-
-
-@pytest_asyncio.fixture
 async def seeded_user(
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     reset_schema: None,
 ) -> tuple[UUID, str, str]:
     """Seed the primary tenant and its owner (PM1, display "S. Behrens")."""
     plaintext = "correct-horse-battery-staple"
     user_id = uuid4()
     email = "cases-owner@example.com"
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO tenants (id, name, subdomain) VALUES (:id, :name, 'minathena-capital')"
@@ -271,39 +219,6 @@ async def seeded_user(
             },
         )
     return user_id, email, plaintext
-
-
-@pytest_asyncio.fixture
-async def app_engine() -> AsyncGenerator[AsyncEngine, None]:
-    """App-role engine for seeding cases through the repository under RLS."""
-    _require_db()
-    engine = create_async_engine(DATABASE_URL, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def web_client(
-    seeded_user: tuple[UUID, str, str],
-) -> AsyncGenerator[AsyncClient, None]:
-    settings = WebSettings(
-        web_host="127.0.0.1",
-        web_port=8000,
-        session_cookie_name="portfoliflow_session",
-        csrf_cookie_name="portfoliflow_csrf_pre_session",
-        database_url=DATABASE_URL,
-        database_url_superuser=DATABASE_URL_SUPERUSER,
-        session_cookie_secure=False,
-    )
-    app = create_app(settings)
-    transport = ASGITransport(app=app)
-    async with (
-        AsyncClient(transport=transport, base_url="http://testserver") as client,
-        app.router.lifespan_context(app),
-    ):
-        yield client
 
 
 # ---------------------------------------------------------------------------
@@ -610,14 +525,14 @@ async def test_case_page_is_the_shell_with_the_host_on_the_case(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3a-02: ``GET /cases/{id}`` is the shell with the host on the case; 404s."""
     pm1, email, password = seeded_user
     case = await _seed_case(
         app_engine, opened_by=pm1, title="A title only the file shows", opened_at=_T0
     )
-    foreign_id = await _seed_foreign_tenant_case(fresh_superuser_engine, app_engine)
+    foreign_id = await _seed_foreign_tenant_case(superuser_engine, app_engine)
     await _login(web_client, email, password)
 
     page = await web_client.get(f"/cases/{case.id}", follow_redirects=False)
@@ -734,13 +649,11 @@ async def test_mine_filters_on_the_owner_not_the_opener(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3a-05: *Mine* reads ``owner_user_id`` — a handed-over case leaves it."""
     pm1, email, password = seeded_user
-    pm2 = await _seed_extra_user(
-        fresh_superuser_engine, email="pm2@example.com", display_name="M. Otten"
-    )
+    pm2 = await _seed_extra_user(superuser_engine, email="pm2@example.com", display_name="M. Otten")
     handed = await _seed_case(app_engine, opened_by=pm1, title="Handed over", opened_at=_T0)
     await _seed_case(app_engine, opened_by=pm1, title="Kept", opened_at=_T0)
     async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=pm1) as session:
@@ -893,12 +806,12 @@ async def test_create_case_lands_in_its_file(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3a-09: a created case answers ``HX-Redirect`` to its file; one ``opened`` entry."""
     pm1, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         "/api/cases/new",
@@ -931,11 +844,11 @@ async def test_create_case_blank_title_rerenders_form_and_writes_nothing(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     pm1, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         "/api/cases/new",
@@ -1490,7 +1403,7 @@ async def test_attach_stores_and_downloads_the_exact_bytes(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """A small PDF attaches: the row stored exactly, no record entry, the download exact.
 
@@ -1501,7 +1414,7 @@ async def test_attach_stores_and_downloads_the_exact_bytes(
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Attach happy", opened_at=_T0)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     resp = await _post_attach(web_client, case.id, csrf, filename="terms.pdf")
     assert resp.status_code == 200
@@ -1532,14 +1445,14 @@ async def test_attach_gates_reject_with_inline_error_and_zero_writes(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Every file gate rejects with its inline error and writes nothing."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Attach gates", opened_at=_T0)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     async def _count() -> int:
         async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=pm1) as session:
@@ -1591,13 +1504,13 @@ async def test_close_requires_note_renders_closed_and_is_immutable(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Close needs a note; success freezes and closes the page; the closed case rejects writes."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="To close", opened_at=_T0)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     # Attach a document first so we can prove downloads still work after close.
     attached = await _post_attach(web_client, case.id, csrf, filename="evidence.pdf")
@@ -1682,7 +1595,7 @@ async def test_download_scoping_mismatched_case_and_foreign_tenant_404(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """A download is scoped to (case, tenant): a mismatch or foreign row is 404."""
     pm1, email, password = seeded_user
@@ -1695,7 +1608,7 @@ async def test_download_scoping_mismatched_case_and_foreign_tenant_404(
     )
     att_a = await _seed_attachment(app_engine, case_id=case_a.id, uploaded_by=pm1)
     foreign_case, foreign_att = await _seed_foreign_tenant_case_and_attachment(
-        fresh_superuser_engine, app_engine
+        superuser_engine, app_engine
     )
 
     await _login(web_client, email, password)
@@ -1722,7 +1635,7 @@ async def test_attach_strips_path_and_download_header_is_sanitised(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Attach strips the stored filename to a basename; the download header is safe.
 
@@ -1737,7 +1650,7 @@ async def test_attach_strips_path_and_download_header_is_sanitised(
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Sanitise", opened_at=_T0)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     # (a) Upload with a path-prefixed filename → the stored row is the basename.
     resp = await _post_attach(web_client, case.id, csrf, filename="../../etc/statement.pdf")
@@ -1819,7 +1732,7 @@ async def test_attach_chunked_read_rejects_oversize_without_full_buffer(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A multi-chunk oversize body is rejected; a within-cap one round-trips.
@@ -1831,7 +1744,7 @@ async def test_attach_chunked_read_rejects_oversize_without_full_buffer(
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Chunked attach", opened_at=_T0)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     cfg = get_config()
     # A 128 KiB cap: exercises two-plus 64 KiB chunks in the loop.
@@ -1985,13 +1898,13 @@ async def test_question_autosave_writes_and_answers_out_of_band_only(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3b-02: a text autosave writes the fields and answers the OOB bundle alone."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Autosave", opened_at=_T0)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     before = await _case_now(app_engine, pm1, case.id)
 
     response = await _post_question(
@@ -2042,13 +1955,13 @@ async def test_question_autosave_last_write_wins_with_a_note(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3b-03: a stale stamp still saves and says so; the fresh stamp clears the note."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Two tabs", opened_at=_T0)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     current = await _case_now(app_engine, pm1, case.id)
     stale = (current.updated_at - timedelta(minutes=5)).isoformat()
 
@@ -2088,7 +2001,7 @@ async def test_question_refusals_save_nothing(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3b-04: a malformed date or framing → 400 in the note; a closed case → calm error."""
     pm1, email, password = seeded_user
@@ -2104,7 +2017,7 @@ async def test_question_refusals_save_nothing(
         close_note="done",
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     before = await _case_now(app_engine, pm1, case.id)
 
     response = await _post_question(
@@ -2141,13 +2054,13 @@ async def test_framing_switch_rerenders_the_block(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3b-05: ``rerender=1`` answers the question block (The task) and the bundle."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Reframe", opened_at=_T0)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await _post_question(web_client, case.id, csrf, rerender=True, framing="task")
     assert response.status_code == 200
@@ -2164,7 +2077,7 @@ async def test_link_and_unlink_investment_rerender_where_we_stand(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3b-06: the composer lists the candidates; link/unlink re-render the stand."""
     pm1, email, password = seeded_user
@@ -2174,7 +2087,7 @@ async def test_link_and_unlink_investment_rerender_where_we_stand(
     )
     case = await _seed_case(app_engine, opened_by=pm1, title="Link me", opened_at=_T0)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     composer = await web_client.get(
         f"/api/cases/{case.id}/composer/link-investment", follow_redirects=False
@@ -2232,7 +2145,7 @@ async def test_attach_document_stores_a_document_kept_row_and_lists_it_from_the_
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3b-07 (D-CS-B-96): the attachment and one ``document`` kept row — listed from the row.
 
@@ -2243,7 +2156,7 @@ async def test_attach_document_stores_a_document_kept_row_and_lists_it_from_the_
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Attach", opened_at=_T0)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=pm1) as session:
         entries_before = len(await CaseRepository(session).list_entries(case.id))
 
@@ -2307,14 +2220,14 @@ async def test_attach_document_gates_reuse_the_pin_gates(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """CS3b-08: a disallowed type and an oversized body re-render the composer, write nothing."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Attach gates", opened_at=_T0)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     async def _count() -> int:
         async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=pm1) as session:
@@ -2551,13 +2464,13 @@ async def test_add_thread_rerenders_open_with_focus(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3b2-02: an added thread renders open with its prose focused; an empty title is refused."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Threaded", opened_at=_T0)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     path = f"/api/cases/{case.id}/threads"
 
     response = await _post_form(web_client, path, csrf, title="  Is the hedge the gap?  ")
@@ -2592,14 +2505,14 @@ async def test_thread_prose_and_conclusion_autosave_out_of_band(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3b2-03: prose and conclusion autosave — the bundle alone, the row written, the stamp."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Fees", opened_at=_T0)
     thread = await _seed_thread(app_engine, pm1, case.id, title="Fund V fee drag")
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     before = await _case_now(app_engine, pm1, case.id)
     path = f"/api/cases/{case.id}/threads/{thread.id}"
 
@@ -2642,14 +2555,14 @@ async def test_thread_title_and_status_rerender_and_set_concluded_at(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3b2-04: status and title re-render the block, the thread kept open; concluded_at."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Status", opened_at=_T0)
     thread = await _seed_thread(app_engine, pm1, case.id, title="An open currency position?")
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     path = f"/api/cases/{case.id}/threads/{thread.id}?rerender=1"
 
     body = (await web_client.get(f"/api/cases/{case.id}", follow_redirects=False)).text
@@ -2698,7 +2611,7 @@ async def test_thread_remove_is_soft_and_the_block_follows(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3b2-05: remove sets removed_at (the row stays); the block follows; a second remove 404s."""
     pm1, email, password = seeded_user
@@ -2706,7 +2619,7 @@ async def test_thread_remove_is_soft_and_the_block_follows(
     first = await _seed_thread(app_engine, pm1, case.id, title="First")
     second = await _seed_thread(app_engine, pm1, case.id, title="Second")
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     body = (await web_client.get(f"/api/cases/{case.id}", follow_redirects=False)).text
     assert [cs_text(row, "thread-title") for row in cs_blocks(body, "thread")] == [
@@ -2844,7 +2757,7 @@ async def test_add_figure_typed_and_from_the_book(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """CS3b2-07: Add figure (typed) and Add from the book; the refusals write nothing."""
@@ -2858,7 +2771,7 @@ async def test_add_figure_typed_and_from_the_book(
             case.id, investment_id=cash, linked_by=pm1, now=_T0
         )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     path = f"/api/cases/{case.id}/figures"
     compositions = _count_compositions(monkeypatch)
 
@@ -2937,7 +2850,7 @@ async def test_figure_autosave_and_remove(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3b2-08: a row autosaves out of band; a book row takes label and note only; delete."""
     pm1, email, password = seeded_user
@@ -2955,7 +2868,7 @@ async def test_figure_autosave_and_remove(
         source_ref={"investment_id": str(alpha), "metric": "nav"},
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     before = await _case_now(app_engine, pm1, case.id)
 
     response = await _post_form(
@@ -3048,13 +2961,13 @@ async def test_title_field_renames_and_the_crumb_follows(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3b2-09: the title field re-renders the block and the bundle rewrites the crumb."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Old title", opened_at=_T0)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     badge = f"CASE-{case.case_number:04d}"
 
     body = (await web_client.get(f"/api/cases/{case.id}", follow_redirects=False)).text
@@ -3093,7 +3006,7 @@ async def test_cross_case_and_closed_refusals(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3b2-10: another case's thread or figure → 404; closed → calm error; waiting writes."""
     pm1, email, password = seeded_user
@@ -3104,7 +3017,7 @@ async def test_cross_case_and_closed_refusals(
         app_engine, pm1, case_a.id, label="A's figure", source="typed", value_text="1"
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     crossing = (
         (f"/api/cases/{case_b.id}/threads/{thread.id}", {"prose": "x"}),
@@ -3245,13 +3158,13 @@ async def test_outline_counts_follow_the_blocks(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3b2-12: the outline reads Threads n and Figures n, and is-empty again once emptied."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Counts", opened_at=_T0)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     for title in ("One", "Two"):
         response = await _post_form(web_client, f"/api/cases/{case.id}/threads", csrf, title=title)
@@ -3481,13 +3394,13 @@ async def test_conversation_add_autosave_rerender_remove(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3c-02: add → a Call row; texts autosave; held on / channel re-render; refusals; delete."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Calls", opened_at=_T0)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     path = f"/api/cases/{case.id}/conversations"
 
     response = await _post_form(
@@ -3619,16 +3532,14 @@ async def test_points_add_owner_due_done_and_remove(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3c-03: owner by name, is-soon, the done box re-renders, the refusals, the delete."""
     pm1, email, password = seeded_user
-    pm2 = await _seed_extra_user(
-        fresh_superuser_engine, email="pm2@example.com", display_name="M. Ruiz"
-    )
+    pm2 = await _seed_extra_user(superuser_engine, email="pm2@example.com", display_name="M. Ruiz")
     case = await _seed_case(app_engine, opened_by=pm1, title="Points", opened_at=_T0)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     path = f"/api/cases/{case.id}/points"
     today = datetime.now(timezone.utc).date()
     soon, later = today + timedelta(days=3), today + timedelta(days=60)
@@ -3739,14 +3650,14 @@ async def test_points_heading_follows_framing(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3c-04: Open points on a question, Questions to ask on a task — block and outline."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Framing", opened_at=_T0)
     await _seed_point(app_engine, pm1, case.id, text="Ask the GP")
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     body = (await web_client.get(f"/api/cases/{case.id}", follow_redirects=False)).text
     block = cs_block(body, "block", data_pf_cs_name="points")
@@ -3774,14 +3685,14 @@ async def test_point_ticket_link_and_linked_ticket_render(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3c-05: Create ticket → carries case and point; a linked ticket reads Ticket #n · draft."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Ticketed", opened_at=_T0)
     point = await _seed_point(app_engine, pm1, case.id, text="Buy the hedge")
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     body = (await web_client.get(f"/api/cases/{case.id}", follow_redirects=False)).text
     cell = cs_block(cs_block(body, "point"), "point-ticket")
@@ -3814,13 +3725,13 @@ async def test_decision_draft_options_chosen_rationale_autosave(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3c-06: options keyed o1…; the chosen radio; renumbering on remove; the autosave."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Decide", opened_at=_T0)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     path = f"/api/cases/{case.id}/decision-draft"
 
     async def draft_now() -> Any:
@@ -3925,7 +3836,7 @@ async def test_decision_block_lists_recorded_and_offers_a_new_draft(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3c-07: a recorded decision reads read-only; Start a new draft writes a second row."""
     pm1, email, password = seeded_user
@@ -3942,7 +3853,7 @@ async def test_decision_block_lists_recorded_and_offers_a_new_draft(
         now=_T0 + timedelta(days=1),
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     body = (await web_client.get(f"/api/cases/{case.id}", follow_redirects=False)).text
     block = cs_block(body, "block", data_pf_cs_name="decision")
@@ -3970,7 +3881,7 @@ async def test_decision_block_lists_recorded_and_offers_a_new_draft(
         decisions = CaseDecisionRepository(session)
         assert len(await decisions.list_recorded(case.id)) == 1
         assert await decisions.get_draft(case.id) is not None
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         count = await conn.execute(
             text("SELECT COUNT(*) FROM case_decisions WHERE case_id = :id"), {"id": str(case.id)}
         )
@@ -4000,7 +3911,7 @@ async def test_cross_case_closed_and_waiting_refusals_for_the_three(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3c-08: another case's row → 404; closed → the calm error, nothing written; waiting writes."""
     pm1, email, password = seeded_user
@@ -4009,7 +3920,7 @@ async def test_cross_case_closed_and_waiting_refusals_for_the_three(
     conversation = await _seed_conversation(app_engine, pm1, case_a.id, with_whom="A's GP")
     point = await _seed_point(app_engine, pm1, case_a.id, text="A's point")
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     crossing = (
         (f"/api/cases/{case_b.id}/conversations/{conversation.id}", {"with_whom": "x"}),
@@ -4134,13 +4045,13 @@ async def test_outline_counts_for_the_three(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3c-10: Conversations n, Open points (the open count), Decision draft / n recorded."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Counts", opened_at=_T0)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await _post_form(
         web_client, f"/api/cases/{case.id}/conversations", csrf, with_whom="GP"
@@ -4253,7 +4164,7 @@ async def test_record_decision_freezes_and_rerenders_decision_and_record(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3c2-01: Record decision writes the milestone with the file frozen; refusals write nothing."""
     pm1, email, password = seeded_user
@@ -4267,7 +4178,7 @@ async def test_record_decision_freezes_and_rerenders_decision_and_record(
             rationale="Fees outweigh the hedge.",
         )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     body = (await web_client.get(f"/api/cases/{case.id}", follow_redirects=False)).text
     button = cs_block(cs_block(body, "decision-draft"), "decision-record")
@@ -4325,7 +4236,7 @@ async def test_wait_until_sets_waiting_with_a_frozen_file_and_redirects(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """CS3c2-02: the composer's dates; a past date refused; a wait freezes the file."""
@@ -4337,7 +4248,7 @@ async def test_wait_until_sets_waiting_with_a_frozen_file_and_redirects(
             case.id, investment_id=alpha, linked_by=pm1, now=_T0
         )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     monkeypatch.setattr(
         cases_module, "_now", lambda: datetime(2026, 11, 3, 12, tzinfo=timezone.utc)
@@ -4384,13 +4295,13 @@ async def test_resume_lifts_by_hand_and_records_it(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3c2-03: Resume now lifts the wait by hand, freezes the file, and the record says so."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Resume", opened_at=_T0)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     await _wait_through_the_route(web_client, csrf, case.id)
 
     response = await _post_form(web_client, f"/api/cases/{case.id}/resume", csrf)
@@ -4420,16 +4331,16 @@ async def test_hand_over_changes_the_owner_and_records_it(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3c2-04: Hand over to… offers the other users; the owner moves; Mine follows."""
     pm1, email, password = seeded_user
     pm2 = await _seed_extra_user(
-        fresh_superuser_engine, email="deputy@example.com", display_name="M. Keller"
+        superuser_engine, email="deputy@example.com", display_name="M. Keller"
     )
     case = await _seed_case(app_engine, opened_by=pm1, title="Deputy", opened_at=_T0)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     composer = (await web_client.get(f"/api/cases/{case.id}/composer/handover")).text
     select = cs_block(composer, "handover-to")
@@ -4478,7 +4389,7 @@ async def test_close_freezes_book_values_and_a_waiting_case_lifts_first(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3c2-05: a close freezes the book values; a waiting case is lifted, then closed."""
     pm1, email, password = seeded_user
@@ -4499,7 +4410,7 @@ async def test_close_freezes_book_values_and_a_waiting_case_lifts_first(
             waiting_case.id, investment_id=alpha, linked_by=pm1, now=_T0
         )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await _post_form(
         web_client, f"/api/cases/{open_case.id}/close", csrf, closing_note="Settled.", confirm="yes"
@@ -4549,16 +4460,16 @@ async def test_record_block_lists_newest_last_pairs_files_and_hides_frozen_rows(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3c2-06: the rows in order, no frozen row, a File-as button on every paired milestone."""
     pm1, email, password = seeded_user
     pm2 = await _seed_extra_user(
-        fresh_superuser_engine, email="deputy@example.com", display_name="M. Keller"
+        superuser_engine, email="deputy@example.com", display_name="M. Keller"
     )
     case = await _seed_case(app_engine, opened_by=pm1, title="Milestones", opened_at=_T0)
     legacy = await _seed_case(app_engine, opened_by=pm1, title="Legacy", opened_at=_T0)
-    await _strip_opening_pair(fresh_superuser_engine, legacy.id)
+    await _strip_opening_pair(superuser_engine, legacy.id)
     async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=pm1) as session:
         await seed_record_entry(
             session,
@@ -4571,7 +4482,7 @@ async def test_record_block_lists_newest_last_pairs_files_and_hides_frozen_rows(
             now=_T0 + timedelta(minutes=5),
         )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     await _wait_through_the_route(web_client, csrf, case.id)
     await _post_form(web_client, f"/api/cases/{case.id}/resume", csrf)
     await _post_form(web_client, f"/api/cases/{case.id}/hand-over", csrf, to_user_id=str(pm2))
@@ -4604,7 +4515,7 @@ async def test_file_as_renders_the_frozen_file_read_only_and_closes(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3c2-07: File as waiting reads the file as it stood; Close empties; strays are 404."""
     pm1, email, password = seeded_user
@@ -4627,7 +4538,7 @@ async def test_file_as_renders_the_frozen_file_read_only_and_closes(
     )
     await _seed_point(app_engine, pm1, case.id, text="Ask for the fee letter")
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     await _wait_through_the_route(web_client, csrf, case.id)
     await _post_question(web_client, case.id, csrf, description="Rewritten after the wait.")
 
@@ -4684,7 +4595,7 @@ async def test_a_freeze_before_a_removal_still_renders_its_artefact(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3c2-08 (D-CS-M-5, D-CS-B-101): a kept row removed after a freeze renders in that freeze.
 
@@ -4705,7 +4616,7 @@ async def test_a_freeze_before_a_removal_still_renders_its_artefact(
             caption="Shirley on the step-up",
         )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     await _wait_through_the_route(web_client, csrf, case.id)
     async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=pm1) as session:
         removed = await CaseKeptRepository(session).remove(kept.id, now=datetime.now(timezone.utc))
@@ -4772,13 +4683,13 @@ async def test_retired_composers_are_gone_and_attach_works_on_waiting(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS3c2-10 / CS4a-12: note, decision and pin composers are 404; a waiting case attaches."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Retired", opened_at=_T0)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     for action in ("note", "decision", "pin"):
         assert (await web_client.get(f"/api/cases/{case.id}/composer/{action}")).status_code == 404
@@ -5222,14 +5133,14 @@ async def test_attach_a_passage_into_a_thread_keeps_an_excerpt_there(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS4b-01 (D-CS-B-97): passage, page 23, a thread → one excerpt there, shown out of band."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Hedge", opened_at=_T0)
     thread = await _seed_thread(app_engine, pm1, case.id, title="Was the hedge kept?")
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     composer = (await web_client.get(f"/api/cases/{case.id}/composer/attach")).text
     assert cs_count(composer, "attach-passage") == 1
@@ -5291,7 +5202,7 @@ async def test_attach_against_an_existing_attachment_refusals_and_atomicity(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -5303,7 +5214,7 @@ async def test_attach_against_an_existing_attachment_refusals_and_atomicity(
     )
     thread = await _seed_thread(app_engine, pm1, case.id, title="Fees")
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     # (a) A passage of an attachment already on the case: no second upload.
     first_line = "Clause 7.2 — the management fee steps up " + "in the third year " * 8
@@ -5465,7 +5376,7 @@ async def test_a_generated_document_is_edited_in_place_and_nothing_else_is(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS4b-04 (ADR-0138 §9, D-CS-B-98): Edit rewrites title and body; any other class is immutable."""
     pm1, email, password = seeded_user
@@ -5482,7 +5393,7 @@ async def test_a_generated_document_is_edited_in_place_and_nothing_else_is(
         thread_id=thread.id,
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     (before,) = [row for row in await _kept_now(app_engine, pm1, case.id) if row.id == memo_id]
 
     form = await web_client.get(f"/api/cases/{case.id}/kept/{memo_id}/generated/edit")
@@ -5552,7 +5463,7 @@ async def test_remove_takes_a_kept_row_and_a_document_out_of_the_file(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS4b-05 (D-CS-B-99): removed_at, the block without the row; a document leaves the list."""
     pm1, email, password = seeded_user
@@ -5577,7 +5488,7 @@ async def test_remove_takes_a_kept_row_and_a_document_out_of_the_file(
         caption="Elsewhere",
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     body = (await web_client.get(f"/api/cases/{case.id}", follow_redirects=False)).text
     button = cs_block(cs_block(_threads(body), "kept"), "kept-remove")
@@ -5631,14 +5542,14 @@ async def test_file_as_renders_an_excerpt_removed_since_with_its_quote(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS4b-06 (D-CS-M-5, D-CS-B-101): freeze, remove the excerpt — File as … still quotes it."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Frozen excerpt", opened_at=_T0)
     thread = await _seed_thread(app_engine, pm1, case.id, title="Hedge")
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     quote = "Hedged at a minimum of 80 % of NAV at all times."
     await _attach(
         web_client,
@@ -5681,14 +5592,14 @@ async def test_file_as_keeps_the_generated_text_it_froze(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS4b-07 (ADR-0138 §9, D-CS-B-101): frozen by value — an edit after leaves the freeze alone."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Frozen memo", opened_at=_T0)
     memo_id = await _keep_generated(app_engine, pm1, case.id, body="The text as it was frozen.")
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     await _wait_through_the_route(web_client, csrf, case.id)
     edited = await _post_form(
         web_client,
@@ -5715,7 +5626,7 @@ async def test_a_removed_threads_kept_rows_surface_in_the_file(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS4b-08 (D-CS-B-100): the thread goes, its answer joins *Kept in the file*, its document the list."""
     pm1, email, password = seeded_user
@@ -5749,7 +5660,7 @@ async def test_a_removed_threads_kept_rows_surface_in_the_file(
         attachment_id=attachment_id,
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     before = (await web_client.get(f"/api/cases/{case.id}", follow_redirects=False)).text
     assert cs_count(_question(before), "document") == 0  # in a live thread, not listed
     assert cs_count(cs_block(_threads(before), "thread"), "kept", data_pf_cs_kind="document") == 1
@@ -6004,14 +5915,14 @@ async def test_accept_two_of_three_then_discard_the_rest(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS5c-04 (D-CS-B-125): the edited text is what lands; the third waits; discard leaves no trace."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Fee question", opened_at=_T0)
     proposal_id = await _seed_package(app_engine, pm1, case.id, list(_THREE_ITEMS))
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     accepted = await web_client.post(
         _accept_path(case.id, proposal_id),
@@ -6091,7 +6002,7 @@ async def test_every_kind_accepts_into_its_own_table(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS5c-05 (D-CS-B-125): seven kinds; a gone thread discarded with the note; in-app sources."""
     pm1, email, password = seeded_user
@@ -6143,7 +6054,7 @@ async def test_every_kind_accepts_into_its_own_table(
     async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=pm1) as session:
         await CaseThreadRepository(session).remove(exit_route.id, now=_T0 + timedelta(hours=3))
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         _accept_path(case.id, proposal_id),
@@ -6232,7 +6143,7 @@ async def test_refusals_404s_and_the_sections_oob_outline(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS5c-06 (D-CS-B-124/125): closed, foreign, emptied; ``?oob=1`` carries the outline."""
     pm1, email, password = seeded_user
@@ -6240,7 +6151,7 @@ async def test_refusals_404s_and_the_sections_oob_outline(
     other = await _seed_case(app_engine, opened_by=pm1, title="Another case", opened_at=_T0)
     proposal_id = await _seed_package(app_engine, pm1, case.id, list(_THREE_ITEMS))
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     plain = (await web_client.get(f"/api/cases/{case.id}/sections/proposals")).text
     assert "hx-swap-oob" not in plain and cs_count(plain, "proposal") == 3
@@ -6311,7 +6222,7 @@ async def test_close_discards_every_pending_proposal_item(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS-H1-01 (D-CS-M-9): open → close and waiting → lift → close both discard what waits."""
     pm1, email, password = seeded_user
@@ -6320,7 +6231,7 @@ async def test_close_discards_every_pending_proposal_item(
     first = await _seed_package(app_engine, pm1, open_case.id, list(_THREE_ITEMS))
     second = await _seed_package(app_engine, pm1, waiting.id, [_THREE_ITEMS[2]])
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     accepted = await web_client.post(
         _accept_path(open_case.id, first), data={"csrf_token": csrf, "accept": ["0"]}
     )
@@ -6354,7 +6265,7 @@ async def test_a_generated_documents_sources_link_only_where_they_point(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS-H1-02 (D-CS-B-98): the own case and a linked investment link; anything else is a label."""
     pm1, email, password = seeded_user
@@ -6382,7 +6293,7 @@ async def test_a_generated_documents_sources_link_only_where_they_point(
     item = {"kind": "generated_document", "title": "Memo", "body": "Text.", "why": "t1"}
     proposal_id = await _seed_package(app_engine, pm1, case.id, [{**item, "sources": raw_sources}])
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     # At acceptance: an href is kept only where it points.
     accepted = await web_client.post(
@@ -6481,14 +6392,14 @@ async def test_the_bundle_stamps_only_the_rendered_blocks(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """CS-H1-06: a hidden placeholder gets no stamp; every rendered block gets its own."""
     pm1, email, password = seeded_user
     case = await _seed_case(app_engine, opened_by=pm1, title="Stamps", opened_at=_T0)
     await _seed_thread(app_engine, pm1, case.id, title="Only a thread")
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     page = (await web_client.get(f"/api/cases/{case.id}", follow_redirects=False)).text
     rendered = set(re.findall(r'id="cs-stamp-(\w+)"', page))
     assert rendered == {"question", "stand", "threads"}
@@ -6555,16 +6466,6 @@ def _figure_row(markup: str, figure_id: UUID) -> str:
     return cs_block(markup, "figure", id=f"cs-figure-{figure_id}")
 
 
-def _inline_text(markup: str, name: str) -> str:
-    """The visible text of one hooked element whose inline tags join without a gap.
-
-    ``cs_text`` turns each tag into a space, so ``<a>R-0047</a>, p. 7`` reads
-    ``R-0047 , p. 7``; this reads it as a browser shows it.
-    """
-    block = cs_block(markup, name)
-    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]*>", "", block))).strip()
-
-
 async def test_a_reading_excerpt_renders_as_read_with_its_provenance(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
@@ -6620,7 +6521,7 @@ async def test_a_document_figure_shows_its_reading_reference(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """RD3b1-02 (ADR-0141 §6, D-RD-3-18…20): ``R-nnnn, p. n`` beside a ``document`` chip only."""
     pm1, email, password = seeded_user
@@ -6640,22 +6541,22 @@ async def test_a_document_figure_shows_its_reading_reference(
         app_engine, pm1, case.id, source="typed", source_ref=dict(_READING_REF)
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     body = (await web_client.get(f"/api/cases/{case.id}", follow_redirects=False)).text
     block = cs_block(body, "block", data_pf_cs_name="figures")
 
     row = _figure_row(block, kept.id)
-    assert _inline_text(row, "figure-source") == "document · R-0047, p. 7"
+    assert cs_inline_text(row, "figure-source") == "document · R-0047, p. 7"
     assert _READING_HREF in cs_block(row, "figure-source")
     assert cs_text(row, "figure-reading") == "R-0047"
-    assert _inline_text(_figure_row(block, no_page.id), "figure-source") == "document · R-0047"
-    assert _inline_text(_figure_row(block, typed_by_hand.id), "figure-source") == "document"
+    assert cs_inline_text(_figure_row(block, no_page.id), "figure-source") == "document · R-0047"
+    assert cs_inline_text(_figure_row(block, typed_by_hand.id), "figure-source") == "document"
     for figure in unusable:
         unusable_row = _figure_row(block, figure.id)
-        assert _inline_text(unusable_row, "figure-source") == "document"
+        assert cs_inline_text(unusable_row, "figure-source") == "document"
         assert cs_count(unusable_row, "figure-reading") == 0
     typed_row = _figure_row(block, typed.id)
-    assert _inline_text(typed_row, "figure-source") == "typed"
+    assert cs_inline_text(typed_row, "figure-source") == "typed"
     assert cs_count(typed_row, "figure-reading") == 0
     assert "/assistants/readings/" not in typed_row
     assert "Nordlicht" not in block
@@ -6668,7 +6569,7 @@ async def test_a_document_figure_shows_its_reading_reference(
     )
     assert response.status_code == 200
     moved = _figure_row(response.text, kept.id)
-    assert _inline_text(moved, "figure-source") == "conversation"
+    assert cs_inline_text(moved, "figure-source") == "conversation"
     assert cs_count(moved, "figure-reading") == 0
     stored = await _figure_now(app_engine, pm1, kept.id)
     assert stored is not None
@@ -6679,7 +6580,7 @@ async def test_file_as_renders_a_reading_excerpt_and_a_figure_reference(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
     app_engine: AsyncEngine,
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """RD3b1-03 (ADR-0141 §8, D-CS-M-5): freeze, remove both — File as … still shows them."""
     pm1, email, password = seeded_user
@@ -6705,7 +6606,7 @@ async def test_file_as_renders_a_reading_excerpt_and_a_figure_reference(
         now=datetime.now(timezone.utc),
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     removed = await _post_form(web_client, f"/api/cases/{case.id}/kept/{kept_id}/remove", csrf)
     assert removed.status_code == 200
     deleted = await _post_form(web_client, f"/api/cases/{case.id}/figures/{figure.id}/remove", csrf)
@@ -6728,7 +6629,7 @@ async def test_file_as_renders_a_reading_excerpt_and_a_figure_reference(
     assert cs_count(frozen, "kept-remove") == 0
     frozen_figure = cs_block(view, "frozen-figure")
     assert "41236000 EUR" in cs_text(frozen_figure)
-    assert _inline_text(frozen_figure, "frozen-figure-reading") == "R-0047, p. 7"
+    assert cs_inline_text(frozen_figure, "frozen-figure-reading") == "R-0047, p. 7"
     assert _READING_HREF in cs_block(frozen_figure, "frozen-figure-reading")
     assert "<form" not in view
 
@@ -6750,7 +6651,7 @@ async def test_a_closed_case_shows_the_reference_read_only(
     body = (await web_client.get(f"/api/cases/{case.id}", follow_redirects=False)).text
     row = _figure_row(cs_block(body, "block", data_pf_cs_name="figures"), figure.id)
 
-    assert _inline_text(row, "figure-source") == "document · R-0047, p. 7"
+    assert cs_inline_text(row, "figure-source") == "document · R-0047, p. 7"
     assert _READING_HREF in cs_block(row, "figure-source")
     assert "41236000 EUR" in cs_text(row, "figure-value")
     assert "<input" not in row

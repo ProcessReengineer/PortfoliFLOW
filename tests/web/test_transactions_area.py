@@ -31,30 +31,19 @@ Area's shape, not about what any one section is waiting for.
 
 from __future__ import annotations
 
-import os
-from collections.abc import AsyncGenerator
-from pathlib import Path
 from uuid import UUID, uuid4
 
-import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
-from httpx import ASGITransport, AsyncClient
-from sqlalchemy import NullPool, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from httpx import AsyncClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 import modules  # noqa: F401 — importing the package populates the ModuleRegistry
 from core.config import get_config
 from core.tenant_constants import SENTINEL_TENANT_ID
 from modules.module_registry import registry
 from services.password_hashing import hash_password
-from web.main import create_app
-from web.settings import WebSettings
 
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 
 #: The three Sections, in ``web.shell._SECTIONS_BY_AREA`` order.
 _SECTIONS: tuple[tuple[str, str], ...] = (
@@ -64,59 +53,21 @@ _SECTIONS: tuple[tuple[str, str], ...] = (
 )
 
 
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; "
-            "skipping live-DB Transactions tests.",
-            allow_module_level=False,
-        )
-
-
 # ---------------------------------------------------------------------------
 # Fixtures (live DB)
 # ---------------------------------------------------------------------------
 
 
 @pytest_asyncio.fixture
-async def fresh_superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    _require_db()
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-_TRUNCATE = text(
-    "TRUNCATE TABLE login_audit, sessions, audit_log, "
-    "data_store_entries, users, tenants RESTART IDENTITY CASCADE"
-)
-
-
-@pytest_asyncio.fixture
-async def reset_schema(
-    fresh_superuser_engine: AsyncEngine,
-) -> AsyncGenerator[None, None]:
-    async with fresh_superuser_engine.begin() as conn:
-        await conn.execute(_TRUNCATE)
-    try:
-        yield
-    finally:
-        async with fresh_superuser_engine.begin() as conn:
-            await conn.execute(_TRUNCATE)
-
-
-@pytest_asyncio.fixture
 async def seeded_user(
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     reset_schema: None,
 ) -> tuple[UUID, str, str]:
     """Seed the primary tenant and its owner."""
     plaintext = "correct-horse-battery-staple"
     user_id = uuid4()
     email = "transactions-owner@example.com"
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO tenants (id, name, subdomain) VALUES (:id, :name, 'minathena-capital')"
@@ -143,28 +94,6 @@ async def seeded_user(
             },
         )
     return user_id, email, plaintext
-
-
-@pytest_asyncio.fixture
-async def web_client(
-    seeded_user: tuple[UUID, str, str],
-) -> AsyncGenerator[AsyncClient, None]:
-    settings = WebSettings(
-        web_host="127.0.0.1",
-        web_port=8000,
-        session_cookie_name="portfoliflow_session",
-        csrf_cookie_name="portfoliflow_csrf_pre_session",
-        database_url=DATABASE_URL,
-        database_url_superuser=DATABASE_URL_SUPERUSER,
-        session_cookie_secure=False,
-    )
-    app = create_app(settings)
-    transport = ASGITransport(app=app)
-    async with (
-        AsyncClient(transport=transport, base_url="http://testserver") as client,
-        app.router.lifespan_context(app),
-    ):
-        yield client
 
 
 # ---------------------------------------------------------------------------

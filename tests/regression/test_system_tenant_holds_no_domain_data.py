@@ -16,54 +16,10 @@ and would not detect a leak.
 
 from __future__ import annotations
 
-import os
-from collections.abc import AsyncGenerator
-from pathlib import Path
-
-import pytest
-import pytest_asyncio
-from dotenv import load_dotenv
-from sqlalchemy import NullPool, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from core.tenant_constants import SYSTEM_TENANT_ID
-from tests._run_lock import RunLockRefused, redacted_url
-
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
-
-
-@pytest_asyncio.fixture
-async def superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    """Live superuser engine, defined locally per the regression-test
-    convention (siblings define it the same way) so the package does not
-    need a conftest whose autouse ``reset_schema`` would force the
-    DB-free static-analysis regression tests to require Postgres.
-    """
-    if not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL_SUPERUSER not set; cannot run system-tenant guard.",
-            allow_module_level=False,
-        )
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        async with engine.connect() as conn:
-            await conn.execute(text("SELECT 1"))
-    except RunLockRefused:
-        # Another run holds the test database: an error, never a skip.
-        await engine.dispose()
-        raise
-    except Exception as exc:  # noqa: BLE001
-        await engine.dispose()
-        pytest.skip(
-            f"Cannot reach Postgres at {redacted_url(DATABASE_URL_SUPERUSER)!r}: {exc}.",
-            allow_module_level=False,
-        )
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
 
 
 # Each table here has a ``tenant_id`` column. Any row scoped to the
@@ -106,11 +62,11 @@ _TENANT_DATA_TABLES: tuple[str, ...] = (
 
 
 async def test_system_tenant_holds_no_tenant_data(
-    superuser_engine: AsyncEngine,
+    bare_superuser_engine: AsyncEngine,
 ) -> None:
     """No row in any tenant-data table may reference SYSTEM_TENANT_ID."""
     # Seed the system tenant so the check has a target to query.
-    async with superuser_engine.begin() as conn:
+    async with bare_superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO tenants (id, name, subdomain) "
@@ -125,7 +81,7 @@ async def test_system_tenant_holds_no_tenant_data(
             },
         )
 
-    async with superuser_engine.connect() as conn:
+    async with bare_superuser_engine.connect() as conn:
         for table in _TENANT_DATA_TABLES:
             result = await conn.execute(
                 text(f"SELECT COUNT(*) FROM {table} WHERE tenant_id = :tid"),

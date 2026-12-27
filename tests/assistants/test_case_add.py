@@ -14,29 +14,22 @@ Layers, mirroring ``tests/assistants/test_case_tools.py``:
 2. **No database** — the ADR-0022 lock on the real tool (CA-09), the
    registry at nineteen with the description carrying the behaviour (CA-10),
    and the core's ``case_write`` side channel (CA-11).
-
-The DB fixtures are defined locally (not imported from
-``tests._db_fixtures``) so the autouse ``reset_schema`` there does not leak
-into the no-database tests — the case-tools idiom.
 """
 
 from __future__ import annotations
 
 import json
-import os
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import Generator
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
-from sqlalchemy import NullPool, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from core.repositories import UserRepository, tenant_context
 from core.repositories.case_repository import CaseDTO, CaseRepository
@@ -59,6 +52,7 @@ from services.tools._tool_context import (
     set_tool_context,
 )
 from services.tools.case_tools import case_add
+from tests._db_fixtures import DATABASE_URL
 from tests.fixtures.mock_tools import build_fresh_registry
 from tests.fixtures.openrouter_responses import (
     SINGLE_TOOL_CALL_RESPONSE,
@@ -66,10 +60,6 @@ from tests.fixtures.openrouter_responses import (
 )
 from tests.fixtures.sse_helpers import encode_sse_events
 
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 
 _T0 = datetime(2026, 10, 1, 9, 0, tzinfo=timezone.utc)
 
@@ -80,14 +70,6 @@ _THREADS_LISTED = (
     "Name the thread by its exact title or as #n; the file lists them. "
     'Live threads: #1 "Liquidity terms", #2 "Fees".'
 )
-
-
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; skipping live-DB case_add tests.",
-            allow_module_level=False,
-        )
 
 
 @pytest.fixture(autouse=True)
@@ -120,49 +102,6 @@ class _Book:
     waiting_id: UUID
     waiting_number: int
     closed_number: int
-
-
-@pytest_asyncio.fixture
-async def superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    """Engine bound to the Postgres superuser — fixture-only, for seeding."""
-    _require_db()
-    assert DATABASE_URL_SUPERUSER is not None
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def app_engine() -> AsyncGenerator[AsyncEngine, None]:
-    """Engine bound to the unprivileged application role (seeding, reading back)."""
-    _require_db()
-    assert DATABASE_URL is not None
-    engine = create_async_engine(DATABASE_URL, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-_TRUNCATE = text(
-    "TRUNCATE TABLE case_attachments, case_entries, cases, "
-    "login_audit, sessions, audit_log, data_store_entries, "
-    "users, tenants RESTART IDENTITY CASCADE"
-)
-
-
-@pytest_asyncio.fixture
-async def reset_schema(superuser_engine: AsyncEngine) -> AsyncGenerator[None, None]:
-    """Truncate the case and tenant tables before AND after every DB-backed test."""
-    async with superuser_engine.begin() as conn:
-        await conn.execute(_TRUNCATE)
-    try:
-        yield
-    finally:
-        async with superuser_engine.begin() as conn:
-            await conn.execute(_TRUNCATE)
 
 
 async def _seed_tenant(superuser_engine: AsyncEngine, name: str) -> UUID:

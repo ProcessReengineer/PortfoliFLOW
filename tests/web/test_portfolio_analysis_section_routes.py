@@ -28,20 +28,16 @@ from __future__ import annotations
 
 import html
 import json
-import os
-import pathlib
 import re
-from collections.abc import AsyncGenerator
 from datetime import date
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
-from httpx import ASGITransport, AsyncClient
-from sqlalchemy import NullPool, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from httpx import AsyncClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from core.repositories import (
     AssetClassRepository,
@@ -51,22 +47,6 @@ from core.repositories import (
 )
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
-from web.main import create_app
-from web.settings import WebSettings
-
-load_dotenv(pathlib.Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
-
-
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; "
-            "skipping live-DB portfolio-analysis section tests.",
-            allow_module_level=False,
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -75,46 +55,14 @@ def _require_db() -> None:
 
 
 @pytest_asyncio.fixture
-async def fresh_superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    _require_db()
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def reset_schema(
-    fresh_superuser_engine: AsyncEngine,
-) -> AsyncGenerator[None, None]:
-    async with fresh_superuser_engine.begin() as conn:
-        await conn.execute(
-            text(
-                "TRUNCATE TABLE investment_navs, investment_cashflows, "
-                "investment_region_weights, region_country_memberships, "
-                "regions, "
-                "investment_country_weights, investment_sector_weights, "
-                "fx_rates, "
-                "investments, asset_classes, "
-                "data_upload_sheets, data_uploads, "
-                "login_audit, sessions, audit_log, "
-                "data_store_entries, users, tenants "
-                "RESTART IDENTITY CASCADE"
-            )
-        )
-    yield
-
-
-@pytest_asyncio.fixture
 async def seeded_user(
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     reset_schema: None,
 ) -> tuple[UUID, str, str]:
     plaintext = "correct-horse-battery-staple"
     user_id = uuid4()
     email = "pa-reader@example.com"
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO tenants (id, name, subdomain) VALUES (:id, :name, 'minathena-capital') "
@@ -140,28 +88,6 @@ async def seeded_user(
             },
         )
     return user_id, email, plaintext
-
-
-@pytest_asyncio.fixture
-async def web_client(
-    seeded_user: tuple[UUID, str, str],
-) -> AsyncGenerator[AsyncClient, None]:
-    settings = WebSettings(
-        web_host="127.0.0.1",
-        web_port=8000,
-        session_cookie_name="portfoliflow_session",
-        csrf_cookie_name="portfoliflow_csrf_pre_session",
-        database_url=DATABASE_URL,
-        database_url_superuser=DATABASE_URL_SUPERUSER,
-        session_cookie_secure=False,
-    )
-    app = create_app(settings)
-    transport = ASGITransport(app=app)
-    async with (
-        AsyncClient(transport=transport, base_url="http://testserver") as client,
-        app.router.lifespan_context(app),
-    ):
-        yield client
 
 
 async def _login(client: AsyncClient, email: str, password: str) -> None:
@@ -390,13 +316,13 @@ async def test_get_portfolio_analysis_section_renders_form_with_empty_state(
 async def test_post_portfolio_analysis_compute_renders_chart(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """A valid POST returns the chart partial with summary cards
     and a Plotly spec embedded in ``data-spec``."""
     user_id, email, password = seeded_user
     csrf = await _login_and_get_session_csrf(web_client, email, password)
-    await _seed_universe(fresh_superuser_engine, user_id, _TWO_INVESTMENTS_NAVS)
+    await _seed_universe(superuser_engine, user_id, _TWO_INVESTMENTS_NAVS)
 
     response = await web_client.post(
         "/api/portfolio-analysis/section/compute",
@@ -431,7 +357,7 @@ async def test_post_portfolio_analysis_compute_renders_chart(
 async def test_post_portfolio_analysis_compute_renders_weights_table(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The compute partial renders the per-asset weights table.
 
@@ -445,7 +371,7 @@ async def test_post_portfolio_analysis_compute_renders_weights_table(
     """
     user_id, email, password = seeded_user
     csrf = await _login_and_get_session_csrf(web_client, email, password)
-    await _seed_universe(fresh_superuser_engine, user_id, _TWO_INVESTMENTS_NAVS)
+    await _seed_universe(superuser_engine, user_id, _TWO_INVESTMENTS_NAVS)
 
     response = await web_client.post(
         "/api/portfolio-analysis/section/compute",
@@ -483,12 +409,12 @@ async def test_post_portfolio_analysis_compute_renders_weights_table(
 async def test_post_portfolio_analysis_compute_requires_csrf(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """POST without a CSRF token returns 403."""
     user_id, email, password = seeded_user
     await _login(web_client, email, password)
-    await _seed_universe(fresh_superuser_engine, user_id, _TWO_INVESTMENTS_NAVS)
+    await _seed_universe(superuser_engine, user_id, _TWO_INVESTMENTS_NAVS)
 
     response = await web_client.post(
         "/api/portfolio-analysis/section/compute",
@@ -558,7 +484,7 @@ async def test_post_portfolio_analysis_compute_empty_universe(
 async def test_front_office_renders_portfolio_analysis_lazy_shell(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The initial ``/front-office`` render must not run the
     Portfolio Analysis service — the section ships as a lazy shell
@@ -568,7 +494,7 @@ async def test_front_office_renders_portfolio_analysis_lazy_shell(
     await _login(web_client, email, password)
     # Seed a universe so a synchronous render would carry the
     # Compute form — its absence proves the section is lazy.
-    await _seed_universe(fresh_superuser_engine, user_id, _TWO_INVESTMENTS_NAVS)
+    await _seed_universe(superuser_engine, user_id, _TWO_INVESTMENTS_NAVS)
 
     response = await web_client.get("/front-office", follow_redirects=False)
     assert response.status_code == 200
@@ -585,12 +511,12 @@ async def test_front_office_renders_portfolio_analysis_lazy_shell(
 async def test_portfolio_analysis_section_no_german_strings(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Structural guard: no German tokens leak into the rendered fragments."""
     user_id, email, password = seeded_user
     csrf = await _login_and_get_session_csrf(web_client, email, password)
-    await _seed_universe(fresh_superuser_engine, user_id, _TWO_INVESTMENTS_NAVS)
+    await _seed_universe(superuser_engine, user_id, _TWO_INVESTMENTS_NAVS)
 
     section_response = await web_client.get(
         "/api/portfolio-analysis/section",
@@ -632,7 +558,7 @@ async def test_portfolio_analysis_section_no_german_strings(
 async def test_single_currency_tenant_portfolio_analysis_unchanged(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The ADR-0102 §5 invisibility invariant.
 
@@ -650,7 +576,7 @@ async def test_single_currency_tenant_portfolio_analysis_unchanged(
     """
     user_id, email, password = seeded_user
     csrf = await _login_and_get_session_csrf(web_client, email, password)
-    await _seed_universe(fresh_superuser_engine, user_id, _TWO_INVESTMENTS_NAVS)
+    await _seed_universe(superuser_engine, user_id, _TWO_INVESTMENTS_NAVS)
 
     response = await web_client.post(
         "/api/portfolio-analysis/section/compute",
@@ -687,7 +613,7 @@ async def test_single_currency_tenant_portfolio_analysis_unchanged(
 async def test_portfolio_analysis_returns_error_partial_on_missing_fx_rate(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """An uncovered USD position degrades to the FX-error state, not a 500.
 
@@ -699,8 +625,8 @@ async def test_portfolio_analysis_returns_error_partial_on_missing_fx_rate(
     """
     user_id, email, password = seeded_user
     csrf = await _login_and_get_session_csrf(web_client, email, password)
-    await _seed_universe(fresh_superuser_engine, user_id, _TWO_INVESTMENTS_NAVS)
-    await _seed_uncovered_usd_investment(fresh_superuser_engine, user_id)
+    await _seed_universe(superuser_engine, user_id, _TWO_INVESTMENTS_NAVS)
+    await _seed_uncovered_usd_investment(superuser_engine, user_id)
 
     response = await web_client.post(
         "/api/portfolio-analysis/section/compute",

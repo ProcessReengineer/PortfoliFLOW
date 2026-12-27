@@ -47,21 +47,17 @@ from __future__ import annotations
 
 import html
 import json
-import os
 import re
-from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import NullPool, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from core.repositories import (
     AssetClassRepository,
@@ -89,7 +85,8 @@ from services.tools._tool_context import (
     set_tool_context,
 )
 from services.tools.case_tools import get_case, search_cases
-from tests.web.conftest import cs_block, cs_blocks, cs_count, cs_text, wd_attr
+from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
+from tests.web.conftest import cs_block, cs_blocks, cs_count, cs_inline_text, cs_text, wd_attr
 from web.brief_stash import BRIEF_KIND_CASE, ActiveBrief
 from web.case_keep import KEEP_CASE_GONE_MESSAGE, figure_as_of
 from web.main import create_app
@@ -97,10 +94,6 @@ from web.routes.cases import _day as cases_day
 from web.routes.reading_desk import document_type_labels, project_findings
 from web.settings import WebSettings
 
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 
 _PASSWORD = "correct-horse-battery-staple"
 #: role -> (email, display name)
@@ -119,15 +112,6 @@ _ROW = re.compile(
 )
 
 
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; "
-            "skipping live-DB reading desk tests.",
-            allow_module_level=False,
-        )
-
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -142,42 +126,13 @@ def env_scope(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest_asyncio.fixture
-async def fresh_superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    _require_db()
-    assert DATABASE_URL_SUPERUSER is not None  # narrowed for pyright
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def reset_schema(fresh_superuser_engine: AsyncEngine) -> AsyncGenerator[None, None]:
-    truncate_sql = text(
-        "TRUNCATE TABLE scoped_settings, data_upload_sheets, data_uploads, "
-        "login_audit, sessions, audit_log, "
-        "data_store_entries, document_readings, reading_purges, investments, "
-        "asset_classes, users, tenants "
-        "RESTART IDENTITY CASCADE"
-    )
-    async with fresh_superuser_engine.begin() as conn:
-        await conn.execute(truncate_sql)
-    try:
-        yield
-    finally:
-        async with fresh_superuser_engine.begin() as conn:
-            await conn.execute(truncate_sql)
-
-
-@pytest_asyncio.fixture
 async def seeded_users(
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     reset_schema: None,
 ) -> dict[str, UUID]:
     """One user per role in the Primary Tenant, each with a display name."""
     ids: dict[str, UUID] = {}
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO tenants (id, name, subdomain) VALUES (:id, :name, 'minathena-capital') "
@@ -362,11 +317,11 @@ async def _investments(engine: AsyncEngine, user_id: UUID, *names: str) -> list[
 
 
 async def _other_tenant_reading(
-    fresh_superuser_engine: AsyncEngine, engine: AsyncEngine, count: int = 1
+    superuser_engine: AsyncEngine, engine: AsyncEngine, count: int = 1
 ) -> None:
     """A second tenant with readings of its own (R-0001 … R-<count>)."""
     other_tenant = uuid4()
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text("INSERT INTO tenants (id, name, subdomain) VALUES (:id, 'Other', 'other-rd')"),
             {"id": str(other_tenant)},
@@ -804,10 +759,10 @@ async def test_library_pages_by_fifty(
 async def test_library_hides_another_tenants_readings(
     web_client_factory: Any,
     seeded_users: dict[str, UUID],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     client, app = await web_client_factory("owner")
-    await _other_tenant_reading(fresh_superuser_engine, app.state.engine)
+    await _other_tenant_reading(superuser_engine, app.state.engine)
     await _create(app.state.engine, seeded_users["owner"], filename="ours.pdf")
 
     body = await _library(client)
@@ -1234,10 +1189,10 @@ async def test_one_year_retention_reads_singular(
 async def test_reading_not_found(
     web_client_factory: Any,
     seeded_users: dict[str, UUID],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     client, app = await web_client_factory("auditor")
-    await _other_tenant_reading(fresh_superuser_engine, app.state.engine, count=2)
+    await _other_tenant_reading(superuser_engine, app.state.engine, count=2)
     await _create(app.state.engine, seeded_users["owner"])
 
     assert (await client.get("/api/reading-desk/readings/1")).status_code == 200
@@ -1270,12 +1225,12 @@ async def test_head(web_client_factory: Any) -> None:
 async def test_reading_page_address(
     web_client_factory: Any,
     seeded_users: dict[str, UUID],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     client, app = await web_client_factory("owner")
     engine = app.state.engine
     owner = seeded_users["owner"]
-    await _other_tenant_reading(fresh_superuser_engine, engine, count=3)
+    await _other_tenant_reading(superuser_engine, engine, count=3)
     await _create(engine, owner)
     gone = await _create(engine, owner, now=_T0 + timedelta(1))
     await _remove(engine, owner, gone.id, "Wrong file.", _T0 + timedelta(2))
@@ -1376,12 +1331,10 @@ async def _held(
         ]
 
 
-async def _other_tenant(
-    fresh_superuser_engine: AsyncEngine, engine: AsyncEngine
-) -> tuple[UUID, UUID]:
+async def _other_tenant(superuser_engine: AsyncEngine, engine: AsyncEngine) -> tuple[UUID, UUID]:
     """A second tenant and a user of it: ``(tenant_id, user_id)``."""
     other_tenant = uuid4()
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text("INSERT INTO tenants (id, name, subdomain) VALUES (:id, 'Other', 'other-rd')"),
             {"id": str(other_tenant)},
@@ -1634,12 +1587,12 @@ async def test_assign_refusals_come_back_in_the_panel(
 async def test_assign_keeps_to_the_tenant(
     web_client_factory: Any,
     seeded_users: dict[str, UUID],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     client, app = await web_client_factory("owner")
     engine = app.state.engine
     owner = seeded_users["owner"]
-    other_tenant, other_user = await _other_tenant(fresh_superuser_engine, engine)
+    other_tenant, other_user = await _other_tenant(superuser_engine, engine)
     [foreign_fund] = await _held(engine, other_user, [("Foreign Fund", None)], other_tenant)
     for i in range(2):
         await _create(engine, other_user, tenant_id=other_tenant, filename=f"foreign-{i}.pdf")
@@ -2328,7 +2281,7 @@ async def test_retention_run_needs_the_csrf_token(
 async def test_retention_keeps_to_the_tenant(
     web_client_factory: Any,
     seeded_users: dict[str, UUID],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     client, app = await web_client_factory("owner")
     engine = app.state.engine
@@ -2337,7 +2290,7 @@ async def test_retention_keeps_to_the_tenant(
 
     other_tenant = uuid4()
     other_owner = uuid4()
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text("INSERT INTO tenants (id, name, subdomain) VALUES (:id, 'Other', 'other-rd')"),
             {"id": str(other_tenant)},
@@ -2720,7 +2673,7 @@ async def test_investment_page_escapes_what_a_document_says(
 async def test_investment_page_keeps_to_the_tenant(
     web_client_factory: Any,
     seeded_users: dict[str, UUID],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     client, app = await web_client_factory("owner")
     engine = app.state.engine
@@ -2728,8 +2681,8 @@ async def test_investment_page_keeps_to_the_tenant(
     [fund] = await _investments(engine, owner, "Fund X")
     reading = await _create(engine, owner, filename="fund-x-q3.pdf")
     await _assign(engine, owner, reading.id, _T0, investment_id=fund)
-    await _other_tenant_reading(fresh_superuser_engine, engine)
-    async with fresh_superuser_engine.begin() as conn:
+    await _other_tenant_reading(superuser_engine, engine)
+    async with superuser_engine.begin() as conn:
         result = await conn.execute(
             text(
                 "UPDATE document_readings SET investment_id = :investment_id "
@@ -2928,12 +2881,6 @@ def _expected_payload(reading: DocumentReadingDTO, passage: str, page: int | Non
         "document_type_label": document_type_labels()["quarterly_report"],
         "reading_number": reading.reading_number,
     }
-
-
-def _plain_text(markup: str, name: str) -> str:
-    """The visible text of one Cases element, inline tags joined without a gap."""
-    block = cs_block(markup, name)
-    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]*>", "", block))).strip()
 
 
 async def _decide(engine: AsyncEngine, user_id: UUID, case_id: UUID) -> UUID:
@@ -3238,7 +3185,7 @@ async def test_k06_the_pickers_choice_keeps_there_and_becomes_the_brief(
 async def test_k07_a_closed_or_foreign_case_is_refused(
     web_client_factory: Any,
     seeded_users: dict[str, UUID],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """K-07 (D-RD-3-27): a posted closed or foreign case → 409; a stale brief → the picker."""
     client, app = await web_client_factory("owner")
@@ -3248,7 +3195,7 @@ async def test_k07_a_closed_or_foreign_case_is_refused(
     live = await _open_case(engine, owner, "Capital calls")
     closed = await _open_case(engine, owner, "Shut case")
     await _close_case(engine, owner, closed.id)
-    other_tenant, other_user = await _other_tenant(fresh_superuser_engine, engine)
+    other_tenant, other_user = await _other_tenant(superuser_engine, engine)
     async with tenant_context(engine, other_tenant, user_id=other_user) as session:
         foreign = await CaseRepository(session).create(
             title="Foreign case", opened_by=other_user, opened_actor="pm", now=_now()
@@ -3404,7 +3351,7 @@ async def test_k11_what_was_kept_outlives_the_reading(
     page = (await client.get(f"/api/cases/{case.id}", follow_redirects=False)).text
     kept = cs_block(cs_block(page, "block", data_pf_cs_name="threads"), "kept")
     assert _KEEP_QUOTE in cs_text(kept, "reading-quote")
-    assert _plain_text(kept, "reading-cite") == cite
+    assert cs_inline_text(kept, "reading-cite") == cite
     figures = cs_block(page, "block", data_pf_cs_name="figures")
     row = cs_block(figures, "figure", id=f"cs-figure-{figure.id}")
     assert cs_text(row, "figure-reading") == "R-0001"
@@ -3413,10 +3360,10 @@ async def test_k11_what_was_kept_outlives_the_reading(
     view = (await client.get(f"/api/cases/{case.id}/record/{decision}/file")).text
     frozen = cs_block(view, "frozen-kept", data_pf_cs_kind="reading_excerpt")
     assert _KEEP_QUOTE in cs_text(frozen, "reading-quote")
-    assert _plain_text(frozen, "reading-cite") == cite
+    assert cs_inline_text(frozen, "reading-cite") == cite
     frozen_figure = cs_block(view, "frozen-figure")
     assert "41236000 EUR" in cs_text(frozen_figure)
-    assert _plain_text(frozen_figure, "frozen-figure-reading") == "R-0001, p. 7"
+    assert cs_inline_text(frozen_figure, "frozen-figure-reading") == "R-0001, p. 7"
 
     assert (await client.get("/assistants/readings/1")).status_code == 200
     tombstone = (await client.get("/api/reading-desk/readings/1")).text
@@ -3515,14 +3462,14 @@ async def test_k13_untrusted_text_stays_inert_through_keep(
 async def test_k14_keep_uses_nothing_but_the_kind_and_the_index(
     web_client_factory: Any,
     seeded_users: dict[str, UUID],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """K-14 (D-RD-3-27): an item the reading does not hold → 400; the form's extras are unused."""
     client, app = await web_client_factory("owner")
     engine = app.state.engine
     owner = seeded_users["owner"]
     reading = await _keep_reading(engine, owner)
-    await _other_tenant_reading(fresh_superuser_engine, engine, count=3)
+    await _other_tenant_reading(superuser_engine, engine, count=3)
     case = await _open_case(engine, owner, "Capital calls")
     token = await _section_token(client)
     await _set_brief(client, app, token, case.id)

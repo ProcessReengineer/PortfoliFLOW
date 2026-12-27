@@ -246,10 +246,6 @@ async def test_w4_start_bot_gets_the_privileged_url(
 # (test_get_root_with_session_redirects_to_front_office)
 # ---------------------------------------------------------------------------
 
-_TRUNCATE = text(
-    "TRUNCATE TABLE login_audit, sessions, audit_log, data_store_entries, users, tenants "
-    "RESTART IDENTITY CASCADE"
-)
 _EMAIL = "platform-login@example.com"
 _PASSWORD = "correct-horse-battery-staple"
 
@@ -261,7 +257,6 @@ async def platform_app_client(
 ) -> AsyncGenerator[tuple[AsyncClient, object], None]:
     """An app whose privileged engine is the platform role; superuser URL empty."""
     async with superuser_engine.begin() as conn:
-        await conn.execute(_TRUNCATE)
         await conn.execute(
             text(
                 "INSERT INTO tenants (id, name, subdomain) "
@@ -290,15 +285,11 @@ async def platform_app_client(
         tick_scheduler_enabled=False,
     )
     app = create_app(settings)
-    try:
-        async with (
-            AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client,
-            app.router.lifespan_context(app),
-        ):
-            yield client, app
-    finally:
-        async with superuser_engine.begin() as conn:
-            await conn.execute(_TRUNCATE)
+    async with (
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client,
+        app.router.lifespan_context(app),
+    ):
+        yield client, app
 
 
 async def test_w5_lifespan_runs_on_the_platform_role(

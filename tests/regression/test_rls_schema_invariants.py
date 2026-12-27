@@ -20,30 +20,17 @@ The companion guard ``test_portfoliflow_app_role_does_not_bypass_rls``
 asserts that the application role cannot accidentally short-circuit
 RLS via ``BYPASSRLS`` or ``SUPERUSER``.
 
-These tests run against the live compose Postgres. If the DB is
-unreachable, they skip rather than fail (so contributors without
-Podman can still run the rest of the suite).
+These tests read the schema of the test database. With no database
+configured they skip, so contributors without Podman can still run the
+rest of the suite.
 """
 
 from __future__ import annotations
 
-import os
-from collections.abc import AsyncGenerator
-from pathlib import Path
-
 import pytest
-import pytest_asyncio
-from dotenv import load_dotenv
-from sqlalchemy import NullPool, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
-from tests._run_lock import RunLockRefused, redacted_url
-
-# .env may not yet be loaded in this collection path — load it
-# explicitly here so DATABASE_URL_SUPERUSER is visible.
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 
 # Tables created by tooling that are NOT subject to RLS by design.
 # Alembic's bookkeeping has no tenant axis at all; ``countries`` is a
@@ -59,38 +46,11 @@ _NON_RLS_TABLES: frozenset[str] = frozenset({"alembic_version", "countries", "an
 NON_DOMAIN_TABLES: frozenset[str] = _NON_RLS_TABLES
 
 
-@pytest_asyncio.fixture
-async def superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    if not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL_SUPERUSER not set; cannot run RLS schema guards.",
-            allow_module_level=False,
-        )
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        async with engine.connect() as conn:
-            await conn.execute(text("SELECT 1"))
-    except RunLockRefused:
-        # Another run holds the test database: an error, never a skip.
-        await engine.dispose()
-        raise
-    except Exception as exc:  # noqa: BLE001
-        await engine.dispose()
-        pytest.skip(
-            f"Cannot reach Postgres at {redacted_url(DATABASE_URL_SUPERUSER)!r}: {exc}.",
-            allow_module_level=False,
-        )
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
 async def test_every_domain_table_has_rls_enabled(
-    superuser_engine: AsyncEngine,
+    bare_superuser_engine: AsyncEngine,
 ) -> None:
     """ADR-0035 §2: ENABLE + FORCE ROW LEVEL SECURITY on every domain table."""
-    async with superuser_engine.connect() as conn:
+    async with bare_superuser_engine.connect() as conn:
         result = await conn.execute(
             text(
                 """
@@ -124,10 +84,10 @@ async def test_every_domain_table_has_rls_enabled(
 
 
 async def test_every_domain_table_has_at_least_one_policy(
-    superuser_engine: AsyncEngine,
+    bare_superuser_engine: AsyncEngine,
 ) -> None:
     """ADR-0035 §2: a forgotten policy would silently block all access."""
-    async with superuser_engine.connect() as conn:
+    async with bare_superuser_engine.connect() as conn:
         tables_result = await conn.execute(
             text(
                 """
@@ -164,10 +124,10 @@ async def test_every_domain_table_has_at_least_one_policy(
 
 
 async def test_portfoliflow_app_role_does_not_bypass_rls(
-    superuser_engine: AsyncEngine,
+    bare_superuser_engine: AsyncEngine,
 ) -> None:
     """ADR-0035: the application role must NOT bypass RLS or be superuser."""
-    async with superuser_engine.connect() as conn:
+    async with bare_superuser_engine.connect() as conn:
         result = await conn.execute(
             text(
                 """
@@ -195,7 +155,9 @@ async def test_portfoliflow_app_role_does_not_bypass_rls(
 
 
 @pytest.mark.parametrize("table", ["sessions", "login_audit"])
-async def test_phase_2b_auth_tables_have_rls(superuser_engine: AsyncEngine, table: str) -> None:
+async def test_phase_2b_auth_tables_have_rls(
+    bare_superuser_engine: AsyncEngine, table: str
+) -> None:
     """Sub-stream 2b: ``sessions`` and ``login_audit`` are RLS-policed.
 
     Both tables are created by migration b003. The standard
@@ -204,7 +166,7 @@ async def test_phase_2b_auth_tables_have_rls(superuser_engine: AsyncEngine, tabl
     inserts but the relrowsecurity / relforcerowsecurity flags are
     still ``true`` and the table has at least one policy attached.
     """
-    async with superuser_engine.connect() as conn:
+    async with bare_superuser_engine.connect() as conn:
         flags_row = await conn.execute(
             text(
                 """
@@ -238,7 +200,7 @@ async def test_phase_2b_auth_tables_have_rls(superuser_engine: AsyncEngine, tabl
 
 @pytest.mark.parametrize("table", ["data_uploads", "data_upload_sheets"])
 async def test_phase_2d_data_upload_tables_have_rls(
-    superuser_engine: AsyncEngine, table: str
+    bare_superuser_engine: AsyncEngine, table: str
 ) -> None:
     """Sub-stream 2d: ``data_uploads`` / ``data_upload_sheets`` are RLS-policed.
 
@@ -248,7 +210,7 @@ async def test_phase_2d_data_upload_tables_have_rls(
     count is therefore ≥ 2 for ``data_uploads`` and ≥ 1 for
     ``data_upload_sheets``.
     """
-    async with superuser_engine.connect() as conn:
+    async with bare_superuser_engine.connect() as conn:
         flags_row = await conn.execute(
             text(
                 """
@@ -289,7 +251,7 @@ async def test_phase_2d_data_upload_tables_have_rls(
         "saa_correlations",
     ],
 )
-async def test_phase_3b_saa_tables_have_rls(superuser_engine: AsyncEngine, table: str) -> None:
+async def test_phase_3b_saa_tables_have_rls(bare_superuser_engine: AsyncEngine, table: str) -> None:
     """Sub-stream 3b: the four SAA tables are RLS-policed.
 
     All four tables are created by migration b005 (per ADR-0042 §1)
@@ -298,7 +260,7 @@ async def test_phase_3b_saa_tables_have_rls(superuser_engine: AsyncEngine, table
     audit trigger is verified separately by service tests; here we
     focus on the row-locality invariant ADR-0035 §2 mandates.
     """
-    async with superuser_engine.connect() as conn:
+    async with bare_superuser_engine.connect() as conn:
         flags_row = await conn.execute(
             text(
                 """
@@ -342,7 +304,7 @@ async def test_phase_3b_saa_tables_have_rls(superuser_engine: AsyncEngine, table
     ],
 )
 async def test_phase_5a_sector_country_tables_have_rls(
-    superuser_engine: AsyncEngine, table: str
+    bare_superuser_engine: AsyncEngine, table: str
 ) -> None:
     """Sub-stream 5a + Phase-6 region-model tables are RLS-policed.
 
@@ -351,7 +313,7 @@ async def test_phase_5a_sector_country_tables_have_rls(
     three Phase-5a and three Phase-6 tenant-scoped tables apply the
     standard ``apply_tenant_rls`` helper.
     """
-    async with superuser_engine.connect() as conn:
+    async with bare_superuser_engine.connect() as conn:
         flags_row = await conn.execute(
             text(
                 """
@@ -384,7 +346,7 @@ async def test_phase_5a_sector_country_tables_have_rls(
 
 
 async def test_countries_table_is_globally_readable_no_rls(
-    superuser_engine: AsyncEngine,
+    bare_superuser_engine: AsyncEngine,
 ) -> None:
     """ADR-0045 §2: ``countries`` is a global lookup table without RLS.
 
@@ -393,7 +355,7 @@ async def test_countries_table_is_globally_readable_no_rls(
     get filtered to nothing because the rows carry no ``tenant_id``).
     No tenant_isolation policy may be attached.
     """
-    async with superuser_engine.connect() as conn:
+    async with bare_superuser_engine.connect() as conn:
         flags_row = await conn.execute(
             text(
                 """
@@ -444,7 +406,7 @@ async def test_countries_table_is_globally_readable_no_rls(
     ],
 )
 async def test_phase_7_anlagegrenzen_tables_have_rls(
-    superuser_engine: AsyncEngine, table: str
+    bare_superuser_engine: AsyncEngine, table: str
 ) -> None:
     """Phase-7 Anlagegrenzen tenant-scoped tables are RLS-policed (b010).
 
@@ -453,7 +415,7 @@ async def test_phase_7_anlagegrenzen_tables_have_rls(
     is denormalised from ``limit_sets.tenant_id`` for row-local RLS
     evaluation.
     """
-    async with superuser_engine.connect() as conn:
+    async with bare_superuser_engine.connect() as conn:
         flags_row = await conn.execute(
             text(
                 """
@@ -486,7 +448,7 @@ async def test_phase_7_anlagegrenzen_tables_have_rls(
 
 
 async def test_anlv_categories_table_is_globally_readable_no_rls(
-    superuser_engine: AsyncEngine,
+    bare_superuser_engine: AsyncEngine,
 ) -> None:
     """ADR-0057 §Schema: ``anlv_categories`` is a global lookup table.
 
@@ -495,7 +457,7 @@ async def test_anlv_categories_table_is_globally_readable_no_rls(
     the application role would get filtered to empty) and no policy
     may be attached.
     """
-    async with superuser_engine.connect() as conn:
+    async with bare_superuser_engine.connect() as conn:
         flags_row = await conn.execute(
             text(
                 """
@@ -542,7 +504,7 @@ async def test_anlv_categories_table_is_globally_readable_no_rls(
     ],
 )
 async def test_adr_0079_liquid_archetype_tables_have_rls(
-    superuser_engine: AsyncEngine, table: str
+    bare_superuser_engine: AsyncEngine, table: str
 ) -> None:
     """ADR-0079 §2: the three liquid-archetype tables are RLS-policed.
 
@@ -552,7 +514,7 @@ async def test_adr_0079_liquid_archetype_tables_have_rls(
     ``tenant_id`` from ``investments`` for row-local RLS evaluation
     per ADR-0035 §3.
     """
-    async with superuser_engine.connect() as conn:
+    async with bare_superuser_engine.connect() as conn:
         flags_row = await conn.execute(
             text(
                 """
@@ -605,7 +567,7 @@ async def test_adr_0079_liquid_archetype_tables_have_rls(
     ],
 )
 async def test_adr_0080_composition_weights_have_historised_unique_key(
-    superuser_engine: AsyncEngine, table: str, new_uq: str, old_uq: str
+    bare_superuser_engine: AsyncEngine, table: str, new_uq: str, old_uq: str
 ) -> None:
     """ADR-0080 §1: the three-column natural key replaced the old one.
 
@@ -615,7 +577,7 @@ async def test_adr_0080_composition_weights_have_historised_unique_key(
     ``basis`` column must also be NOT NULL (no NULL-as-reported
     fallback — every weight row states its provenance).
     """
-    async with superuser_engine.connect() as conn:
+    async with bare_superuser_engine.connect() as conn:
         constraints_row = await conn.execute(
             text(
                 """
@@ -665,7 +627,7 @@ async def test_adr_0080_composition_weights_have_historised_unique_key(
     ],
 )
 async def test_adr_0097_position_model_tables_have_rls(
-    superuser_engine: AsyncEngine, table: str
+    bare_superuser_engine: AsyncEngine, table: str
 ) -> None:
     """ADR-0097 §2/§3: the two position-model tables are RLS-policed (b024).
 
@@ -674,7 +636,7 @@ async def test_adr_0097_position_model_tables_have_rls(
     and at least one policy. They denormalise ``tenant_id`` from
     ``investments`` for row-local RLS evaluation per ADR-0035 §3.
     """
-    async with superuser_engine.connect() as conn:
+    async with bare_superuser_engine.connect() as conn:
         flags_row = await conn.execute(
             text(
                 """
@@ -715,7 +677,7 @@ async def test_adr_0097_position_model_tables_have_rls(
     ],
 )
 async def test_phase_4a_investment_tables_have_rls(
-    superuser_engine: AsyncEngine, table: str
+    bare_superuser_engine: AsyncEngine, table: str
 ) -> None:
     """Sub-stream 4a: the three Investment-domain tables are RLS-policed.
 
@@ -726,7 +688,7 @@ async def test_phase_4a_investment_tables_have_rls(
     in ``tests/repositories/test_investment_audit_and_isolation.py``;
     here we focus on the row-locality invariant ADR-0035 §2 mandates.
     """
-    async with superuser_engine.connect() as conn:
+    async with bare_superuser_engine.connect() as conn:
         flags_row = await conn.execute(
             text(
                 """

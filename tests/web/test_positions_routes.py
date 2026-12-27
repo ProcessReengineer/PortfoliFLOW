@@ -25,8 +25,6 @@ constraints, and the partial unique index evaluate exactly as in production.
 
 from __future__ import annotations
 
-import os
-import pathlib
 import re
 from collections.abc import AsyncGenerator
 from datetime import date
@@ -35,7 +33,6 @@ from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
@@ -51,62 +48,17 @@ from core.repositories.instrument_price_repository import (
 from core.repositories.investment_nav_repository import InvestmentNavRepository
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.password_hashing import hash_password
+from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 from web.main import create_app
 from web.settings import WebSettings
 
-load_dotenv(pathlib.Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 
 OTHER_TENANT_ID = UUID("22222222-2222-2222-2222-222222222222")
-
-
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; "
-            "skipping live-DB positions-route tests.",
-            allow_module_level=False,
-        )
 
 
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
-
-
-@pytest_asyncio.fixture
-async def superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    _require_db()
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def reset_schema(
-    superuser_engine: AsyncEngine,
-) -> AsyncGenerator[None, None]:
-    truncate_sql = text(
-        "TRUNCATE TABLE position_transactions, instrument_prices, "
-        "investment_region_weights, region_country_memberships, regions, "
-        "investment_country_weights, "
-        "investment_sector_weights, sectors, "
-        "investment_cashflows, investment_navs, investments, "
-        "asset_classes, "
-        "login_audit, sessions, audit_log, users, tenants "
-        "RESTART IDENTITY CASCADE"
-    )
-    async with superuser_engine.begin() as conn:
-        await conn.execute(truncate_sql)
-    try:
-        yield
-    finally:
-        async with superuser_engine.begin() as conn:
-            await conn.execute(truncate_sql)
 
 
 @pytest_asyncio.fixture

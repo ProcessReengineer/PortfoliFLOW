@@ -25,20 +25,17 @@ from __future__ import annotations
 import copy
 import html
 import json
-import os
 import re
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import Sequence
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from pathlib import Path
 from urllib.parse import quote, unquote
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
@@ -58,25 +55,11 @@ from core.tenant_constants import SENTINEL_TENANT_ID
 from services.auth.session import hash_session_token
 from services.password_hashing import hash_password
 from services.web_research.allowlist import _KNOWN_TAGS
+from tests._db_fixtures import DATABASE_URL
 from tests.web.conftest import wd, wd_attr, wd_block, wd_blocks, wd_count, wd_text
-from web.main import create_app
-from web.settings import WebSettings
 
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 
 _OTHER_TENANT_ID = UUID("11111111-1111-1111-1111-111111111111")
-
-
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; "
-            "skipping live-DB Watch Desk tests.",
-            allow_module_level=False,
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -85,57 +68,15 @@ def _require_db() -> None:
 
 
 @pytest_asyncio.fixture
-async def fresh_superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    _require_db()
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-_TRUNCATE = text(
-    "TRUNCATE TABLE case_attachments, case_entries, cases, "
-    "irene_finding, irene_schedule, irene_watch_state, "
-    "limits, limit_sets, login_audit, sessions, audit_log, "
-    "data_store_entries, users, tenants RESTART IDENTITY CASCADE"
-)
-
-
-@pytest_asyncio.fixture
-async def app_engine() -> AsyncGenerator[AsyncEngine, None]:
-    """App-role engine for seeding/reading cases under RLS (C4 open-case)."""
-    _require_db()
-    engine = create_async_engine(DATABASE_URL, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def reset_schema(
-    fresh_superuser_engine: AsyncEngine,
-) -> AsyncGenerator[None, None]:
-    async with fresh_superuser_engine.begin() as conn:
-        await conn.execute(_TRUNCATE)
-    try:
-        yield
-    finally:
-        async with fresh_superuser_engine.begin() as conn:
-            await conn.execute(_TRUNCATE)
-
-
-@pytest_asyncio.fixture
 async def seeded_user(
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     reset_schema: None,
 ) -> tuple[UUID, str, str]:
     """Seed the primary tenant + owner user, and a second isolated tenant."""
     plaintext = "correct-horse-battery-staple"
     user_id = uuid4()
     email = "dc-owner@example.com"
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO tenants (id, name, subdomain) VALUES (:id, :name, 'minathena-capital')"
@@ -163,28 +104,6 @@ async def seeded_user(
             },
         )
     return user_id, email, plaintext
-
-
-@pytest_asyncio.fixture
-async def web_client(
-    seeded_user: tuple[UUID, str, str],
-) -> AsyncGenerator[AsyncClient, None]:
-    settings = WebSettings(
-        web_host="127.0.0.1",
-        web_port=8000,
-        session_cookie_name="portfoliflow_session",
-        csrf_cookie_name="portfoliflow_csrf_pre_session",
-        database_url=DATABASE_URL,
-        database_url_superuser=DATABASE_URL_SUPERUSER,
-        session_cookie_secure=False,
-    )
-    app = create_app(settings)
-    transport = ASGITransport(app=app)
-    async with (
-        AsyncClient(transport=transport, base_url="http://testserver") as client,
-        app.router.lifespan_context(app),
-    ):
-        yield client
 
 
 # ---------------------------------------------------------------------------
@@ -442,7 +361,7 @@ async def test_tiles_never_ran_state_has_no_dot_and_no_count(
 async def test_tiles_last_beat_counts_all_findings_since_beat(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The Findings title counts the open findings; the clock reads the check."""
     _id, email, password = seeded_user
@@ -451,7 +370,7 @@ async def test_tiles_last_beat_counts_all_findings_since_beat(
 
     # Predates the beat — must NOT be counted.
     await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:before_beat",
         payload=_card_payload(trigger="Older", finding="Before the beat.", basis="Old."),
         urgency=5,
@@ -460,7 +379,7 @@ async def test_tiles_last_beat_counts_all_findings_since_beat(
     )
     # Since the beat, still open — counted, and in the feed.
     await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:after_open",
         payload=_card_payload(trigger="Newer", finding="After the beat.", basis="New."),
         urgency=8,
@@ -470,7 +389,7 @@ async def test_tiles_last_beat_counts_all_findings_since_beat(
     # Since the beat but already resolved — counted by the tile (the beat
     # did surface it), absent from the open feed.
     await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:after_resolved",
         payload=_card_payload(trigger="Handled", finding="After the beat.", basis="New."),
         urgency=6,
@@ -480,7 +399,7 @@ async def test_tiles_last_beat_counts_all_findings_since_beat(
     )
 
     await _seed_schedule(
-        fresh_superuser_engine,
+        superuser_engine,
         next_due_at=now + timedelta(days=1),
         last_beat_at=beat_at,
     )
@@ -503,7 +422,7 @@ async def test_tiles_last_beat_counts_all_findings_since_beat(
 async def test_tiles_next_beat_reflects_schedule(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The clock's next-check span mirrors next_due_at / cadence / enabled."""
     _id, email, password = seeded_user
@@ -512,7 +431,7 @@ async def test_tiles_next_beat_reflects_schedule(
     # request-analysis test below pins.
     due = datetime.now(timezone.utc) + timedelta(days=2)
     await _seed_schedule(
-        fresh_superuser_engine,
+        superuser_engine,
         next_due_at=due,
         enabled=True,
         timezone_name="Europe/Berlin",
@@ -532,7 +451,7 @@ async def test_tiles_next_beat_reflects_schedule(
 async def test_tiles_next_beat_reads_due_now_when_already_due(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """A schedule that is already due says so, rather than stamping the past.
 
@@ -543,7 +462,7 @@ async def test_tiles_next_beat_reads_due_now_when_already_due(
     """
     _id, email, password = seeded_user
     await _seed_schedule(
-        fresh_superuser_engine,
+        superuser_engine,
         next_due_at=datetime.now(timezone.utc) - timedelta(hours=3),
         enabled=True,
         timezone_name="Europe/Berlin",
@@ -749,13 +668,13 @@ async def test_monitor_renders_live_coverage_rows_with_gauges(
 async def test_monitor_moves_the_mark_and_tags_a_muted_subject(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """A saved overlay is visible in the monitor immediately (ADR-0116 §6)."""
     user_id, email, password = seeded_user
     await _seed_valued_universe(user_id)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     saved = await web_client.post(
         "/api/watch-desk/watchpoints/overlay",
@@ -802,7 +721,7 @@ async def test_monitor_disables_the_mute_toggle_at_breach(
 async def test_a_locked_mute_survives_a_save_of_the_other_fields(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Locked means unchangeable here, never quietly reset.
 
@@ -813,7 +732,7 @@ async def test_a_locked_mute_survives_a_save_of_the_other_fields(
     user_id, email, password = seeded_user
     await _seed_valued_universe(user_id, equities_max_pct=Decimal("20.0"))
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     # Mute it first — legal, because the toggle only locks at BREACH and the
     # seeded ceiling makes it one; the beat, not this endpoint, is the
@@ -835,7 +754,7 @@ async def test_a_locked_mute_survives_a_save_of_the_other_fields(
         headers={"X-CSRF-Token": csrf},
     )
 
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         row = (
             await conn.execute(
                 text(
@@ -868,12 +787,12 @@ async def test_monitor_leaves_the_mute_toggle_free_below_breach(
 async def test_monitor_reports_the_effective_set_label(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """A family with an effective set names it; one without says so."""
     user_id, email, password = seeded_user
     await _seed_limit_set(
-        fresh_superuser_engine,
+        superuser_engine,
         tenant_id=SENTINEL_TENANT_ID,
         created_by=user_id,
         family="saa",
@@ -896,13 +815,13 @@ async def test_monitor_reports_the_effective_set_label(
 async def test_briefing_feed_order_and_no_raw_badge(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     _id, email, password = seeded_user
     now = datetime.now(timezone.utc)
     # Two critical (same urgency, different recency) + one informational.
     await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:critical_old",
         payload=_card_payload(
             trigger="Old breach", finding="Older critical.", basis="Coverage over ceiling."
@@ -912,7 +831,7 @@ async def test_briefing_feed_order_and_no_raw_badge(
         created_at=now - timedelta(hours=2),
     )
     await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:critical_new",
         payload=_card_payload(
             trigger="New breach", finding="Newer critical.", basis="Coverage over ceiling."
@@ -922,7 +841,7 @@ async def test_briefing_feed_order_and_no_raw_badge(
         created_at=now - timedelta(hours=1),
     )
     await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="anlv:info",
         payload=_card_payload(
             trigger="Quiet note", finding="Informational only.", basis="Small move."
@@ -961,7 +880,7 @@ async def test_briefing_feed_order_and_no_raw_badge(
 async def test_possible_moves_is_prose_and_absent_on_informational_card(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """A carried ``options`` payload renders as one prose paragraph (DC3).
 
@@ -972,7 +891,7 @@ async def test_possible_moves_is_prose_and_absent_on_informational_card(
     _id, email, password = seeded_user
     now = datetime.now(timezone.utc)
     await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:with_moves",
         payload=_card_payload(
             trigger="Ceiling breach",
@@ -989,7 +908,7 @@ async def test_possible_moves_is_prose_and_absent_on_informational_card(
     )
     # Informational: the beat dropped options upstream, so none are stored.
     await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="anlv:no_moves",
         payload=_card_payload(
             trigger="Quiet note", finding="Informational only.", basis="Small move."
@@ -1037,7 +956,7 @@ async def test_possible_moves_is_prose_and_absent_on_informational_card(
 async def test_option_less_higher_band_card_renders_footer_case_affordance(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     band: str,
     urgency: int,
 ) -> None:
@@ -1049,7 +968,7 @@ async def test_option_less_higher_band_card_renders_footer_case_affordance(
     """
     _id, email, password = seeded_user
     fid = await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key=f"saa:no_options_{band}",
         payload=_card_payload(
             trigger="Equities over the SAA ceiling",
@@ -1083,7 +1002,7 @@ async def test_option_less_higher_band_card_renders_footer_case_affordance(
 async def test_card_with_options_keeps_the_affordance_inside_the_moves_block(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """With options present the placement is unchanged — and not duplicated.
 
@@ -1093,7 +1012,7 @@ async def test_card_with_options_keeps_the_affordance_inside_the_moves_block(
     """
     _id, email, password = seeded_user
     await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:with_options",
         payload=_card_payload(
             trigger="Equities over the SAA ceiling",
@@ -1121,7 +1040,7 @@ async def test_card_with_options_keeps_the_affordance_inside_the_moves_block(
 async def test_informational_card_renders_no_case_affordance(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     options: list[str] | None,
 ) -> None:
     """Informational stays acknowledged-only (ADR-0107 D1, ADR-0120 §1).
@@ -1131,7 +1050,7 @@ async def test_informational_card_renders_no_case_affordance(
     """
     _id, email, password = seeded_user
     await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="anlv:quiet",
         payload=_card_payload(
             trigger="Quiet note",
@@ -1162,20 +1081,20 @@ async def test_informational_card_renders_no_case_affordance(
 async def test_resolution_writes_audit_and_removes_card(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     resolution: str,
 ) -> None:
     user_id, email, password = seeded_user
     payload = _card_payload(trigger="Breach", finding="Over ceiling.", basis="102% of a 100% cap.")
     fid = await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:resolve_me",
         payload=payload,
         urgency=8,
         band="critical",
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         f"/api/watch-desk/findings/{fid}/resolve",
@@ -1189,7 +1108,7 @@ async def test_resolution_writes_audit_and_removes_card(
 
     # The three resolution columns are written; the audit fields are correct
     # and the immutable history fields are untouched.
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         row = (
             await conn.execute(
                 text(
@@ -1212,18 +1131,18 @@ async def test_resolution_writes_audit_and_removes_card(
 async def test_resolved_finding_appears_in_journal(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     _id, email, password = seeded_user
     fid = await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:journal_me",
         payload=_card_payload(trigger="Breach", finding="Over ceiling.", basis="102% of cap."),
         urgency=8,
         band="critical",
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     await web_client.post(
         f"/api/watch-desk/findings/{fid}/resolve",
         data={"resolution": "acted"},
@@ -1239,18 +1158,18 @@ async def test_resolved_finding_appears_in_journal(
 async def test_invalid_resolution_returns_422_not_500(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     _id, email, password = seeded_user
     fid = await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:bad_res",
         payload=_card_payload(trigger="x", finding="y", basis="z"),
         urgency=8,
         band="critical",
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     response = await web_client.post(
         f"/api/watch-desk/findings/{fid}/resolve",
         data={"resolution": "totally-bogus"},
@@ -1259,7 +1178,7 @@ async def test_invalid_resolution_returns_422_not_500(
     assert response.status_code == 422
     assert wd("error") in response.text
     # The row is untouched — still open.
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         row = (
             await conn.execute(
                 text("SELECT resolution FROM irene_finding WHERE id = :id"),
@@ -1278,13 +1197,13 @@ async def test_invalid_resolution_returns_422_not_500(
 async def test_request_analysis_enqueues_without_inline_synthesis(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     _id, email, password = seeded_user
     future = datetime.now(timezone.utc) + timedelta(days=3)
-    await _seed_schedule(fresh_superuser_engine, next_due_at=future)
+    await _seed_schedule(superuser_engine, next_due_at=future)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     before = datetime.now(timezone.utc)
     response = await web_client.post(
@@ -1296,7 +1215,7 @@ async def test_request_analysis_enqueues_without_inline_synthesis(
     # The copy names the scheduler tick, not the next cadence occurrence.
     assert "Queued — the check runs on the next tick" in response.text
 
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         row = (
             await conn.execute(
                 text("SELECT next_due_at, last_beat_at FROM irene_schedule WHERE user_id IS NULL")
@@ -1316,7 +1235,7 @@ async def test_request_analysis_enqueues_without_inline_synthesis(
 async def test_request_analysis_refreshes_the_next_beat_tile(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The enqueue answers in the clock, not only in the result note.
 
@@ -1326,9 +1245,9 @@ async def test_request_analysis_refreshes_the_next_beat_tile(
     """
     _id, email, password = seeded_user
     future = datetime.now(timezone.utc) + timedelta(days=3)
-    await _seed_schedule(fresh_superuser_engine, next_due_at=future)
+    await _seed_schedule(superuser_engine, next_due_at=future)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     # The pre-enqueue briefing stamps a future time, not "due now".
     briefing = await web_client.get("/api/watch-desk/briefing")
@@ -1349,7 +1268,7 @@ async def test_request_analysis_refreshes_the_next_beat_tile(
     assert wd_attr(next_check, "hx-swap-oob") == "true"
     assert wd_text(next_check) == "next due now · daily"
 
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         row = (
             await conn.execute(text("SELECT next_due_at FROM irene_schedule WHERE user_id IS NULL"))
         ).first()
@@ -1360,12 +1279,12 @@ async def test_request_analysis_refreshes_the_next_beat_tile(
 async def test_request_analysis_without_schedule_sends_no_tile_fragment(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Nothing was enqueued, so nothing is swapped — only the operator hint."""
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         "/api/watch-desk/request-analysis",
@@ -1380,7 +1299,7 @@ async def test_request_analysis_without_schedule_sends_no_tile_fragment(
 async def test_check_now_is_offered_in_the_head_without_a_schedule(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """D-A6-27: the head's primary renders unconditionally; the POST says why.
 
@@ -1396,7 +1315,7 @@ async def test_check_now_is_offered_in_the_head_without_a_schedule(
     assert wd("check-now") in page.text
     assert "Check now" in wd_text(page.text, "check-now")
 
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     response = await web_client.post(
         "/api/watch-desk/request-analysis",
         headers={"X-CSRF-Token": csrf},
@@ -1408,11 +1327,11 @@ async def test_check_now_is_offered_in_the_head_without_a_schedule(
 async def test_request_analysis_button_shown_with_schedule(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     _id, email, password = seeded_user
     await _seed_schedule(
-        fresh_superuser_engine,
+        superuser_engine,
         next_due_at=datetime.now(timezone.utc) + timedelta(days=1),
     )
     await _login(web_client, email, password)
@@ -1437,7 +1356,7 @@ def _poll_url(since: datetime) -> str:
 async def test_poll_returns_the_refreshed_briefing_when_the_beat_landed(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The done condition: 286 (stop polling) carrying the whole Briefing.
 
@@ -1450,7 +1369,7 @@ async def test_poll_returns_the_refreshed_briefing_when_the_beat_landed(
     now = datetime.now(timezone.utc)
     since = now - timedelta(seconds=30)
     await _seed_schedule(
-        fresh_superuser_engine,
+        superuser_engine,
         next_due_at=now + timedelta(days=1),
         # A beat landed after the enqueue this poll is waiting on.
         last_beat_at=since + timedelta(seconds=5),
@@ -1480,12 +1399,12 @@ async def test_poll_returns_the_refreshed_briefing_when_the_beat_landed(
 async def test_poll_is_204_while_the_beat_is_still_pending(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """No beat yet: 204, which HTMX does not swap, so the page stands."""
     _id, email, password = seeded_user
     now = datetime.now(timezone.utc)
-    await _seed_schedule(fresh_superuser_engine, next_due_at=now)
+    await _seed_schedule(superuser_engine, next_due_at=now)
     await _login(web_client, email, password)
 
     response = await web_client.get(_poll_url(now - timedelta(seconds=30)))
@@ -1497,7 +1416,7 @@ async def test_poll_is_204_while_the_beat_is_still_pending(
 async def test_poll_is_204_when_the_last_beat_predates_the_enqueue(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The condition is "since the enqueue", not "ever".
 
@@ -1508,7 +1427,7 @@ async def test_poll_is_204_when_the_last_beat_predates_the_enqueue(
     now = datetime.now(timezone.utc)
     since = now - timedelta(seconds=30)
     await _seed_schedule(
-        fresh_superuser_engine,
+        superuser_engine,
         next_due_at=now,
         last_beat_at=since - timedelta(hours=6),
     )
@@ -1533,7 +1452,7 @@ async def test_poll_is_204_when_the_last_beat_predates_the_enqueue(
 async def test_poll_stops_on_an_unusable_since(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     query: str,
 ) -> None:
     """A hand-edited marker terminates the poll — it never 500s.
@@ -1544,7 +1463,7 @@ async def test_poll_stops_on_an_unusable_since(
     """
     _id, email, password = seeded_user
     await _seed_schedule(
-        fresh_superuser_engine,
+        superuser_engine,
         next_due_at=datetime.now(timezone.utc),
     )
     await _login(web_client, email, password)
@@ -1573,7 +1492,7 @@ async def test_poll_stops_without_a_schedule_row(
 async def test_poll_stops_past_the_server_side_horizon(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """A beat that never runs must not leave a tab polling for ever.
 
@@ -1582,7 +1501,7 @@ async def test_poll_stops_past_the_server_side_horizon(
     """
     _id, email, password = seeded_user
     now = datetime.now(timezone.utc)
-    await _seed_schedule(fresh_superuser_engine, next_due_at=now)
+    await _seed_schedule(superuser_engine, next_due_at=now)
     await _login(web_client, email, password)
 
     inside = await web_client.get(_poll_url(now - timedelta(minutes=9)))
@@ -1597,7 +1516,7 @@ async def test_poll_stops_past_the_server_side_horizon(
 async def test_poll_pending_branch_resolves_no_watchpoints(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The 204 branch is one schedule read — no resolution, no monitor.
@@ -1612,7 +1531,7 @@ async def test_poll_pending_branch_resolves_no_watchpoints(
     _id, email, password = seeded_user
     now = datetime.now(timezone.utc)
     since = now - timedelta(seconds=30)
-    await _seed_schedule(fresh_superuser_engine, next_due_at=now)
+    await _seed_schedule(superuser_engine, next_due_at=now)
     await _login(web_client, email, password)
 
     async def _boom(*args, **kwargs):  # type: ignore[no-untyped-def]
@@ -1626,7 +1545,7 @@ async def test_poll_pending_branch_resolves_no_watchpoints(
     # Control: the done branch *does* render, so it hits the patched
     # resolution. Without this the test above would pass on a route that
     # never resolves at all.
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text("UPDATE irene_schedule SET last_beat_at = :beat WHERE user_id IS NULL"),
             {"beat": since + timedelta(seconds=5)},
@@ -1638,7 +1557,7 @@ async def test_poll_pending_branch_resolves_no_watchpoints(
 async def test_request_analysis_starts_a_self_terminating_poller(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The confirmation is what starts the poll — nothing else on the page.
 
@@ -1650,11 +1569,11 @@ async def test_request_analysis_starts_a_self_terminating_poller(
     """
     _id, email, password = seeded_user
     await _seed_schedule(
-        fresh_superuser_engine,
+        superuser_engine,
         next_due_at=datetime.now(timezone.utc) + timedelta(days=3),
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     before = datetime.now(timezone.utc)
     response = await web_client.post(
@@ -1682,7 +1601,7 @@ async def test_request_analysis_starts_a_self_terminating_poller(
     assert pending.status_code == 204
 
     # And once a beat lands after that instant, the same URL answers 286.
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text("UPDATE irene_schedule SET last_beat_at = :beat WHERE user_id IS NULL"),
             {"beat": since + timedelta(seconds=5)},
@@ -1695,12 +1614,12 @@ async def test_request_analysis_starts_a_self_terminating_poller(
 async def test_request_analysis_without_schedule_starts_no_poller(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Nothing was enqueued, so there is nothing to wait for."""
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         "/api/watch-desk/request-analysis",
@@ -1714,12 +1633,12 @@ async def test_request_analysis_without_schedule_starts_no_poller(
 async def test_briefing_page_starts_no_poller_on_load(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Polling begins with an enqueue and with nothing else (ADR-0086)."""
     _id, email, password = seeded_user
     await _seed_schedule(
-        fresh_superuser_engine,
+        superuser_engine,
         next_due_at=datetime.now(timezone.utc) + timedelta(days=1),
     )
     await _login(web_client, email, password)
@@ -1738,11 +1657,11 @@ async def test_briefing_page_starts_no_poller_on_load(
 async def test_journal_lists_only_resolved_and_is_read_only(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     _id, email, password = seeded_user
     await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:still_open",
         payload=_card_payload(trigger="open", finding="f", basis="b"),
         urgency=8,
@@ -1750,7 +1669,7 @@ async def test_journal_lists_only_resolved_and_is_read_only(
         resolution="open",
     )
     await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:done",
         payload=_card_payload(trigger="done", finding="f", basis="b"),
         urgency=5,
@@ -1837,12 +1756,12 @@ async def test_calibration_renders_the_pinned_invariants_locked(
 async def test_calibration_no_longer_enumerates_subjects(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The per-subject tables retired — the monitor covers them now."""
     user_id, email, password = seeded_user
     await _seed_limit_set(
-        fresh_superuser_engine,
+        superuser_engine,
         tenant_id=SENTINEL_TENANT_ID,
         created_by=user_id,
         family="saa",
@@ -1912,12 +1831,12 @@ def _calibration_form(**overrides: str) -> dict[str, str]:
 async def test_calibration_save_round_trip_flips_the_provenance_markers(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """A changed WARN default and floor are stored; the rest stay NULL."""
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         "/api/watch-desk/calibration",
@@ -1929,7 +1848,7 @@ async def test_calibration_save_round_trip_flips_the_provenance_markers(
     assert response.status_code == 200
     assert "Calibration saved." in response.text
 
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         row = (
             await conn.execute(
                 text(
@@ -1957,7 +1876,7 @@ async def test_calibration_save_round_trip_flips_the_provenance_markers(
 async def test_calibration_save_rejects_a_pinned_invariant_inline(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Raising the upper band boundary past the breach floor is refused.
 
@@ -1966,7 +1885,7 @@ async def test_calibration_save_rejects_a_pinned_invariant_inline(
     """
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         "/api/watch-desk/calibration",
@@ -1980,7 +1899,7 @@ async def test_calibration_save_rejects_a_pinned_invariant_inline(
     # The attempted value is reflected back so it can be corrected in place.
     assert 'name="band_boundary_1"' in body and 'value="8"' in body
 
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         count = (await conn.execute(text("SELECT count(*) FROM floor_calibration"))).scalar_one()
     assert count == 0
 
@@ -1988,7 +1907,7 @@ async def test_calibration_save_rejects_a_pinned_invariant_inline(
 async def test_calibration_save_refuses_a_posted_pinned_key(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """``fund_closure`` has no input; posting it directly is still refused.
 
@@ -1998,7 +1917,7 @@ async def test_calibration_save_refuses_a_posted_pinned_key(
     """
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         "/api/watch-desk/calibration",
@@ -2008,7 +1927,7 @@ async def test_calibration_save_refuses_a_posted_pinned_key(
     assert response.status_code == 422
     assert "pinned level" in response.text
 
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         count = (await conn.execute(text("SELECT count(*) FROM floor_calibration"))).scalar_one()
     assert count == 0
 
@@ -2074,12 +1993,12 @@ async def test_calibration_renders_six_family_warn_fields_that_inherit(
 async def test_calibration_save_stores_a_family_warn_against_the_tenant_default(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """A family value equal to the posted WARN default is stored as NULL."""
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         "/api/watch-desk/calibration",
@@ -2090,7 +2009,7 @@ async def test_calibration_save_stores_a_family_warn_against_the_tenant_default(
     )
     assert response.status_code == 200
 
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         row = (
             await conn.execute(
                 text("SELECT warn_pct_saa, warn_pct_anlv, warn_pct_price FROM floor_calibration")
@@ -2111,12 +2030,12 @@ async def test_calibration_save_stores_a_family_warn_against_the_tenant_default(
 async def test_calibration_save_refuses_a_family_warn_out_of_bounds_inline(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The service's bounds message renders at the field it names."""
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         "/api/watch-desk/calibration",
@@ -2131,7 +2050,7 @@ async def test_calibration_save_refuses_a_family_warn_out_of_bounds_inline(
     assert "warn_pct['fx']" in fx_field
     assert "Nothing was saved." not in body
 
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         count = (await conn.execute(text("SELECT count(*) FROM floor_calibration"))).scalar_one()
     assert count == 0
 
@@ -2139,10 +2058,10 @@ async def test_calibration_save_refuses_a_family_warn_out_of_bounds_inline(
 async def test_a_member_neither_reads_nor_saves_advanced_tuning(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The editor is owner-only; the rest of the section stays readable (D-B-62)."""
-    email, password = await _seed_member(fresh_superuser_engine)
+    email, password = await _seed_member(superuser_engine)
     await _login(web_client, email, password)
 
     response = await web_client.get("/api/watch-desk/calibration")
@@ -2153,14 +2072,14 @@ async def test_a_member_neither_reads_nor_saves_advanced_tuning(
     assert 'id="dc-watchpoint-list"' in body
     assert 'id="dc-cadence-panel"' in body
 
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     saved = await web_client.post(
         "/api/watch-desk/calibration",
         data=_calibration_form(warn_default_pct="85"),
         headers={"X-CSRF-Token": csrf},
     )
     assert saved.status_code == 403
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         count = (await conn.execute(text("SELECT count(*) FROM floor_calibration"))).scalar_one()
     assert count == 0
 
@@ -2168,12 +2087,12 @@ async def test_a_member_neither_reads_nor_saves_advanced_tuning(
 async def test_the_inherited_warn_hints_name_the_family_value(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """A subject without its own WARN follows its family's, not the tenant's."""
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     saved = await web_client.post(
         "/api/watch-desk/calibration",
@@ -2201,12 +2120,12 @@ async def test_the_inherited_warn_hints_name_the_family_value(
 async def test_overlay_create_then_revise_writes_two_versions(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """First touch creates the identity; the next edit revises it (§1)."""
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     created = await web_client.post(
         "/api/watch-desk/watchpoints/overlay",
@@ -2231,7 +2150,7 @@ async def test_overlay_create_then_revise_writes_two_versions(
     )
     assert revised.status_code == 200
 
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         rows = (
             await conn.execute(
                 text(
@@ -2256,12 +2175,12 @@ async def test_overlay_create_then_revise_writes_two_versions(
 async def test_overlay_editor_offers_rss_mute_only(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """A press dimension is non-scalar, so it carries mute alone (§3)."""
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     editor = await web_client.get("/api/watch-desk/watchpoints/overlay?subject_key=rss%3Aequities")
     assert editor.status_code == 200
@@ -2276,7 +2195,7 @@ async def test_overlay_editor_offers_rss_mute_only(
     )
     assert saved.status_code == 200
 
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         row = (
             await conn.execute(
                 text(
@@ -2294,12 +2213,12 @@ async def test_overlay_editor_offers_rss_mute_only(
 async def test_overlay_rejects_a_scalar_field_on_an_rss_subject(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The repository refuses it, and the schema would refuse it under that."""
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         "/api/watch-desk/watchpoints/overlay",
@@ -2313,12 +2232,12 @@ async def test_overlay_rejects_a_scalar_field_on_an_rss_subject(
 async def test_overlay_rejects_a_family_that_carries_no_overlay(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Only the derived families take a sensitivity overlay."""
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         "/api/watch-desk/watchpoints/overlay",
@@ -2350,11 +2269,11 @@ async def test_overlay_save_requires_csrf(
 async def test_cadence_round_trip_recomputes_next_due_at(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         "/api/watch-desk/cadence",
@@ -2369,7 +2288,7 @@ async def test_cadence_round_trip_recomputes_next_due_at(
     assert response.status_code == 200
     assert "Cadence saved" in response.text
 
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         row = (
             await conn.execute(
                 text(
@@ -2394,16 +2313,16 @@ async def test_cadence_round_trip_recomputes_next_due_at(
 async def test_cadence_disable_persists(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     _id, email, password = seeded_user
     await _seed_schedule(
-        fresh_superuser_engine,
+        superuser_engine,
         next_due_at=datetime.now(timezone.utc) + timedelta(days=1),
         enabled=True,
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     # Omitting the ``enabled`` checkbox disables the tenant.
     response = await web_client.post(
         "/api/watch-desk/cadence",
@@ -2415,7 +2334,7 @@ async def test_cadence_disable_persists(
         headers={"X-CSRF-Token": csrf},
     )
     assert response.status_code == 200
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         enabled = (
             await conn.execute(text("SELECT enabled FROM irene_schedule WHERE user_id IS NULL"))
         ).scalar_one()
@@ -2426,11 +2345,11 @@ async def test_cadence_disable_persists(
 async def test_cadence_bad_timezone_returns_422(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     response = await web_client.post(
         "/api/watch-desk/cadence",
         data={
@@ -2444,7 +2363,7 @@ async def test_cadence_bad_timezone_returns_422(
     assert response.status_code == 422
     assert wd("cadence-error") in response.text
     # No row written on a rejected save.
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         count = (await conn.execute(text("SELECT COUNT(*) FROM irene_schedule"))).scalar_one()
     assert count == 0
 
@@ -2452,7 +2371,7 @@ async def test_cadence_bad_timezone_returns_422(
 async def test_cadence_sub_daily_persists_and_renders_its_label(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """A sub-daily cadence saves, schedules on its anchor grid, re-renders.
 
@@ -2464,7 +2383,7 @@ async def test_cadence_sub_daily_persists_and_renders_its_label(
     """
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         "/api/watch-desk/cadence",
@@ -2486,7 +2405,7 @@ async def test_cadence_sub_daily_persists_and_renders_its_label(
     # The re-render selects what was saved rather than falling back to daily.
     assert re.search(r'value="every_6h"\s+selected', response.text) is not None
 
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         row = (
             await conn.execute(
                 text(
@@ -2516,12 +2435,12 @@ async def test_cadence_sub_daily_persists_and_renders_its_label(
 async def test_briefing_is_tenant_isolated(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     _id, email, password = seeded_user
     # A finding for the active tenant and one for a different tenant.
     await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         tenant_id=SENTINEL_TENANT_ID,
         subject_key="saa:mine",
         payload=_card_payload(trigger="mine", finding="f", basis="b"),
@@ -2529,7 +2448,7 @@ async def test_briefing_is_tenant_isolated(
         band="critical",
     )
     await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         tenant_id=_OTHER_TENANT_ID,
         subject_key="saa:theirs",
         payload=_card_payload(trigger="theirs", finding="f", basis="b"),
@@ -2556,7 +2475,7 @@ async def test_briefing_is_tenant_isolated(
 async def test_tiles_disabled_schedule_still_offers_request_analysis(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """A disabled schedule is still a schedule — the clock says so, the action stays.
 
@@ -2568,7 +2487,7 @@ async def test_tiles_disabled_schedule_still_offers_request_analysis(
     # Future-dated so the span renders a stamp, not the "due now" state.
     due = datetime.now(timezone.utc) + timedelta(days=2)
     await _seed_schedule(
-        fresh_superuser_engine,
+        superuser_engine,
         next_due_at=due,
         enabled=False,
         timezone_name="Europe/Berlin",
@@ -2588,7 +2507,7 @@ async def test_tiles_disabled_schedule_still_offers_request_analysis(
 async def test_request_analysis_without_cadence_points_at_calibration(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """No schedule ⇒ the hint names Watch points, not the retired Watchlist."""
     _id, email, password = seeded_user
@@ -2598,7 +2517,7 @@ async def test_request_analysis_without_cadence_points_at_calibration(
     assert briefing.status_code == 200
     assert wd_text(briefing.text, "next-check") == "no cadence set"
 
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     response = await web_client.post(
         "/api/watch-desk/request-analysis",
         headers={"X-CSRF-Token": csrf},
@@ -2750,19 +2669,19 @@ async def _case_count(engine: AsyncEngine) -> int:
 async def test_watch_desk_resolve_rejects_opened_case(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """A posted ``opened_case`` is rejected — written only by open-case (C4)."""
     _id, email, password = seeded_user
     fid = await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:reject_me",
         payload=_card_payload(trigger="x", finding="y", basis="z"),
         urgency=8,
         band="critical",
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     response = await web_client.post(
         f"/api/watch-desk/findings/{fid}/resolve",
         data={"resolution": "opened_case"},
@@ -2771,7 +2690,7 @@ async def test_watch_desk_resolve_rejects_opened_case(
     assert response.status_code == 422
     assert wd("error") in response.text
     # The row is untouched — still open.
-    assert await _resolution_of(fresh_superuser_engine, fid) == "open"
+    assert await _resolution_of(superuser_engine, fid) == "open"
 
 
 # --- The open-case endpoint composes create + resolve, freezing materiality --
@@ -2780,14 +2699,14 @@ async def test_watch_desk_resolve_rejects_opened_case(
 async def test_open_case_creates_case_with_frozen_live_materiality(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Open-case creates the case (title = headline, actor system) and freezes
     the *live* coverage — not the finding's stale basis."""
     user_id, email, password = seeded_user
     await _seed_valued_universe(user_id)  # saa:equities live at 24% of 25% WARN
     fid = await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:equities",
         payload=_card_payload(
             trigger="Equities approaching the SAA ceiling",
@@ -2800,7 +2719,7 @@ async def test_open_case_creates_case_with_frozen_live_materiality(
         band="critical",
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         f"/api/watch-desk/findings/{fid}/open-case",
@@ -2808,7 +2727,7 @@ async def test_open_case_creates_case_with_frozen_live_materiality(
         follow_redirects=False,
     )
     assert response.status_code == 200
-    case = await _one_case(fresh_superuser_engine)
+    case = await _one_case(superuser_engine)
     assert response.headers["HX-Redirect"] == f"/cases/{case['id']}"
 
     # The case pre-fills its title from the finding headline, is a system
@@ -2818,7 +2737,7 @@ async def test_open_case_creates_case_with_frozen_live_materiality(
     assert case["finding_id"] == fid
 
     # The finding is resolved as the fifth resolution.
-    assert await _resolution_of(fresh_superuser_engine, fid) == "opened_case"
+    assert await _resolution_of(superuser_engine, fid) == "opened_case"
 
     # The frozen lines echo the LIVE figures (24% of 25%, WARN), never the
     # finding's stale 5.14%/5.00% basis.
@@ -2835,7 +2754,7 @@ async def test_open_case_creates_case_with_frozen_live_materiality(
 async def test_open_case_rss_freezes_band_and_evidence_not_numbers(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """An ``rss:*`` finding freezes the band line + evidence, nothing numeric.
 
@@ -2849,7 +2768,7 @@ async def test_open_case_rss_freezes_band_and_evidence_not_numbers(
     """
     _id, email, password = seeded_user
     fid = await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="rss:credit_stress:2026-07-20",
         payload={
             "trigger": "Credit-stress press cluster",
@@ -2860,7 +2779,7 @@ async def test_open_case_rss_freezes_band_and_evidence_not_numbers(
         band="noteworthy",
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         f"/api/watch-desk/findings/{fid}/open-case",
@@ -2868,7 +2787,7 @@ async def test_open_case_rss_freezes_band_and_evidence_not_numbers(
         follow_redirects=False,
     )
     assert response.status_code == 200
-    case = await _one_case(fresh_superuser_engine)
+    case = await _one_case(superuser_engine)
     lines = case["opened_lines"]
     blob = " || ".join(lines)
     assert "Noteworthy band at case opening." in lines
@@ -2881,13 +2800,13 @@ async def test_open_case_rss_freezes_band_and_evidence_not_numbers(
 async def test_open_case_unresolvable_subject_freezes_empty_but_opens(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """No live figure (empty universe) ⇒ freeze [], and still open the case."""
     _id, email, password = seeded_user
     # No investments seeded → coverage is unavailable for saa:equities.
     fid = await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:equities",
         payload=_card_payload(
             trigger="Equities ceiling",
@@ -2898,7 +2817,7 @@ async def test_open_case_unresolvable_subject_freezes_empty_but_opens(
         band="critical",
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         f"/api/watch-desk/findings/{fid}/open-case",
@@ -2906,10 +2825,10 @@ async def test_open_case_unresolvable_subject_freezes_empty_but_opens(
         follow_redirects=False,
     )
     assert response.status_code == 200
-    case = await _one_case(fresh_superuser_engine)
+    case = await _one_case(superuser_engine)
     # The case opened; the frozen lines are empty (never invented).
     assert case["opened_lines"] == []
-    assert await _resolution_of(fresh_superuser_engine, fid) == "opened_case"
+    assert await _resolution_of(superuser_engine, fid) == "opened_case"
 
 
 # --- Atomicity: create + resolve happen together or neither (decision 1) -----
@@ -2918,13 +2837,13 @@ async def test_open_case_unresolvable_subject_freezes_empty_but_opens(
 async def test_open_case_failed_resolve_rolls_back_the_case(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """If resolve raises after create, no case row and no opened entry survive."""
     _id, email, password = seeded_user
     fid = await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:atomic",
         payload=_card_payload(trigger="Atomic", finding="f", basis="b"),
         urgency=8,
@@ -2937,7 +2856,7 @@ async def test_open_case_failed_resolve_rolls_back_the_case(
     monkeypatch.setattr(IreneFindingRepository, "resolve", _boom)
 
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     # The endpoint does not swallow an unexpected DB-layer error (consistent
     # with the resolve endpoint); the ASGI transport re-raises it. What matters
     # is that ``tenant_context`` rolled the whole transaction back on the way
@@ -2949,23 +2868,23 @@ async def test_open_case_failed_resolve_rolls_back_the_case(
             follow_redirects=False,
         )
     # The whole transaction rolled back: no case, and the finding is still open.
-    assert await _case_count(fresh_superuser_engine) == 0
-    async with fresh_superuser_engine.connect() as conn:
+    assert await _case_count(superuser_engine) == 0
+    async with superuser_engine.connect() as conn:
         entries = (await conn.execute(text("SELECT COUNT(*) FROM case_entries"))).scalar_one()
     assert entries == 0
-    assert await _resolution_of(fresh_superuser_engine, fid) == "open"
+    assert await _resolution_of(superuser_engine, fid) == "open"
 
 
 async def test_open_case_failed_create_leaves_finding_open(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """If create raises, the finding is never resolved (the inverse of above)."""
     _id, email, password = seeded_user
     fid = await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:atomic2",
         payload=_card_payload(trigger="Atomic2", finding="f", basis="b"),
         urgency=8,
@@ -2978,15 +2897,15 @@ async def test_open_case_failed_create_leaves_finding_open(
     monkeypatch.setattr(CaseRepository, "create", _boom)
 
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     with pytest.raises(RuntimeError):
         await web_client.post(
             f"/api/watch-desk/findings/{fid}/open-case",
             headers={"X-CSRF-Token": csrf},
             follow_redirects=False,
         )
-    assert await _case_count(fresh_superuser_engine) == 0
-    assert await _resolution_of(fresh_superuser_engine, fid) == "open"
+    assert await _case_count(superuser_engine) == 0
+    assert await _resolution_of(superuser_engine, fid) == "open"
 
 
 # --- Feed removal, redirect, double-submit and the stale card ---------------
@@ -2995,12 +2914,12 @@ async def test_open_case_failed_create_leaves_finding_open(
 async def test_open_case_removes_card_and_second_post_redirects(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The card leaves the feed; a second post lands on the existing case."""
     _id, email, password = seeded_user
     fid = await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:handover",
         payload=_card_payload(
             trigger="Hand this over",
@@ -3012,7 +2931,7 @@ async def test_open_case_removes_card_and_second_post_redirects(
         band="critical",
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     first = await web_client.post(
         f"/api/watch-desk/findings/{fid}/open-case",
@@ -3020,7 +2939,7 @@ async def test_open_case_removes_card_and_second_post_redirects(
         follow_redirects=False,
     )
     assert first.status_code == 200
-    case_id = (await _one_case(fresh_superuser_engine))["id"]
+    case_id = (await _one_case(superuser_engine))["id"]
     assert first.headers["HX-Redirect"] == f"/cases/{case_id}"
 
     # The card is gone from the briefing (resolution moved it out of list_open).
@@ -3035,18 +2954,18 @@ async def test_open_case_removes_card_and_second_post_redirects(
     )
     assert second.status_code == 200
     assert second.headers["HX-Redirect"] == f"/cases/{case_id}"
-    assert await _case_count(fresh_superuser_engine) == 1
+    assert await _case_count(superuser_engine) == 1
 
 
 async def test_open_case_stale_acted_finding_gets_calm_error(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """A finding already resolved (acted) yields the calm error, no case."""
     _id, email, password = seeded_user
     fid = await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:stale",
         payload=_card_payload(trigger="Stale", finding="f", basis="b"),
         urgency=8,
@@ -3054,7 +2973,7 @@ async def test_open_case_stale_acted_finding_gets_calm_error(
         resolution="acted",
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     response = await web_client.post(
         f"/api/watch-desk/findings/{fid}/open-case",
         headers={"X-CSRF-Token": csrf},
@@ -3063,9 +2982,9 @@ async def test_open_case_stale_acted_finding_gets_calm_error(
     assert response.status_code == 200
     assert wd("error") in response.text
     assert "HX-Redirect" not in response.headers
-    assert await _case_count(fresh_superuser_engine) == 0
+    assert await _case_count(superuser_engine) == 0
     # Untouched — still acted.
-    assert await _resolution_of(fresh_superuser_engine, fid) == "acted"
+    assert await _resolution_of(superuser_engine, fid) == "acted"
 
 
 @pytest.mark.parametrize(
@@ -3075,7 +2994,7 @@ async def test_open_case_stale_acted_finding_gets_calm_error(
 async def test_open_case_rejects_an_informational_finding(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     subject_key: str,
 ) -> None:
     """The band gate holds server-side, whatever a template rendered.
@@ -3088,14 +3007,14 @@ async def test_open_case_rejects_an_informational_finding(
     """
     _id, email, password = seeded_user
     fid = await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key=subject_key,
         payload=_card_payload(trigger="Quiet note", finding="f", basis="b"),
         urgency=2,
         band="informational",
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     response = await web_client.post(
         f"/api/watch-desk/findings/{fid}/open-case",
         headers={"X-CSRF-Token": csrf},
@@ -3105,14 +3024,14 @@ async def test_open_case_rejects_an_informational_finding(
     assert wd("error") in response.text
     assert "HX-Redirect" not in response.headers
     # Nothing composed, and the finding is untouched — still open.
-    assert await _case_count(fresh_superuser_engine) == 0
-    assert await _resolution_of(fresh_superuser_engine, fid) == "open"
+    assert await _case_count(superuser_engine) == 0
+    assert await _resolution_of(superuser_engine, fid) == "open"
 
 
 async def test_open_case_option_less_noteworthy_finding_composes_and_redirects(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The door ADR-0120 opens: no options, noteworthy band, case composed.
 
@@ -3123,7 +3042,7 @@ async def test_open_case_option_less_noteworthy_finding_composes_and_redirects(
     user_id, email, password = seeded_user
     await _seed_valued_universe(user_id)  # saa:equities live at 24% of 25% WARN
     fid = await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:equities",
         payload=_card_payload(
             trigger="Equities approaching the SAA ceiling",
@@ -3134,7 +3053,7 @@ async def test_open_case_option_less_noteworthy_finding_composes_and_redirects(
         band="noteworthy",
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         f"/api/watch-desk/findings/{fid}/open-case",
@@ -3142,12 +3061,12 @@ async def test_open_case_option_less_noteworthy_finding_composes_and_redirects(
         follow_redirects=False,
     )
     assert response.status_code == 200
-    case = await _one_case(fresh_superuser_engine)
+    case = await _one_case(superuser_engine)
     assert response.headers["HX-Redirect"] == f"/cases/{case['id']}"
     assert case["title"] == "Equities approaching the SAA ceiling"
     assert case["opened_actor"] == "system"
     assert case["finding_id"] == fid
-    assert await _resolution_of(fresh_superuser_engine, fid) == "opened_case"
+    assert await _resolution_of(superuser_engine, fid) == "opened_case"
     # Materiality is frozen live, exactly as on a critical finding.
     blob = " || ".join(case["opened_lines"])
     assert "24.00%" in blob
@@ -3158,12 +3077,12 @@ async def test_open_case_option_less_noteworthy_finding_composes_and_redirects(
 async def test_open_case_missing_finding_is_404(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """An unknown finding id is the 404 idiom."""
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     response = await web_client.post(
         f"/api/watch-desk/findings/{uuid4()}/open-case",
         headers={"X-CSRF-Token": csrf},
@@ -3178,7 +3097,7 @@ async def test_open_case_missing_finding_is_404(
 async def test_journal_merges_findings_and_closed_cases_newest_first(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     app_engine: AsyncEngine,
 ) -> None:
     """The Journal interleaves an opened_case hand-over with a closed case."""
@@ -3198,7 +3117,7 @@ async def test_journal_merges_findings_and_closed_cases_newest_first(
 
     # A finding handed over to a case via the real endpoint (newest event).
     fid = await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:journal_handover",
         payload=_card_payload(
             trigger="Equities near ceiling",
@@ -3210,14 +3129,14 @@ async def test_journal_merges_findings_and_closed_cases_newest_first(
         band="critical",
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     await web_client.post(
         f"/api/watch-desk/findings/{fid}/open-case",
         headers={"X-CSRF-Token": csrf},
         follow_redirects=False,
     )
     # The case the finding was opened as (still open) — the hand-over target.
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         opened_case_id = (
             await conn.execute(
                 text("SELECT id FROM cases WHERE finding_id = :f"),
@@ -3334,13 +3253,13 @@ async def test_price_form_lists_only_market_identified_instruments(
 async def test_creating_a_price_watchpoint_shows_it_on_the_monitor(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Live derivation: the new row is on the monitor in the same response."""
     user_id, email, password = seeded_user
     investment_id = await _seed_priceable_investment(user_id)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     created = await web_client.post(
         "/api/watch-desk/watchpoints",
@@ -3364,7 +3283,7 @@ async def test_creating_a_price_watchpoint_shows_it_on_the_monitor(
     # The subject key the seeder would have written for the same instrument.
     assert f"price:{investment_id}" in created.text
 
-    rows = await _live_watchpoints(fresh_superuser_engine, "price")
+    rows = await _live_watchpoints(superuser_engine, "price")
     assert len(rows) == 1
     assert rows[0].subject_key == f"price:{investment_id}"
     assert rows[0].drop_pct == Decimal("5")
@@ -3374,12 +3293,12 @@ async def test_creating_a_price_watchpoint_shows_it_on_the_monitor(
 async def test_creating_an_fx_watchpoint_and_the_pair_format_refusal(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The repository owns the pair rule; the route renders it inline."""
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     rejected = await web_client.post(
         "/api/watch-desk/watchpoints",
@@ -3393,7 +3312,7 @@ async def test_creating_an_fx_watchpoint_and_the_pair_format_refusal(
     )
     assert rejected.status_code == 422
     assert "BASE/QUOTE" in rejected.text
-    assert not await _live_watchpoints(fresh_superuser_engine, "fx")
+    assert not await _live_watchpoints(superuser_engine, "fx")
 
     accepted = await web_client.post(
         "/api/watch-desk/watchpoints",
@@ -3406,7 +3325,7 @@ async def test_creating_an_fx_watchpoint_and_the_pair_format_refusal(
         headers={"X-CSRF-Token": csrf},
     )
     assert accepted.status_code == 200
-    rows = await _live_watchpoints(fresh_superuser_engine, "fx")
+    rows = await _live_watchpoints(superuser_engine, "fx")
     assert len(rows) == 1
     # Upper-cased on the way in, so the subject key matches the seeder's.
     assert rows[0].subject_key == "fx:USD/EUR"
@@ -3416,12 +3335,12 @@ async def test_creating_an_fx_watchpoint_and_the_pair_format_refusal(
 async def test_a_second_singleton_is_refused_inline(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """One *live* identity per singleton family (ADR-0116 §4)."""
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     first = await web_client.post(
         "/api/watch-desk/watchpoints",
@@ -3437,18 +3356,18 @@ async def test_a_second_singleton_is_refused_inline(
     )
     assert second.status_code == 422
     assert "singleton" in second.text
-    assert len(await _live_watchpoints(fresh_superuser_engine, "freshness")) == 1
+    assert len(await _live_watchpoints(superuser_engine, "freshness")) == 1
 
 
 async def test_an_overlay_family_cannot_be_added_as_a_watchpoint(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The asymmetry: saa/anlv/rss subjects are never *defined* here."""
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     form = await web_client.get("/api/watch-desk/watchpoints/new?family=saa")
     assert form.status_code == 422
@@ -3460,25 +3379,25 @@ async def test_an_overlay_family_cannot_be_added_as_a_watchpoint(
         headers={"X-CSRF-Token": csrf},
     )
     assert posted.status_code == 422
-    assert not await _live_watchpoints(fresh_superuser_engine, "saa")
+    assert not await _live_watchpoints(superuser_engine, "saa")
 
 
 async def test_revising_a_watchpoint_writes_a_second_version(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Immutable versions of one identity — never an updated row."""
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     await web_client.post(
         "/api/watch-desk/watchpoints",
         data={"family": "freshness", "max_age_days": "120"},
         headers={"X-CSRF-Token": csrf},
     )
-    watchpoint_id = (await _live_watchpoints(fresh_superuser_engine, "freshness"))[0].watchpoint_id
+    watchpoint_id = (await _live_watchpoints(superuser_engine, "freshness"))[0].watchpoint_id
 
     editor = await web_client.get(f"/api/watch-desk/watchpoints/{watchpoint_id}/edit")
     assert editor.status_code == 200
@@ -3500,7 +3419,7 @@ async def test_revising_a_watchpoint_writes_a_second_version(
     assert revised.status_code == 200
     assert 'id="dc-watchpoint-list"' in revised.text
 
-    rows = await _live_watchpoints(fresh_superuser_engine, "freshness")
+    rows = await _live_watchpoints(superuser_engine, "freshness")
     assert len(rows) == 2
     assert rows[0].watchpoint_id == rows[1].watchpoint_id
     assert rows[0].max_age_days == 120
@@ -3510,12 +3429,12 @@ async def test_revising_a_watchpoint_writes_a_second_version(
 async def test_the_calibration_list_renders_every_family_and_its_parameters(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Signal parameters in native language; overlays as sensitivity."""
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     await web_client.post(
         "/api/watch-desk/watchpoints",
@@ -3546,19 +3465,19 @@ async def test_the_calibration_list_renders_every_family_and_its_parameters(
 async def test_retire_moves_the_row_and_keeps_the_history(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Retirement is a version, not a deletion (ADR-0116 §1)."""
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     await web_client.post(
         "/api/watch-desk/watchpoints",
         data={"family": "freshness", "max_age_days": "120"},
         headers={"X-CSRF-Token": csrf},
     )
-    watchpoint_id = (await _live_watchpoints(fresh_superuser_engine, "freshness"))[0].watchpoint_id
+    watchpoint_id = (await _live_watchpoints(superuser_engine, "freshness"))[0].watchpoint_id
 
     retired = await web_client.post(
         f"/api/watch-desk/watchpoints/{watchpoint_id}/retire",
@@ -3567,7 +3486,7 @@ async def test_retire_moves_the_row_and_keeps_the_history(
     assert retired.status_code == 200
     assert "retired — show" in retired.text
 
-    rows = await _live_watchpoints(fresh_superuser_engine, "freshness")
+    rows = await _live_watchpoints(superuser_engine, "freshness")
     assert len(rows) == 2
     assert rows[1].retired is True
 
@@ -3583,19 +3502,19 @@ async def test_retire_moves_the_row_and_keeps_the_history(
 async def test_history_renders_every_version_newest_first(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The historised rows *are* the story — no diff engine."""
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     await web_client.post(
         "/api/watch-desk/watchpoints",
         data={"family": "freshness", "max_age_days": "120"},
         headers={"X-CSRF-Token": csrf},
     )
-    watchpoint_id = (await _live_watchpoints(fresh_superuser_engine, "freshness"))[0].watchpoint_id
+    watchpoint_id = (await _live_watchpoints(superuser_engine, "freshness"))[0].watchpoint_id
     await web_client.post(
         f"/api/watch-desk/watchpoints/{watchpoint_id}/revise",
         data={"family": "freshness", "max_age_days": "90"},
@@ -3718,7 +3637,7 @@ async def _arm_every_signal_family(client: AsyncClient, csrf: str, *, instrument
 async def test_a_muted_and_a_no_data_subject_are_both_counted(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Two pinned rules on one subject: muted counts, no-data counts.
 
@@ -3729,7 +3648,7 @@ async def test_a_muted_and_a_no_data_subject_are_both_counted(
     user_id, email, password = seeded_user
     instrument_id = await _seed_priceable_investment(user_id)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     created = await web_client.post(
         "/api/watch-desk/watchpoints",
@@ -3743,7 +3662,7 @@ async def test_a_muted_and_a_no_data_subject_are_both_counted(
     )
     assert created.status_code == 200
 
-    watchpoint_id = (await _live_watchpoints(fresh_superuser_engine, "price"))[0].watchpoint_id
+    watchpoint_id = (await _live_watchpoints(superuser_engine, "price"))[0].watchpoint_id
     muted = await web_client.post(
         f"/api/watch-desk/watchpoints/{watchpoint_id}/revise",
         data={"drop_pct": "5", "window_days": "5", "muted": "on"},
@@ -3766,7 +3685,7 @@ async def test_a_muted_and_a_no_data_subject_are_both_counted(
 async def test_a_retired_identity_leaves_the_count(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Retirement stops evaluation, rendering and counting alike.
 
@@ -3775,7 +3694,7 @@ async def test_a_retired_identity_leaves_the_count(
     """
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     created = await web_client.post(
         "/api/watch-desk/watchpoints",
@@ -3783,7 +3702,7 @@ async def test_a_retired_identity_leaves_the_count(
         headers={"X-CSRF-Token": csrf},
     )
     assert created.status_code == 200
-    watchpoint_id = (await _live_watchpoints(fresh_superuser_engine, "fx"))[0].watchpoint_id
+    watchpoint_id = (await _live_watchpoints(superuser_engine, "fx"))[0].watchpoint_id
 
     before = (await web_client.get("/api/watch-desk/briefing")).text
     assert _monitor_subject_total(before) == len(_KNOWN_TAGS) + 1
@@ -3820,25 +3739,25 @@ async def _switch_off(engine: AsyncEngine, user_id: UUID, *families: str) -> Non
 async def test_a_switched_off_family_leaves_the_monitor(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """``saa`` and ``rss`` off: no group, no press group."""
     user_id, email, password = seeded_user
     await _seed_limit_set(
-        fresh_superuser_engine,
+        superuser_engine,
         tenant_id=SENTINEL_TENANT_ID,
         created_by=user_id,
         family="saa",
         class_keys={"equity": 40.0, "credit": 60.0},
     )
     await _seed_limit_set(
-        fresh_superuser_engine,
+        superuser_engine,
         tenant_id=SENTINEL_TENANT_ID,
         created_by=user_id,
         family="anlv",
         class_keys={"anlv_1": 35.0, "anlv_2": 50.0},
     )
-    await _switch_off(fresh_superuser_engine, user_id, "saa", "rss")
+    await _switch_off(superuser_engine, user_id, "saa", "rss")
     await _login(web_client, email, password)
 
     response = await web_client.get("/api/watch-desk/briefing")
@@ -3853,12 +3772,12 @@ async def test_a_switched_off_family_leaves_the_monitor(
 async def test_an_open_finding_of_a_switched_off_family_stays_resolvable(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Switching ``saa`` off leaves its open finding on the feed and resolvable."""
     user_id, email, password = seeded_user
     fid = await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:switched_off",
         payload=_card_payload(
             trigger="Breach", finding="Still over the ceiling.", basis="104% of cap."
@@ -3866,14 +3785,14 @@ async def test_an_open_finding_of_a_switched_off_family_stays_resolvable(
         urgency=8,
         band="critical",
     )
-    await _switch_off(fresh_superuser_engine, user_id, "saa")
+    await _switch_off(superuser_engine, user_id, "saa")
     await _login(web_client, email, password)
 
     briefing = await web_client.get("/api/watch-desk/briefing")
     assert briefing.status_code == 200
     assert "Still over the ceiling." in briefing.text
 
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
     resolved = await web_client.post(
         f"/api/watch-desk/findings/{fid}/resolve",
         data={"resolution": "acted"},
@@ -4057,30 +3976,30 @@ async def test_briefing_without_a_row_reads_pending_and_still_renders_the_strip(
 async def test_briefing_shows_the_newest_written_row_with_its_check_stamp(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The newest row by beat_at, stamped in the schedule's timezone."""
     user_id, email, password = seeded_user
     await _seed_schedule(
-        fresh_superuser_engine,
+        superuser_engine,
         next_due_at=datetime.now(timezone.utc) + timedelta(hours=6),
         timezone_name="Europe/Berlin",
     )
     fid = await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="anlv:real_estate",
         payload=_card_payload(trigger="Approaching", finding="Near the quota.", basis="92%."),
         urgency=5,
         band="noteworthy",
     )
     await _seed_briefing(
-        fresh_superuser_engine,
+        superuser_engine,
         user_id,
         beat_at=datetime(2026, 10, 6, 6, 2, tzinfo=timezone.utc),
         text_markets=_OLDER_MARKETS,
     )
     await _seed_briefing(
-        fresh_superuser_engine,
+        superuser_engine,
         user_id,
         beat_at=datetime(2026, 10, 7, 6, 2, tzinfo=timezone.utc),
         finding_ids=[fid],
@@ -4104,12 +4023,12 @@ async def test_briefing_shows_the_newest_written_row_with_its_check_stamp(
 async def test_briefing_hides_part_two_when_text_watch_is_empty(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Every family off leaves Part 2 empty; the heading is not rendered."""
     user_id, email, password = seeded_user
     await _seed_briefing(
-        fresh_superuser_engine,
+        superuser_engine,
         user_id,
         beat_at=datetime(2026, 10, 7, 6, 2, tzinfo=timezone.utc),
         text_watch="",
@@ -4126,18 +4045,18 @@ async def test_briefing_hides_part_two_when_text_watch_is_empty(
 async def test_a_skipped_newest_row_reads_pending_not_an_older_text(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """ADR-0133 §1.4: the newest row skipped ⇒ "Briefing pending", no error panel."""
     user_id, email, password = seeded_user
     await _seed_briefing(
-        fresh_superuser_engine,
+        superuser_engine,
         user_id,
         beat_at=datetime(2026, 10, 6, 6, 2, tzinfo=timezone.utc),
         text_markets=_OLDER_MARKETS,
     )
     await _seed_briefing(
-        fresh_superuser_engine,
+        superuser_engine,
         user_id,
         beat_at=datetime(2026, 10, 7, 6, 2, tzinfo=timezone.utc),
         status="skipped",
@@ -4158,12 +4077,12 @@ async def test_a_skipped_newest_row_reads_pending_not_an_older_text(
 async def test_the_sources_line_states_tokens_items_and_window(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """R12: distinct source tokens, press items as links, the market window."""
     user_id, email, password = seeded_user
     await _seed_briefing(
-        fresh_superuser_engine,
+        superuser_engine,
         user_id,
         beat_at=datetime(2026, 10, 7, 6, 2, tzinfo=timezone.utc),
     )
@@ -4188,12 +4107,12 @@ async def test_the_sources_line_states_tokens_items_and_window(
 async def test_an_unknown_material_version_omits_the_sources_line(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Forward safety: a version this projection does not know is not guessed at."""
     user_id, email, password = seeded_user
     await _seed_briefing(
-        fresh_superuser_engine,
+        superuser_engine,
         user_id,
         beat_at=datetime(2026, 10, 7, 6, 2, tzinfo=timezone.utc),
         inputs={"version": 2, "markets": {"instruments": [{"source": "future"}]}},
@@ -4210,18 +4129,16 @@ async def test_an_unknown_material_version_omits_the_sources_line(
 async def test_a_switched_off_quota_family_leaves_a_standing_note(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """D-WD-17: the note names the family, the date and the actor; quota families only."""
     user_id, email, password = seeded_user
     await _seed_schedule(
-        fresh_superuser_engine,
+        superuser_engine,
         next_due_at=datetime.now(timezone.utc) + timedelta(hours=6),
         timezone_name="Europe/Berlin",
     )
-    async with tenant_context(
-        fresh_superuser_engine, SENTINEL_TENANT_ID, user_id=user_id
-    ) as session:
+    async with tenant_context(superuser_engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
         scope = WatchFamilyScopeRepository(session)
         for family in ("anlv", "fx"):
             await scope.insert_revision(
@@ -4251,12 +4168,12 @@ async def test_a_switched_off_quota_family_leaves_a_standing_note(
 async def test_the_watch_strip_states_the_monitors_own_badges(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The strip is the monitor's badges once more: WARN on SAA, calm on AnlV, no press."""
     user_id, email, password = seeded_user
     await _seed_valued_universe(user_id)
-    await _switch_off(fresh_superuser_engine, user_id, "rss")
+    await _switch_off(superuser_engine, user_id, "rss")
     await _login(web_client, email, password)
     response = await web_client.get("/api/watch-desk/briefing")
     assert response.status_code == 200
@@ -4350,19 +4267,19 @@ async def test_watch_points_rows_render_every_family_and_the_pacing_placeholder(
 async def test_switching_off_asks_first_and_writes_nothing(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """R7: the first post renders the confirmation with the open count; no row is written."""
     _user_id, email, password = seeded_user
     await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="saa:equities",
         payload=_card_payload(trigger="Breach", finding="Over the ceiling.", basis="104%."),
         urgency=8,
         band="critical",
     )
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         "/api/watch-desk/families/saa/switch",
@@ -4383,20 +4300,20 @@ async def test_switching_off_asks_first_and_writes_nothing(
     # The switch is still on, its row pending, and nothing was written.
     assert 'data-family="saa" data-enabled="on"' in section
     assert wd_attr(_family_row(section, "saa"), "data-pf-wd-state") == "pending"
-    assert await _scope_rows(fresh_superuser_engine, "saa") == []
+    assert await _scope_rows(superuser_engine, "saa") == []
     assert "Irene" not in section
 
 
 async def test_switching_off_names_the_current_breaches(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Equities at 24% of a 20% ceiling is a BREACH the confirmation names by class."""
     user_id, email, password = seeded_user
     await _seed_valued_universe(user_id, equities_max_pct=Decimal("20.0"))
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         "/api/watch-desk/families/saa/switch",
@@ -4408,7 +4325,7 @@ async def test_switching_off_names_the_current_breaches(
 
     assert "No finding of this watch point is open." in section
     assert "1 current breach — equities — will no longer be raised here" in section
-    assert await _scope_rows(fresh_superuser_engine, "saa") == []
+    assert await _scope_rows(superuser_engine, "saa") == []
 
     # The AnlV quota sits at 0%, so its confirmation names no breach.
     anlv = await web_client.post(
@@ -4423,12 +4340,12 @@ async def test_switching_off_names_the_current_breaches(
 async def test_a_confirmed_switch_off_writes_the_revision_and_the_standing_note(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Confirming writes one revision with the actor; the Briefing carries the note."""
     user_id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         "/api/watch-desk/families/saa/switch",
@@ -4440,7 +4357,7 @@ async def test_a_confirmed_switch_off_writes_the_revision_and_the_standing_note(
     assert 'data-family="saa" data-enabled="off"' in section
     assert wd("confirm") not in section
 
-    rows = await _scope_rows(fresh_superuser_engine, "saa")
+    rows = await _scope_rows(superuser_engine, "saa")
     assert len(rows) == 1
     assert rows[0].enabled is False
     assert rows[0].preset is None
@@ -4455,13 +4372,13 @@ async def test_a_confirmed_switch_off_writes_the_revision_and_the_standing_note(
 async def test_switching_on_needs_no_confirmation_and_keep_writes_nothing(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """On writes at once (ADR-0133 §2.5); posting the state in force is a no-op."""
     user_id, email, password = seeded_user
-    await _switch_off(fresh_superuser_engine, user_id, "anlv")
+    await _switch_off(superuser_engine, user_id, "anlv")
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     page = await web_client.get("/api/watch-desk/calibration")
     assert 'data-family="anlv" data-enabled="off"' in _family_rows_section(_flat(page.text))
@@ -4475,7 +4392,7 @@ async def test_switching_on_needs_no_confirmation_and_keep_writes_nothing(
     section = _family_rows_section(_flat(on.text))
     assert 'data-family="anlv" data-enabled="on"' in section
     assert wd("confirm") not in section
-    rows = await _scope_rows(fresh_superuser_engine, "anlv")
+    rows = await _scope_rows(superuser_engine, "anlv")
     assert [row.enabled for row in rows] == [False, True]
 
     # "Keep" posts enabled=on while the family is on: re-render, no revision.
@@ -4485,18 +4402,18 @@ async def test_switching_on_needs_no_confirmation_and_keep_writes_nothing(
         headers={"X-CSRF-Token": csrf},
     )
     assert keep.status_code == 200
-    assert len(await _scope_rows(fresh_superuser_engine, "anlv")) == 2
+    assert len(await _scope_rows(superuser_engine, "anlv")) == 2
 
 
 async def test_a_preset_round_trips_through_calibration_and_scope(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Nervous writes WARN 80 / delta 3 and a scope row; the row reads it back."""
     user_id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     response = await web_client.post(
         "/api/watch-desk/families/saa/preset",
@@ -4509,7 +4426,7 @@ async def test_a_preset_round_trips_through_calibration_and_scope(
     _assert_preset(saa, "standard", "Standard", checked=False)
     assert 'data-family="saa" data-enabled="on"' in _family_rows_section(_flat(response.text))
 
-    async with fresh_superuser_engine.connect() as conn:
+    async with superuser_engine.connect() as conn:
         calibration = (
             await conn.execute(
                 text(
@@ -4521,7 +4438,7 @@ async def test_a_preset_round_trips_through_calibration_and_scope(
     assert calibration is not None
     assert Decimal(calibration.warn_pct_saa) == Decimal("80")
     assert Decimal(calibration.re_trigger_delta_saa) == Decimal("3")
-    rows = await _scope_rows(fresh_superuser_engine, "saa")
+    rows = await _scope_rows(superuser_engine, "saa")
     assert len(rows) == 1
     assert rows[0].enabled is True
     assert rows[0].preset == "nervous"
@@ -4536,18 +4453,18 @@ async def test_a_preset_round_trips_through_calibration_and_scope(
     assert back.status_code == 200
     saa = _family_row(_family_rows_section(_flat(back.text)), "saa")
     _assert_preset(saa, "standard", "Standard", checked=True)
-    assert await _table_count(fresh_superuser_engine, "floor_calibration") == 2
+    assert await _table_count(superuser_engine, "floor_calibration") == 2
 
 
 async def test_preset_refusals_return_422_and_save_nothing(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """``custom`` and a preset on Press coverage are refused inline; an unknown family is 404."""
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     custom = await web_client.post(
         "/api/watch-desk/families/saa/preset",
@@ -4573,19 +4490,19 @@ async def test_preset_refusals_return_422_and_save_nothing(
     )
     assert unknown.status_code == 404
 
-    assert await _table_count(fresh_superuser_engine, "floor_calibration") == 0
-    assert await _table_count(fresh_superuser_engine, "watch_family_scope") == 0
+    assert await _table_count(superuser_engine, "floor_calibration") == 0
+    assert await _table_count(superuser_engine, "watch_family_scope") == 0
 
 
 async def test_members_read_the_rows_but_cannot_switch_or_preset_while_mute_stays_open(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """D-WD-18, route half (obligation 12): refusal on switch and preset; mute open."""
-    email, password = await _seed_member(fresh_superuser_engine)
+    email, password = await _seed_member(superuser_engine)
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     page = await web_client.get("/api/watch-desk/calibration")
     assert page.status_code == 200
@@ -4610,8 +4527,8 @@ async def test_members_read_the_rows_but_cannot_switch_or_preset_while_mute_stay
         headers={"X-CSRF-Token": csrf},
     )
     assert preset.status_code == 403
-    assert await _table_count(fresh_superuser_engine, "watch_family_scope") == 0
-    assert await _table_count(fresh_superuser_engine, "floor_calibration") == 0
+    assert await _table_count(superuser_engine, "watch_family_scope") == 0
+    assert await _table_count(superuser_engine, "floor_calibration") == 0
 
     muted = await web_client.post(
         "/api/watch-desk/watchpoints/overlay",
@@ -4624,12 +4541,12 @@ async def test_members_read_the_rows_but_cannot_switch_or_preset_while_mute_stay
 async def test_the_sensitivity_column_shows_the_family_preset_or_custom(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """ADR-0133 §3.3: the family's preset without an override, Custom with one, — for Press."""
     _id, email, password = seeded_user
     await _login(web_client, email, password)
-    csrf = await _session_csrf(web_client, fresh_superuser_engine)
+    csrf = await _session_csrf(web_client, superuser_engine)
 
     await web_client.post(
         "/api/watch-desk/watchpoints",
@@ -4694,12 +4611,12 @@ def _journal_days_of(body: str) -> list[str]:
 async def test_journal_lists_every_check_by_day(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """D-WD-9: a written and a silent check are rows, grouped by local day."""
     user_id, email, password = seeded_user
     await _seed_schedule(
-        fresh_superuser_engine,
+        superuser_engine,
         next_due_at=datetime.now(timezone.utc) + timedelta(hours=6),
         timezone_name="Europe/Berlin",
     )
@@ -4707,21 +4624,21 @@ async def test_journal_lists_every_check_by_day(
     written_at = now - timedelta(hours=2)
     silent_at = now - timedelta(days=1, hours=2)
     fid = await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="anlv:real_estate",
         payload=_card_payload(trigger="Approaching", finding="Near the quota.", basis="92%."),
         urgency=5,
         band="noteworthy",
     )
     await _seed_briefing(
-        fresh_superuser_engine,
+        superuser_engine,
         user_id,
         beat_at=written_at,
         finding_ids=[fid],
         inputs=_material_with_finding("noteworthy"),
     )
     await _seed_briefing(
-        fresh_superuser_engine,
+        superuser_engine,
         user_id,
         beat_at=silent_at,
         status="skipped",
@@ -4768,15 +4685,15 @@ async def test_journal_lists_every_check_by_day(
 async def test_journal_kind_and_watch_point_filters_hide_but_delete_nothing(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """D-WD-10: the family filter hides the check rows and filters findings by family."""
     user_id, email, password = seeded_user
     now = datetime.now(timezone.utc)
-    await _seed_briefing(fresh_superuser_engine, user_id, beat_at=now - timedelta(hours=1))
+    await _seed_briefing(superuser_engine, user_id, beat_at=now - timedelta(hours=1))
     for subject in ("saa:equities", "anlv:real_estate"):
         await _seed_finding(
-            fresh_superuser_engine,
+            superuser_engine,
             subject_key=subject,
             payload=_card_payload(trigger=subject, finding="f", basis="b"),
             urgency=5,
@@ -4808,27 +4725,25 @@ async def test_journal_kind_and_watch_point_filters_hide_but_delete_nothing(
     again = _flat((await web_client.get("/api/watch-desk/journal?family=")).text)
     assert 'data-row-type="briefing"' in again
     assert "anlv:real_estate" in again
-    assert await _table_count(fresh_superuser_engine, "irene_briefing") == 1
+    assert await _table_count(superuser_engine, "irene_briefing") == 1
 
 
 async def test_journal_period_filter_and_older_pages(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Pages cut at whole days; the older link walks every row exactly once."""
     user_id, email, password = seeded_user
     await _seed_schedule(
-        fresh_superuser_engine,
+        superuser_engine,
         next_due_at=datetime.now(timezone.utc) + timedelta(hours=6),
         timezone_name="Europe/Berlin",
     )
     now = datetime.now(timezone.utc)
     # 72 silent checks, one an hour over the last three days.
     beats = [now - timedelta(hours=n + 1) for n in range(72)]
-    async with tenant_context(
-        fresh_superuser_engine, SENTINEL_TENANT_ID, user_id=user_id
-    ) as session:
+    async with tenant_context(superuser_engine, SENTINEL_TENANT_ID, user_id=user_id) as session:
         repo = IreneBriefingRepository(session)
         for beat in beats:
             await repo.append(
@@ -4876,17 +4791,17 @@ async def test_journal_period_filter_and_older_pages(
 async def test_journal_stamps_follow_the_schedule_zone(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Surfaced / Resolved cells and the day label are in the schedule's zone."""
     _id, email, password = seeded_user
     await _seed_schedule(
-        fresh_superuser_engine,
+        superuser_engine,
         next_due_at=datetime.now(timezone.utc) + timedelta(hours=6),
         timezone_name="Europe/Berlin",
     )
     fid = await _seed_finding(
-        fresh_superuser_engine,
+        superuser_engine,
         subject_key="fx:USD/EUR",
         payload=_card_payload(trigger="Move", finding="f", basis="b"),
         urgency=3,
@@ -4894,7 +4809,7 @@ async def test_journal_stamps_follow_the_schedule_zone(
         resolution="dismissed",
         created_at=datetime(2026, 9, 30, 20, 30, tzinfo=timezone.utc),
     )
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text("UPDATE irene_finding SET resolved_at = :at WHERE id = :id"),
             {"at": datetime(2026, 9, 30, 22, 45, tzinfo=timezone.utc), "id": str(fid)},
@@ -4912,12 +4827,12 @@ async def test_journal_stamps_follow_the_schedule_zone(
 async def test_journal_ignores_unusable_filters(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Unknown values fall back to the defaults; the Journal never refuses a read."""
     user_id, email, password = seeded_user
     await _seed_briefing(
-        fresh_superuser_engine, user_id, beat_at=datetime.now(timezone.utc) - timedelta(hours=1)
+        superuser_engine, user_id, beat_at=datetime.now(timezone.utc) - timedelta(hours=1)
     )
     await _login(web_client, email, password)
     response = await web_client.get(
@@ -4951,7 +4866,7 @@ def _discuss_forms(body: str) -> list[str]:
 async def test_the_briefing_view_offers_discuss_beneath_a_written_briefing_only(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """The action sits beneath the newest written briefing; pending offers none."""
     user_id, email, password = seeded_user
@@ -4964,7 +4879,7 @@ async def test_the_briefing_view_offers_discuss_beneath_a_written_briefing_only(
     assert "Discuss briefing with Shirley" not in body
 
     written_id = await _seed_briefing(
-        fresh_superuser_engine,
+        superuser_engine,
         user_id,
         beat_at=datetime(2026, 10, 7, 6, 2, tzinfo=timezone.utc),
     )
@@ -4983,7 +4898,7 @@ async def test_the_briefing_view_offers_discuss_beneath_a_written_briefing_only(
     # A skipped newest row reads pending and offers nothing — the older
     # written row is not offered in its place either (ADR-0133 §1.4).
     await _seed_briefing(
-        fresh_superuser_engine,
+        superuser_engine,
         user_id,
         beat_at=datetime(2026, 10, 7, 12, 2, tzinfo=timezone.utc),
         status="skipped",
@@ -4997,23 +4912,21 @@ async def test_the_briefing_view_offers_discuss_beneath_a_written_briefing_only(
 async def test_journal_offers_discuss_on_written_check_rows_only(
     web_client: AsyncClient,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
 ) -> None:
     """Written check rows carry the action, skipped ones do not — on every page."""
     user_id, email, password = seeded_user
     now = datetime.now(timezone.utc)
-    written_id = await _seed_briefing(
-        fresh_superuser_engine, user_id, beat_at=now - timedelta(hours=2)
-    )
+    written_id = await _seed_briefing(superuser_engine, user_id, beat_at=now - timedelta(hours=2))
     await _seed_briefing(
-        fresh_superuser_engine,
+        superuser_engine,
         user_id,
         beat_at=now - timedelta(hours=5),
         status="skipped",
         skip_reason="nothing_to_write",
     )
     older_id = await _seed_briefing(
-        fresh_superuser_engine, user_id, beat_at=now - timedelta(days=3, hours=2)
+        superuser_engine, user_id, beat_at=now - timedelta(days=3, hours=2)
     )
     await _login(web_client, email, password)
 

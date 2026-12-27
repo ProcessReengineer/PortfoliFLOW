@@ -28,55 +28,18 @@ Coverage:
 from __future__ import annotations
 
 import asyncio
-import os
-from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
-from dotenv import load_dotenv
 from sqlalchemy import NullPool, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from typer.testing import CliRunner
 
 from cli import app
 from core.tenant_constants import SENTINEL_TENANT_ID
+from tests._db_fixtures import DATABASE_URL_SUPERUSER
 
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 
 runner = CliRunner()
-
-_TRUNCATE_SQL = (
-    "TRUNCATE TABLE investment_region_weights, "
-    "region_country_memberships, regions, "
-    "investment_country_weights, "
-    "investment_sector_weights, sectors, "
-    "investment_cashflows, investment_navs, investments, "
-    "saa_correlations, saa_asset_class_inputs, "
-    "saa_configurations, asset_classes, "
-    "data_upload_sheets, data_uploads, "
-    "login_audit, sessions, audit_log, "
-    "data_store_entries, users, tenants "
-    "RESTART IDENTITY CASCADE"
-)
-
-
-def _require_db() -> None:
-    if not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL_SUPERUSER not set; cannot run bootstrap-seed tests.",
-            allow_module_level=False,
-        )
-
-
-async def _truncate_async() -> None:
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        async with engine.begin() as conn:
-            await conn.execute(text(_TRUNCATE_SQL))
-    finally:
-        await engine.dispose()
 
 
 async def _query_seeds_async() -> dict[str, dict[str, object]]:
@@ -137,10 +100,6 @@ async def _count_asset_classes_async(codes: tuple[str, ...]) -> dict[str, int]:
         await engine.dispose()
 
 
-def _truncate() -> None:
-    asyncio.run(_truncate_async())
-
-
 def _query_seeds() -> dict[str, dict[str, object]]:
     return asyncio.run(_query_seeds_async())
 
@@ -149,23 +108,13 @@ def _count_asset_classes(*codes: str) -> dict[str, int]:
     return asyncio.run(_count_asset_classes_async(codes))
 
 
-@pytest.fixture
-def clean_db() -> Iterator[None]:
-    _require_db()
-    _truncate()
-    try:
-        yield
-    finally:
-        _truncate()
-
-
 # ---------------------------------------------------------------------------
 # BS-01: first bootstrap installs the three seeds
 # ---------------------------------------------------------------------------
 
 
 def test_bs01_first_bootstrap_installs_seeds(
-    clean_db: None, monkeypatch: pytest.MonkeyPatch
+    reset_schema: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SENTINEL_EMAIL", "ops@example.com")
     monkeypatch.setenv("SENTINEL_PASSWORD", "test-only-password")
@@ -198,7 +147,9 @@ def test_bs01_first_bootstrap_installs_seeds(
 # ---------------------------------------------------------------------------
 
 
-def test_bs02_shared_asset_classes_dedup(clean_db: None, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_bs02_shared_asset_classes_dedup(
+    reset_schema: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("SENTINEL_EMAIL", "ops@example.com")
     monkeypatch.setenv("SENTINEL_PASSWORD", "test-only-password")
 
@@ -219,7 +170,9 @@ def test_bs02_shared_asset_classes_dedup(clean_db: None, monkeypatch: pytest.Mon
 # ---------------------------------------------------------------------------
 
 
-def test_bs03_second_bootstrap_idempotent(clean_db: None, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_bs03_second_bootstrap_idempotent(
+    reset_schema: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("SENTINEL_EMAIL", "ops@example.com")
     monkeypatch.setenv("SENTINEL_PASSWORD", "test-only-password")
 
@@ -240,7 +193,7 @@ def test_bs03_second_bootstrap_idempotent(clean_db: None, monkeypatch: pytest.Mo
 
 
 def test_bs04_first_bootstrap_installs_unclassified_asset_class(
-    clean_db: None, monkeypatch: pytest.MonkeyPatch
+    reset_schema: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-0043 §1: every tenant carries an ``"unclassified"`` fallback class."""
     monkeypatch.setenv("SENTINEL_EMAIL", "ops@example.com")
@@ -262,7 +215,7 @@ def test_bs04_first_bootstrap_installs_unclassified_asset_class(
 
 
 def test_bs05_second_bootstrap_does_not_duplicate_unclassified(
-    clean_db: None, monkeypatch: pytest.MonkeyPatch
+    reset_schema: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The ``"unclassified"`` installation is idempotent on the asset-class code."""
     monkeypatch.setenv("SENTINEL_EMAIL", "ops@example.com")

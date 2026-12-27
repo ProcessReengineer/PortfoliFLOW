@@ -60,23 +60,20 @@ import asyncio
 import hashlib
 import json
 import logging
-import os
 import re
 import threading
 import time
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import Callable
 from contextlib import AsyncExitStack, suppress
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import NullPool, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.datastructures import State
 from starlette.requests import Request
 
@@ -108,6 +105,7 @@ from services.scraper.models import (
 )
 from services.scraper.profiles import ProfileError
 from services.scraper.service import ScraperService
+from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER, require_database
 from web.main import create_app
 from web.routes.scraper import (
     _drive_run,
@@ -119,22 +117,10 @@ from web.routes.scraper import (
 )
 from web.settings import WebSettings
 
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 
 #: A PDF-capable model per the shipped capability map, and one that is not.
 _SUPPORTED_MODEL = "anthropic/claude-opus-4-7"
 _UNSUPPORTED_MODEL = "openai/gpt-4o"
-
-
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; skipping live-DB scraper tests.",
-            allow_module_level=False,
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -157,49 +143,14 @@ def env_scope(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest_asyncio.fixture
-async def fresh_superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    _require_db()
-    assert DATABASE_URL_SUPERUSER is not None  # narrowed for pyright; _require_db skipped otherwise
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def reset_schema(
-    fresh_superuser_engine: AsyncEngine,
-) -> AsyncGenerator[None, None]:
-    # ``scoped_settings`` joins the list since ADR-0123: the section's model
-    # now resolves through the vault-then-environment chain, so a leftover
-    # tenant row from another suite would silently outrank the environment
-    # these tests configure.
-    truncate_sql = text(
-        "TRUNCATE TABLE scoped_settings, data_upload_sheets, data_uploads, "
-        "login_audit, sessions, audit_log, "
-        "data_store_entries, document_readings, reading_purges, investments, "
-        "users, tenants "
-        "RESTART IDENTITY CASCADE"
-    )
-    async with fresh_superuser_engine.begin() as conn:
-        await conn.execute(truncate_sql)
-    try:
-        yield
-    finally:
-        async with fresh_superuser_engine.begin() as conn:
-            await conn.execute(truncate_sql)
-
-
-@pytest_asyncio.fixture
 async def seeded_user(
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     reset_schema: None,
 ) -> tuple[UUID, str, str]:
     plaintext = "correct-horse-battery-staple"
     user_id = uuid4()
     email = "scraper@example.com"
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO tenants (id, name, subdomain) VALUES (:id, :name, 'minathena-capital') "
@@ -229,13 +180,13 @@ async def seeded_user(
 
 @pytest_asyncio.fixture
 async def seeded_other_user(
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     seeded_user: tuple[UUID, str, str],
 ) -> tuple[UUID, str, str]:
     plaintext = "another-horse-battery-staple"
     user_id = uuid4()
     email = "scraper-other@example.com"
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 """
@@ -1440,7 +1391,7 @@ async def test_dont_read_drops_the_run(
 async def test_dedup_is_per_tenant(
     web_client_factory: Any,
     seeded_user: tuple[UUID, str, str],
-    fresh_superuser_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A live reading of the same bytes in another tenant does not gate."""
@@ -1451,7 +1402,7 @@ async def test_dedup_is_per_tenant(
     content = b"%PDF-1.4\nshared"
 
     other_tenant = uuid4()
-    async with fresh_superuser_engine.begin() as conn:
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text("INSERT INTO tenants (id, name, subdomain) VALUES (:id, 'Other', 'other-rd')"),
             {"id": str(other_tenant)},
@@ -2399,7 +2350,7 @@ async def test_lifespan_drains_the_reading_runs_before_it_disposes_the_engine(
     returns with the worker still in flight. Each of the two failures breaks
     the last two assertions.
     """
-    _require_db()
+    require_database()
     monkeypatch.setattr("web.routes.scraper.READING_SHUTDOWN_GRACE_SECONDS", 5.0)
     settings = WebSettings(
         web_host="127.0.0.1",

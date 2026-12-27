@@ -18,18 +18,14 @@ Two test surfaces are covered:
 from __future__ import annotations
 
 import json
-import os
-from collections.abc import AsyncGenerator
-from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 import httpx
 import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
-from sqlalchemy import NullPool, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 from typer.testing import CliRunner
 
 from cli import app
@@ -45,48 +41,13 @@ from services.schema_revision import alembic_script_directory, expected_head_rev
 
 runner = CliRunner()
 
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
-
-
-def _require_db() -> None:
-    if not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL_SUPERUSER not set; skipping live-DB status tests.",
-            allow_module_level=False,
-        )
-
 
 @pytest_asyncio.fixture
-async def superuser_engine_fixture() -> AsyncGenerator[AsyncEngine, None]:
-    _require_db()
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def reset_then_seed_sentinel(
-    superuser_engine_fixture: AsyncEngine,
-) -> AsyncGenerator[tuple[str, str], None]:
-    """Reset to a known clean state with sentinel tenant + owner.
-
-    Yields ``(email, plaintext_password)`` for the seeded sentinel
-    owner. Truncates again on teardown so the dev DB stays clean.
-    """
-    truncate_sql = text(
-        "TRUNCATE TABLE data_upload_sheets, data_uploads, "
-        "login_audit, sessions, audit_log, "
-        "data_store_entries, users, tenants "
-        "RESTART IDENTITY CASCADE"
-    )
+async def seeded_sentinel(superuser_engine: AsyncEngine) -> tuple[str, str]:
+    """Seed the sentinel tenant and its owner; return ``(email, password)``."""
     email = "status-test@example.com"
     plaintext = "correct-horse-battery-staple"
-    async with superuser_engine_fixture.begin() as conn:
-        await conn.execute(truncate_sql)
+    async with superuser_engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO tenants (id, name, subdomain) VALUES (:id, :name, 'minathena-capital')"
@@ -110,88 +71,7 @@ async def reset_then_seed_sentinel(
                 "hash": hash_password(plaintext),
             },
         )
-    try:
-        yield (email, plaintext)
-    finally:
-        async with superuser_engine_fixture.begin() as conn:
-            await conn.execute(truncate_sql)
-            # Re-bootstrap with the .env sentinel so subsequent manual
-            # use of the dev DB is not broken by these tests.
-            env_email = os.getenv("SENTINEL_EMAIL", "ops@example.com")
-            env_password = os.getenv("SENTINEL_PASSWORD", "dev-only-sentinel-password-change-me")
-            await conn.execute(
-                text(
-                    "INSERT INTO tenants (id, name, subdomain) VALUES (:id, :name, 'minathena-capital') "
-                    "ON CONFLICT DO NOTHING"
-                ),
-                {
-                    "id": str(SENTINEL_TENANT_ID),
-                    "name": "Sentinel Tenant",
-                },
-            )
-            await conn.execute(
-                text(
-                    """
-                    INSERT INTO users
-                        (tenant_id, email, password_hash,
-                         roles, is_active)
-                    VALUES
-                        (:tid, :email, :hash, ARRAY['owner']::text[], TRUE)
-                    ON CONFLICT DO NOTHING
-                    """
-                ),
-                {
-                    "tid": str(SENTINEL_TENANT_ID),
-                    "email": env_email,
-                    "hash": hash_password(env_password),
-                },
-            )
-
-
-@pytest_asyncio.fixture
-async def reset_only(
-    superuser_engine_fixture: AsyncEngine,
-) -> AsyncGenerator[None, None]:
-    """Reset every domain table without seeding — for missing-sentinel tests."""
-    truncate_sql = text(
-        "TRUNCATE TABLE data_upload_sheets, data_uploads, "
-        "login_audit, sessions, audit_log, "
-        "data_store_entries, users, tenants "
-        "RESTART IDENTITY CASCADE"
-    )
-    async with superuser_engine_fixture.begin() as conn:
-        await conn.execute(truncate_sql)
-    try:
-        yield
-    finally:
-        async with superuser_engine_fixture.begin() as conn:
-            await conn.execute(truncate_sql)
-            env_email = os.getenv("SENTINEL_EMAIL", "ops@example.com")
-            env_password = os.getenv("SENTINEL_PASSWORD", "dev-only-sentinel-password-change-me")
-            await conn.execute(
-                text(
-                    "INSERT INTO tenants (id, name, subdomain) VALUES (:id, :name, 'minathena-capital') "
-                    "ON CONFLICT DO NOTHING"
-                ),
-                {"id": str(SENTINEL_TENANT_ID), "name": "Sentinel Tenant"},
-            )
-            await conn.execute(
-                text(
-                    """
-                    INSERT INTO users
-                        (tenant_id, email, password_hash,
-                         roles, is_active)
-                    VALUES
-                        (:tid, :email, :hash, ARRAY['owner']::text[], TRUE)
-                    ON CONFLICT DO NOTHING
-                    """
-                ),
-                {
-                    "tid": str(SENTINEL_TENANT_ID),
-                    "email": env_email,
-                    "hash": hash_password(env_password),
-                },
-            )
+    return email, plaintext
 
 
 # ---------------------------------------------------------------------------
@@ -201,12 +81,11 @@ async def reset_only(
 
 def test_status_returns_zero_when_dev_db_is_healthy(
     monkeypatch: pytest.MonkeyPatch,
-    reset_then_seed_sentinel: tuple[str, str],
+    seeded_sentinel: tuple[str, str],
 ) -> None:
     """A bootstrapped DB plus configured AI service exits 0."""
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-fake-key")
     monkeypatch.setenv("SHIRLEY_MODEL", "anthropic/claude-haiku-4.5")
-    _require_db()
     result = runner.invoke(app, ["status"])
     assert result.exit_code == 0, result.output
     assert "Sentinel exists  yes" in result.output
@@ -215,10 +94,9 @@ def test_status_returns_zero_when_dev_db_is_healthy(
 
 
 def test_status_returns_one_when_sentinel_missing(
-    reset_only: None,
+    reset_schema: None,
 ) -> None:
     """A truncated DB (no sentinel) exits 1 with a clear note."""
-    _require_db()
     result = runner.invoke(app, ["status"])
     assert result.exit_code == 1, result.output
     assert "Sentinel exists  no" in result.output
@@ -228,12 +106,11 @@ def test_status_returns_one_when_sentinel_missing(
 
 def test_status_json_output_is_valid_json(
     monkeypatch: pytest.MonkeyPatch,
-    reset_then_seed_sentinel: tuple[str, str],
+    seeded_sentinel: tuple[str, str],
 ) -> None:
     """The ``--json`` flag emits a parseable JSON document."""
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-fake-key")
     monkeypatch.setenv("SHIRLEY_MODEL", "anthropic/claude-haiku-4.5")
-    _require_db()
     result = runner.invoke(app, ["status", "--json"])
     assert result.exit_code == 0, result.output
     parsed = json.loads(result.output)

@@ -20,9 +20,7 @@ Layers, mirroring ``tests/assistants/test_case_tools.py``:
    (RT-08), a removed reading (RT-09), tenant isolation (RT-10), an auditor
    (RT-11) and text planted to break the registry's delimiter (RT-12).
 
-The DB fixtures are defined locally (not imported from
-``tests._db_fixtures``) so the autouse ``reset_schema`` there does not leak
-into the no-database tests above — the case-tools idiom. All dates are fixed.
+All dates are fixed.
 """
 
 from __future__ import annotations
@@ -30,8 +28,7 @@ from __future__ import annotations
 import ast
 import json
 import logging
-import os
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator
+from collections.abc import AsyncIterator, Callable, Generator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -42,9 +39,8 @@ from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
-from dotenv import load_dotenv
-from sqlalchemy import NullPool, text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from core.repositories import (
     AssetClassRepository,
@@ -65,11 +61,8 @@ from services.tools._tool_context import (
 )
 from services.tools.reading_tools import get_reading, list_readings, search_readings
 from services.turn_state import TurnState, run_in_turn
+from tests._db_fixtures import DATABASE_URL
 
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-DATABASE_URL_SUPERUSER = os.getenv("DATABASE_URL_SUPERUSER")
 
 _TOOL_NAMES = ("list_readings", "get_reading", "search_readings")
 _ENVELOPE_KEYS = {"source", "fetched_at", "body"}
@@ -81,15 +74,6 @@ _NO_READING = (
     "There is no reading {label} to read — the number is unknown or the reading was "
     "removed. `list_readings` names the readings held."
 )
-
-
-def _require_db() -> None:
-    if not DATABASE_URL or not DATABASE_URL_SUPERUSER:
-        pytest.skip(
-            "DATABASE_URL and DATABASE_URL_SUPERUSER must be set; "
-            "skipping live-DB reading-tool tests.",
-            allow_module_level=False,
-        )
 
 
 @pytest.fixture(autouse=True)
@@ -366,49 +350,6 @@ class _Library:
     quarterly: DocumentReadingDTO
     notice: DocumentReadingDTO
     deck: DocumentReadingDTO
-
-
-@pytest_asyncio.fixture
-async def superuser_engine() -> AsyncGenerator[AsyncEngine, None]:
-    """Engine bound to the Postgres superuser — fixture-only, for seeding."""
-    _require_db()
-    assert DATABASE_URL_SUPERUSER is not None
-    engine = create_async_engine(DATABASE_URL_SUPERUSER, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def app_engine() -> AsyncGenerator[AsyncEngine, None]:
-    """Engine bound to the unprivileged ``portfoliflow_app`` role (seeding)."""
-    _require_db()
-    assert DATABASE_URL is not None
-    engine = create_async_engine(DATABASE_URL, future=True, poolclass=NullPool)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-
-
-_TRUNCATE = text(
-    "TRUNCATE TABLE document_readings, reading_purges, investments, asset_classes, "
-    "login_audit, sessions, audit_log, data_store_entries, "
-    "users, tenants RESTART IDENTITY CASCADE"
-)
-
-
-@pytest_asyncio.fixture
-async def reset_schema(superuser_engine: AsyncEngine) -> AsyncGenerator[None, None]:
-    """Truncate the reading and tenant tables before AND after every DB-backed test."""
-    async with superuser_engine.begin() as conn:
-        await conn.execute(_TRUNCATE)
-    try:
-        yield
-    finally:
-        async with superuser_engine.begin() as conn:
-            await conn.execute(_TRUNCATE)
 
 
 async def _seed_tenant(superuser_engine: AsyncEngine, name: str) -> UUID:

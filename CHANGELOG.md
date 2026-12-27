@@ -144,6 +144,12 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
   An installation that sets neither new variable behaves as before. A hosted
   instance sets `DATABASE_URL_PLATFORM` and keeps the superuser URL out of
   the web process's environment.
+- **Dependencies.** The lower bounds in `pyproject.toml` name the versions the
+  full test suite was green on before this release, instead of old versions no
+  test run installs. Nothing is pinned and no upper bound is new.
+  **Upgrading:** run `pip install -e .` again in the installation's virtual
+  environment (with `".[bot]"` or `".[dev]"` where you use them); it brings
+  every older package up to its bound.
 - CI runs the fast test tier on Python 3.14 (Ubuntu) as well. It is not an
   installer reference platform.
 - **Shirley** (ADR-0144, roadmap #071): turns of different users and tenants

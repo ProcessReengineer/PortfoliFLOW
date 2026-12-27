@@ -59,7 +59,7 @@ git clone --branch stable --depth 1 https://github.com/ProcessReengineer/Portfol
 cd PortfoliFLOW
 ```
 
-Because `stable` is a branch, updating an existing checkout is `git pull` in place. Source archives for every release are on the [Releases page](https://github.com/ProcessReengineer/PortfoliFLOW/releases) if you prefer not to clone.
+Because `stable` is a branch, updating an existing checkout is `git pull` in place, followed — with the virtual environment active and the server stopped — by `pip install -e .` and `alembic -c db/alembic.ini upgrade head`; the release's entry in [`CHANGELOG.md`](CHANGELOG.md) says whether anything else is due. Source archives for every release are on the [Releases page](https://github.com/ProcessReengineer/PortfoliFLOW/releases) if you prefer not to clone.
 
 `main` is the development branch: it moves between releases and is not guaranteed to be in a working state. Clone it only if you intend to follow development.
 

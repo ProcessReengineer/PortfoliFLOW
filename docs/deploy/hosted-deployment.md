@@ -465,9 +465,10 @@ sudo systemctl start portfoliflow-web.service
 curl -s http://127.0.0.1:8000/health | jq .
 ```
 
-Then repeat the helper block of section 4, compare the unit files in
-`docs/deploy/hosted/` with the installed ones, and read the release's
-CHANGELOG entry for anything an operator must do.
+Then record the installed versions again and repeat the helper block, both in
+section 4, compare the unit files in `docs/deploy/hosted/` with the installed
+ones, and read the release's CHANGELOG entry for anything an operator must
+do.
 
 **What a stop does to a reading in flight.** A stop lets a Reading Desk run
 finish the file it is reading, starts no further file and writes the
@@ -503,7 +504,10 @@ keeps systemd from restarting a process that cannot start. Run the
 migration and start the unit.
 
 **Rolling back.** Check out the previous tag, run `pip install -e` and
-`compileall` again, set `BUILD_SHA`, start. If the newer release had
+`compileall` again, set `BUILD_SHA`, start. `pip install -e` does not
+downgrade: the Python packages the newer release brought stay installed, and
+the earlier `pip-freeze-<date>.txt` of section 4 names the versions that ran
+before. If the newer release had
 migrated the database, the older code now runs on a newer schema: it starts,
 logs one WARNING and reports `"schema": "ahead"` and `"status": "degraded"`
 on `/health` — and it may fail on tables that changed. The safe way back

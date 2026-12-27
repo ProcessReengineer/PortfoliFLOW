@@ -668,10 +668,10 @@ privileged connection.
 names, which ADR-0144 calls more attractive now that turns run concurrently.
 Not built.
 
-**Staged lint rules (from #054).** Seven ruff rules are still parked in
-`pyproject.toml` as staged adoption (ADR-0109 §1); taking them off the list
-was to ride #054, which has shipped. A parked rule does not guard new code,
-so the hits have grown since.
+**Staged lint rules (from #054).** Six ruff rules are still parked in
+`pyproject.toml` as staged adoption (ADR-0109 §1): `E501`, `B905`, `B904`,
+`RUF043`, `B017` and `B023`. Each needs a decision per site, not a mechanical
+fix. A parked rule does not guard new code, so the hits have grown since.
 
 **Analytics typing island (from #054).** `services/analytics/` enters the
 pyright island set with the adoption of `pandas-stubs` (ADR-0110), tracked

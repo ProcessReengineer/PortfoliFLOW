@@ -2,7 +2,7 @@
 
 **Status:** feature-complete since 2026-09-29 — refinement of the existing Areas;
 no new Areas and no wholly new functional areas.
-**Last updated:** 2026-12-27
+**Last updated:** 2026-12-28
 **Owner:** Soenke (ProcessReengineer)
 
 This is the steering document for PortfoliFLOW: what is being worked on, what
@@ -15,7 +15,7 @@ against, and what has shipped. It records no history — that lives in git and i
 **How to read it.**
 
 - Items carry a flat running number (`#001`, `#002`, …) that never encodes the
-  bucket and is never reused. **Next free ID: `#106`.**
+  bucket and is never reused. **Next free ID: `#107`.**
 - An ID sits in exactly one bucket. An item that shipped in part stays where its
   remaining scope is, and its block says what shipped; the Shipped record lists
   items with nothing left. Where a finished item left a separate remainder,
@@ -27,6 +27,22 @@ against, and what has shipped. It records no history — that lives in git and i
   future directions; an idea becomes an item in Next only by an owner
   decision, and a new Area or a wholly new functional area is not taken up
   while the feature-complete principle holds.
+
+---
+
+## Release plan
+
+One theme per release (owner decision, 2026-12-28). The items stay in their
+buckets below; this table only says which release they belong to.
+
+| Release | Theme | Items |
+|---|---|---|
+| January 2027 | Agents: Shirley takes on a task and hands in the result | #089 |
+| February 2027 | Reporting: the review explains what moved and why | #046, #106, #001 |
+| The release after | From the document to the book | #096 |
+
+The small points from the acceptance walk of 2026-12-28 go into the January
+release.
 
 ---
 
@@ -57,6 +73,45 @@ against, and what has shipped. It records no history — that lives in git and i
   the platform role (the successor ADR-0143 names).
 - **ADR:** ADR-0143. **Depends on:** #015 (shipped).
 
+### #089 — Agents: background Shirley jobs landing in a case
+
+- **Purpose:** a multi-step ask ("prepare the general meeting of fund X") runs
+  longer than a chat turn; the person's next turn waits behind it, and results
+  live only in the ephemeral chat history. An agent takes the task over, works
+  through it in the background and hands in a result.
+- **Decided (owner, 2026-12-28):**
+  - The result lands in a case as a proposal package, accepted item by item
+    (ADR-0138 §8). An agent proposes; it never writes into the working file.
+  - The turns a person can run at the same time are limited to about four,
+    split as they like: a live conversation, work in a case, two agents. A
+    limit per tenant stands beside it.
+  - Agents are visible and under control: which one works on what, since when
+    and at which step, a look at what it has done so far, and a stop. A
+    changed ask is a stop and a new start.
+- **Remaining:** a decision of record first; then the job table and the
+  runner, the agent's loop with a record of its steps, the surface, and
+  starting and landing. The `ask_shirley` job of ADR-0137, a record in
+  process memory, is the seed; the case already takes the `job_requested` and
+  `job_landed` lines. The decision of record settles:
+  - the turn rules. ADR-0144 runs one person's turns one after the other and
+    caps the whole process at four by default, so four turns for one person
+    need a change to both. The cap has not been measured with several people
+    at work.
+  - where the runner lives and what a restart does to a running job. The turn
+    gate is the memory of one process, so a separate worker would stand
+    outside it; the built-in scheduler (ADR-0117) runs in-process.
+  - the limits of one job: steps, time and cost on the tenant's key. A turn
+    ends after ten tool rounds today.
+  - untrusted content. Today's proposal call reads none by construction; an
+    agent that reads press or readings does (ADR-0022).
+  - whether a job needs a case from the start, and whether it can be started
+    from the voice call, whose only tool is read-only (ADR-0137).
+  - the surface: a Section under Assistants is the starting point, not a new
+    Area.
+- **ADR:** ADR-0138 §8 (landing contract), ADR-0144, ADR-0022; one of its own
+  at kickoff.
+- **Depends on:** #071 (shipped), #078 (shipped; the landing place).
+
 ### #070 — UX overhaul and user manual
 
 - **Purpose:** bring every Area to one consistent, calmer interface — one
@@ -84,23 +139,25 @@ against, and what has shipped. It records no history — that lives in git and i
 
 | Rank | ID | Title | ADR |
 |---|---|---|---|
-| 1 | #065 | openai SDK 3.x migration | — |
-| 2 | #066 | Installer: `--doctor` re-resolves the engine | ADR-0124 §1.1 |
-| 3 | #064 | Provider retry policy in the tick | ADR-0091, ADR-0125 |
-| 4 | #035 | DataStore decommission | ADR-0094 §5 |
-| 5 | #041 | Functional-currency identifier renames (`*_eur`) | ADR-0099, ADR-0101 |
-| 6 | #019 | Limit-set editing | ADR-0055–0057 |
-| 7 | #046 | Portfolio Review restructure (hierarchical tile sets) | — |
-| 8 | #001 | Portfolio Review PDF export and detail areas | ADR-0073 §5, ADR-0020 |
-| 9 | #063 | Market-data trading-hours awareness | ADR-0125 |
-| 10 | #042 | Live FX-rate supply | ADR-0099 §5, ADR-0091 |
-| 11 | #101 | Reading Desk: write each reading as its file completes | ADR-0139 |
-| 12 | #036 | Bloomberg live smoke | ADR-0090 – ADR-0093, ADR-0096 |
-| 13 | #102 | Preqin connector | ADR-0090 – ADR-0093, ADR-0096 |
-| 14 | #103 | SimCorp Dimension connector | — |
-| 15 | #007 | Investment sub-class field | — |
-| 16 | #031 | Sample-data fidelity follow-ups | ADR-0081 |
-| 17 | #067 | Provider channel Stage B: directory, relay, portal (paused) | ADR-0129 |
+| 1 | #046 | Portfolio Review restructure | — |
+| 2 | #106 | Explained changes: what moved and why | ADR-0139 |
+| 3 | #001 | Portfolio Review PDF export and detail areas | ADR-0073 §5, ADR-0020 |
+| 4 | #096 | Reading Desk as a data source for the book | ADR-0139, ADR-0092 |
+| 5 | #065 | openai SDK 3.x migration | — |
+| 6 | #066 | Installer: `--doctor` re-resolves the engine | ADR-0124 §1.1 |
+| 7 | #064 | Provider retry policy in the tick | ADR-0091, ADR-0125 |
+| 8 | #035 | DataStore decommission | ADR-0094 §5 |
+| 9 | #041 | Functional-currency identifier renames (`*_eur`) | ADR-0099, ADR-0101 |
+| 10 | #019 | Limit-set editing | ADR-0055–0057 |
+| 11 | #063 | Market-data trading-hours awareness | ADR-0125 |
+| 12 | #042 | Live FX-rate supply | ADR-0099 §5, ADR-0091 |
+| 13 | #101 | Reading Desk: write each reading as its file completes | ADR-0139 |
+| 14 | #036 | Bloomberg live smoke | ADR-0090 – ADR-0093, ADR-0096 |
+| 15 | #102 | Preqin connector | ADR-0090 – ADR-0093, ADR-0096 |
+| 16 | #103 | SimCorp Dimension connector | — |
+| 17 | #007 | Investment sub-class field | — |
+| 18 | #031 | Sample-data fidelity follow-ups | ADR-0081 |
+| 19 | #067 | Provider channel Stage B: directory, relay, portal (paused) | ADR-0129 |
 
 **Not yet ranked** — decided items, in ID order. Each gets its rank by an owner
 decision when it is taken up.
@@ -119,13 +176,88 @@ decision when it is taken up.
 | #086 | Stated-vs-book performance reconciliation | — |
 | #087 | Prospective-commitment impact | ADR-0104 |
 | #088 | Hedge ratio and currency exposure per fund | — |
-| #089 | Background Shirley jobs landing in a case | — |
 | #090 | Generated briefing documents | ADR-0073 §5 |
 | #091 | Dictated conversation notes | ADR-0136 |
-| #096 | Reading Desk as a data source for the book | ADR-0139, ADR-0092 |
 | #100 | Remove the deprecated environment bot-token path | ADR-0112 |
 | #104 | View-model layer for the large route modules | — |
 | #105 | Split the investment import service | — |
+
+### #046 — Portfolio Review restructure
+
+- **Purpose:** show the whole book hierarchically, with no filter interaction:
+  the portfolio aggregate, then one aggregate per sub-asset class, then each
+  investment. The six-tile layout goes: it looks like a first version and
+  shows figures without telling their story (owner, 2026-12-28).
+- **Remaining:** everything, a concept with a mockup first — what takes the
+  place of the six tiles, a reporting period the reader chooses instead of a
+  single as-of date, and the place of the commentary (#106) at each level.
+  Aggregation reuses the converted review seam server-side
+  (`investment_ids`). A short surface ADR at kickoff. The rebuilt Section is
+  also Investor Communication's part of the UX overhaul (#070): it is built
+  on the pf vocabulary and closes the Area's row of the acceptance checklist
+  in [`docs/ux/ui-standards.md`](ux/ui-standards.md).
+- **Depends on:** #013 (shipped). Starting basis for #047.
+
+### #106 — Explained changes: what moved and why
+
+- **Purpose:** a chart shows that a figure moved, not why. A short text joins
+  the two sources PortfoliFLOW already has: the book gives the movement, the
+  Reading Desk the reason — "the NAV of fund A rose by 10 % in the period;
+  the quarterly report names the revaluation of company B".
+- **Decided (owner, 2026-12-28):** no commentary that repeats what the reader
+  sees in the chart; the period is chosen, not fixed to the time since the
+  last sign-in.
+- **Remaining:** everything, with a decision of record. The movement is
+  computed, not written by the model, and separates payments from valuation:
+  a NAV that rose because of a capital call has gained nothing. The reason
+  comes from the readings assigned to the investment; the quarterly profile
+  has fields for material valuation changes, new investments and exits. Each
+  reason names its reading and page, as the model read them (#097). To
+  settle: what the text says when no reading covers the period, whether it is
+  stored, and whether an agent (#089) writes it.
+- **ADR:** ADR-0139 for the readings; one of its own at kickoff.
+- **Depends on:** #095 (shipped), #046 for the surface. #093 would take the
+  explanation down to the portfolio companies, #045 separates the currency
+  effect.
+
+### #001 — Portfolio Review PDF export and detail areas
+
+- **Purpose:** turn the review into a report an investor can pull at any time,
+  exportable as PDF, with detail areas and reproducible snapshots.
+- **Remaining:** PDF export over the existing bundle contract (server-side
+  Plotly via `kaleido`, ADR-0073 §5); detail areas; branding with the tenant's
+  logo and colours. PDF vs. HTML with print CSS is still open.
+- **ADR:** ADR-0073 §5; ADR-0020 (Proposed — the three-layer reporting design).
+- **Depends on:** #046. #090 names this item's export path.
+
+### #096 — Reading Desk as a data source for the book
+
+- **Purpose:** a reading holds the NAV and the cashflows a GP document
+  states, but nothing of it reaches the book — #095 writes no book table,
+  and the PM types the figures in by hand. As long as that is so, the book is
+  only as current as the last workbook or the last typing.
+- **Direction (owner, 2026-12-28):** the way into the book starts at the
+  document, which every tenant receives, not at a connector per bookkeeping
+  system. GP mails are forwarded to an address of the tenant's own; the
+  Reading Desk reads the attachment and turns it into a booking proposal with
+  source and page; one person checks, a second releases. Downstream systems
+  get a neutral export file.
+- **Remaining:** a decision of record, then the build, in slices that can
+  ship one by one: the proposal from a reading, the release by a second
+  person, the mail intake, the export. To settle:
+  - the booking object. Capital calls and distributions are ordinary
+    cashflows, not trade tickets (ADR-0128, R-3), so the ticket flow does not
+    cover them; whether the cash position moves with the booking.
+  - the release. Trade tickets record who proposed and who approved, but one
+    person may be both; nothing enforces two people yet.
+  - the mail intake. Nothing receives mail today: which senders count, how an
+    attachment from outside is handled, and what a local installation does.
+  - provenance (`ingest_origin`), conflicts with values already in the book,
+    and precedence beside the Excel import, Yahoo Finance and Bloomberg.
+  - bank details stay excluded (ADR-0139): a proposal books, it does not pay.
+- **ADR:** ADR-0139 (no book writes in v1); ADR-0092 for `ingest_origin`
+  and the Excel precedence; ADR-0128 for the approval columns.
+- **Depends on:** #095 (shipped).
 
 ### #065 — openai SDK 3.x migration
 
@@ -195,28 +327,6 @@ decision when it is taken up.
 - **Remaining:** an edit mode for limit sets — validation, historisation by
   `effective_from` (limit sets stay immutable), audit trail.
 - **ADR:** ADR-0055, ADR-0056, ADR-0057.
-
-### #046 — Portfolio Review restructure (hierarchical tile sets)
-
-- **Purpose:** show the whole book hierarchically, with no filter interaction:
-  the portfolio aggregate, then one aggregate per sub-asset class, then one
-  six-tile set per investment.
-- **Remaining:** everything; aggregation reuses the converted review seam
-  server-side (`investment_ids`). A short surface ADR at kickoff. The rebuilt
-  Section is also Investor Communication's part of the UX overhaul (#070): it
-  is built on the pf vocabulary and closes the Area's row of the acceptance
-  checklist in [`docs/ux/ui-standards.md`](ux/ui-standards.md).
-- **Depends on:** #013 (shipped). Starting basis for #047.
-
-### #001 — Portfolio Review PDF export and detail areas
-
-- **Purpose:** turn the review into a report an investor can pull at any time,
-  exportable as PDF, with detail areas and reproducible snapshots.
-- **Remaining:** PDF export over the existing bundle contract (server-side
-  Plotly via `kaleido`, ADR-0073 §5); detail areas; branding. PDF vs. HTML with
-  print CSS is still open.
-- **ADR:** ADR-0073 §5; ADR-0020 (Proposed — the three-layer reporting design).
-- **Depends on:** #046. #090 names this item's export path.
 
 ### #063 — Market-data trading-hours awareness
 
@@ -462,17 +572,6 @@ decision when it is taken up.
   `type_specific_data`), shown on the investment and readable by Shirley.
   Ties into #045.
 
-### #089 — Background Shirley jobs landing in a case
-
-- **Purpose:** a multi-step ask ("put together everything I need for the AGM")
-  runs longer than a chat turn; the person's next turn waits behind it, and
-  results live only in the ephemeral chat history.
-- **Remaining:** a job runner (the `ask_shirley` job of ADR-0137 is the seed)
-  with the case as the inbox — progress line, result as a proposal package
-  accepted item by item, system lines on request and landing.
-- **Depends on:** #071 (shipped; a job runs as a turn under its owner's key),
-  #078 (shipped; the landing place).
-
 ### #090 — Generated briefing documents
 
 - **Purpose:** Shirley's output is chat prose; a composed memo — per fund:
@@ -489,18 +588,6 @@ decision when it is taken up.
 - **Remaining:** dictate into a case's Conversations through the
   speech-to-text port; the transcript lands as a note draft the PM edits.
 - **ADR:** ADR-0136. **Depends on:** #078 (shipped).
-
-### #096 — Reading Desk as a data source for the book
-
-- **Purpose:** a reading holds the NAV and the cashflows a GP document
-  states, but nothing of it reaches the book — #095 writes no book table,
-  and the PM types the figures in by hand.
-- **Remaining:** taking a NAV or a cashflow from a reading into the book
-  with the PM's confirmation; provenance (`ingest_origin`), conflicts with
-  values already in the book, and precedence beside the Excel import, Yahoo
-  Finance and Bloomberg. Needs its own decision of record.
-- **ADR:** ADR-0139 (no book writes in v1); ADR-0092 for `ingest_origin`
-  and the Excel precedence. **Depends on:** #095 (shipped).
 
 ### #100 — Remove the deprecated environment bot-token path
 

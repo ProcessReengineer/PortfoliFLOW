@@ -7,6 +7,8 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
 
 ## [Unreleased]
 
+## [2026.12.0] — 2026-12-28
+
 ### Added
 
 - **Start-up schema check** (roadmap #099). `portfoliflow-web`,

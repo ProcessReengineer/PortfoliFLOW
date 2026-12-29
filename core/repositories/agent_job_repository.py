@@ -707,7 +707,8 @@ class AgentJobRepository(BaseRepository):
         calls = [] if tool_calls is None else tool_calls
         _validate_tool_calls(calls)
         consumed = {} if usage is None else usage
-        _require_object(consumed, "usage")
+        if not isinstance(consumed, dict):
+            raise _invalid("A step's usage must be an object.", "usage")
         found = (
             await self._session.execute(
                 select(AgentJobStep.job_id).where(AgentJobStep.id == step_id)

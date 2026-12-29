@@ -88,26 +88,24 @@ release.
   - Agents are visible and under control: which one works on what, since when
     and at which step, a look at what it has done so far, and a stop. A
     changed ask is a stop and a new start.
-- **Remaining:** a decision of record first; then the job table and the
-  runner, the agent's loop with a record of its steps, the surface, and
-  starting and landing. The `ask_shirley` job of ADR-0137, a record in
-  process memory, is the seed; the case already takes the `job_requested` and
-  `job_landed` lines. The decision of record settles:
-  - the turn rules. ADR-0144 runs one person's turns one after the other and
-    caps the whole process at four by default, so four turns for one person
-    need a change to both. The cap has not been measured with several people
-    at work.
-  - where the runner lives and what a restart does to a running job. The turn
-    gate is the memory of one process, so a separate worker would stand
-    outside it; the built-in scheduler (ADR-0117) runs in-process.
-  - the limits of one job: steps, time and cost on the tenant's key. A turn
-    ends after ten tool rounds today.
-  - untrusted content. Today's proposal call reads none by construction; an
-    agent that reads press or readings does (ADR-0022).
-  - whether a job needs a case from the start, and whether it can be started
-    from the voice call, whose only tool is read-only (ADR-0137).
-  - the surface: a Section under Assistants is the starting point, not a new
-    Area.
+- **Shipped so far (strand AG-1 — nothing a person can start yet):** the
+  decision of record (ADR-0152); the record of a job and its steps
+  (`agent_jobs`, `agent_job_steps`, migration `b040`) with a repository that
+  owns the state machine; a turn key that names a job, so a job's work steps
+  neither wait for their owner's live turn nor hold it up; the machine's and
+  the tenant's limit (`AGENT_CONCURRENCY_LIMIT`, `AGENT_JOBS_PER_TENANT`) and
+  the limits of a person and of one job as named constants; admission from
+  counts alone — run, queued with its reason, or refused; the tenant's
+  switch `agents.enabled`, on unless set to `false`, on the Admin card and
+  marked dormant there. The strand's decisions:
+  `docs/concepts/agents-build-decisions.md`.
+- **Remaining, in order:** the loop (strand AG-2: plan, press, work steps
+  and compose; limits, usage, stop, restart and the `job_ended` line); the
+  surface (AG-3: the Section *Agents* under Assistants, the record view, the
+  case's line); start and landing (AG-4: the two gestures, *Run again*, and
+  last, starting by word). The `ask_shirley` job of ADR-0137, a record in
+  process memory, is the seed of the runner; the case already takes the
+  `job_requested` and `job_landed` lines.
 - **ADR:** ADR-0152; ADR-0138 §8 (landing contract), ADR-0144, ADR-0022.
 - **Depends on:** #071 (shipped), #078 (shipped; the landing place).
 

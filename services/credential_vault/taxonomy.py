@@ -54,6 +54,11 @@ voice half and the text-to-speech ``base_url``) and one new field attribute,
 :attr:`ProviderField.choices`. ADR-0137 is the sixth: a new tenant-scoped
 provider, ``voice_call``, with its own key, the tenant's opt-in switch for the
 voice call and its conversation-layer settings — no environment link.
+ADR-0152 §12 is the seventh: a config-only provider, ``agents``, whose one
+field is the tenant's switch for agents — the first switch that is on when
+nothing is stored, so its truth rule lives with its consumer
+(``services/agents/switch.py``) and not in the ``true``-is-on reading the
+other switches share.
 """
 
 from __future__ import annotations
@@ -378,6 +383,24 @@ _V1_DECLARATIONS: tuple[ProviderDeclaration, ...] = (
             ProviderField(name="voice", is_secret=False, scopes=_TENANT),
             ProviderField(name="language", is_secret=False, scopes=_TENANT),
             ProviderField(name="base_url", is_secret=False, scopes=_TENANT),
+        ),
+        managed_by_matrix=False,
+        env_fallback=False,
+        optional=True,
+    ),
+    # Agents (ADR-0152 §12, annex amendment to ADR-0112 §3). One config-only
+    # declaration, one field: the tenant's switch for agents — Shirley
+    # working on a job in the background. Unlike every switch above it is
+    # **on unless the stored value is ``false``**: no row, a disabled row and
+    # an empty value all mean on, and ``services/agents/switch.py`` is the
+    # one place that says so. ``env_fallback=False``: the machine is switched
+    # by ``AGENT_CONCURRENCY_LIMIT=0`` (ADR-0152 §4.2), a tenant only by its
+    # owner, so no environment variable links to this field.
+    # ``optional=True`` because there is no credential to be missing.
+    ProviderDeclaration(
+        provider="agents",
+        fields=(
+            ProviderField(name="enabled", is_secret=False, scopes=_TENANT, choices=BOOLEAN_CHOICES),
         ),
         managed_by_matrix=False,
         env_fallback=False,

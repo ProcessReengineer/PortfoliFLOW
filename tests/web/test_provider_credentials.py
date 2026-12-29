@@ -2355,3 +2355,118 @@ async def test_the_voice_call_card_offers_load_buttons_on_model_and_voice(
     assert "voice_call-voice-catalog" not in member_body
     assert "Load voices" not in member_body
     assert "voice-call/catalog" not in member_body
+
+
+# ---------------------------------------------------------------------------
+# The agents card (ADR-0152 §12)
+# ---------------------------------------------------------------------------
+
+_AGENTS_SWITCH = "tenant-agents-enabled"
+
+
+async def test_the_agents_card_carries_its_copy_and_is_marked_dormant(
+    client_factory: Any,
+    vault_key: str,
+) -> None:
+    """The card exists because the declaration does; its pill says nothing reads it yet."""
+    client = await client_factory("owner")
+    response = await client.get(_SECTION_URL, follow_redirects=False)
+
+    assert response.status_code == 200
+    body = response.text
+    card = _card_html(body, "Agents")
+    dormant = "dormant — nothing reads this switch yet; agents arrive with the January release"
+    assert re.search(rf">Agents</h4>\s*<span[^>]*>{re.escape(dormant)}</span>", body)
+    copy = html.unescape(_card_copy(card))
+    assert (
+        "Shirley working on a longer ask in the background and handing in proposals on a "
+        "case — the on/off switch for this tenant." in copy
+    )
+    assert "On unless switched off — not set counts as on." in copy
+    assert "Each agent spends on this tenant's model key." in copy
+    assert body.count('<input type="hidden" name="provider" value="agents">') >= 1
+    assert re.search(
+        rf'<label class="pf-switch"><input type="checkbox"\s+id="{_AGENTS_SWITCH}"', card
+    )
+
+
+async def test_the_agents_switch_is_on_when_nothing_is_stored(
+    client_factory: Any,
+    app_engine: AsyncEngine,
+    vault_key: str,
+) -> None:
+    """Not set counts as on, and the first flip offers ``false``."""
+    client = await client_factory("owner")
+    response = await client.get(_SECTION_URL, follow_redirects=False)
+
+    assert await _read_row(app_engine, scope="tenant", provider="agents", key="enabled") is None
+    checkbox = _switch_input(response.text, _AGENTS_SWITCH)
+    assert re.search(r"\schecked\b", checkbox) is not None
+    assert 'hx-vals=\'{"value": "false"}\'' in checkbox
+    row_html = _row_html(response.text, _AGENTS_SWITCH)
+    assert '<span class="pf-credentials__switch-state">on</span>' in row_html
+
+    # Every other switch keeps the rule it had: nothing stored is off.
+    voice = _switch_input(response.text, "tenant-voice-enabled")
+    assert re.search(r"\schecked\b", voice) is None
+    assert 'hx-vals=\'{"value": "true"}\'' in voice
+
+
+async def test_the_agents_switch_saves_false_and_true_and_renders_its_state(
+    client_factory: Any,
+    app_engine: AsyncEngine,
+    vault_key: str,
+) -> None:
+    """Each flip stores the boolean pair and the re-render offers the opposite flip."""
+    client = await client_factory("owner")
+    csrf = await _section_csrf(client)
+
+    for value, other, state in (("false", "true", "off"), ("true", "false", "on")):
+        response = await client.post(
+            _TENANT_URL,
+            data={
+                "csrf_token": csrf,
+                "provider": "agents",
+                "key": "enabled",
+                "value": value,
+                "action": "save",
+            },
+            follow_redirects=False,
+        )
+        assert response.status_code == 200, value
+        row = await _read_row(app_engine, scope="tenant", provider="agents", key="enabled")
+        assert row is not None
+        assert row.value_plain == value
+
+        checkbox = _switch_input(response.text, _AGENTS_SWITCH)
+        assert (re.search(r"\schecked\b", checkbox) is not None) is (value == "true"), value
+        assert f'hx-vals=\'{{"value": "{other}"}}\'' in checkbox, value
+        row_html = _row_html(response.text, _AGENTS_SWITCH)
+        assert f'<span class="pf-credentials__switch-state">{state}</span>' in row_html, value
+
+
+async def test_a_disabled_agents_row_reads_as_on(
+    client_factory: Any,
+    app_engine: AsyncEngine,
+    vault_key: str,
+) -> None:
+    """A stored ``false`` that is disabled does not count: the switch is on again."""
+    client = await client_factory("owner")
+    csrf = await _section_csrf(client)
+    base = {"csrf_token": csrf, "provider": "agents", "key": "enabled"}
+    saved = await client.post(
+        _TENANT_URL, data={**base, "value": "false", "action": "save"}, follow_redirects=False
+    )
+    assert saved.status_code == 200
+
+    disabled = await client.post(
+        _TENANT_URL, data={**base, "value": "", "action": "disable"}, follow_redirects=False
+    )
+
+    assert disabled.status_code == 200
+    row = await _read_row(app_engine, scope="tenant", provider="agents", key="enabled")
+    assert row is not None
+    assert (row.value_plain, row.enabled) == ("false", False)
+    checkbox = _switch_input(disabled.text, _AGENTS_SWITCH)
+    assert re.search(r"\schecked\b", checkbox) is not None
+    assert 'hx-vals=\'{"value": "false"}\'' in checkbox

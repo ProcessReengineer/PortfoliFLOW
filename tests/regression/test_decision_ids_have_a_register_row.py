@@ -47,6 +47,7 @@ _SKIPPED_DIRECTORIES = frozenset({"__pycache__", "node_modules", "atlas"})
 #: An ID is not the tail of a longer one: ``RD-D-3`` is not ``D-3``.
 _NOT_INSIDE_A_WORD = r"(?<![A-Za-z0-9-])"
 
+_AGENTS = "docs/concepts/agents-build-decisions.md"
 _CASES = "docs/concepts/cases-build-decisions.md"
 _HOSTING = "docs/concepts/hosting-readiness-decisions.md"
 _READING_DESK = "docs/concepts/reading-desk-build-decisions.md"
@@ -54,6 +55,9 @@ _UX_A6 = "docs/concepts/ux-strand-a6-decisions.md"
 
 #: Family of decision IDs → its pattern and the register that holds its rows.
 _REGISTERS: dict[str, tuple[str, str]] = {
+    # ``D-AG-<strand>-<n>``; the mockup's ``D-AG-M-n`` is another family and
+    # does not match, its strand part being a letter.
+    "D-AG": (r"D-AG-\d+[a-z]?-\d+[a-z]?", _AGENTS),
     "D-CS-B": (r"D-CS-B-\d+[a-z]?", _CASES),
     "D-CS-M": (r"D-CS-M-\d+[a-z]?", _CASES),
     "D-4a to D-5c": (r"D-[45][a-c]-\d+[a-z]?", _CASES),

@@ -524,6 +524,7 @@ async def test_aj05_step_refusals(app_engine: AsyncEngine, seed_tenant) -> None:
         with pytest.raises(AgentJobInvalid) as excinfo:
             await repo.complete_step(step.id, outcome="ended", now=_T2, usage=[1])
         assert excinfo.value.field == "usage"
+        assert "A step's usage must be an object." in str(excinfo.value)
         [still_open] = await repo.list_steps(job.id)
         assert still_open == step
 

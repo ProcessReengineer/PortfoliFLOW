@@ -7,6 +7,37 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
 
 ## [Unreleased]
 
+### Added
+
+- **Agents, the record and the rules** (ADR-0152, roadmap #089; nothing a
+  person can start yet). An agent is Shirley working on one ask in the
+  background and handing in a proposal package on a case. This release part
+  lays what the runner and the surface stand on:
+  - Migration `b040` adds `agent_jobs` and `agent_job_steps`, both under
+    row-level security: a job with its ask, state, plan, limits and usage,
+    and one row per stage and step with the tools called and their
+    arguments — never a tool's result. **Run `alembic upgrade head`**; a web
+    process does not start on a schema that is behind.
+  - A turn's key can name one of a person's jobs. A job's work steps then
+    neither wait for their owner's live turn nor hold it up, and they count
+    under the same ceiling, `AI_TURN_CONCURRENCY_LIMIT`.
+  - Two settings, checked at start-up and logged beside the ceiling:
+    `AGENT_CONCURRENCY_LIMIT` — jobs that may run at once on the machine, 0
+    to the ceiling minus one, unset = the ceiling minus one, `0` switches
+    agents off — and `AGENT_JOBS_PER_TENANT` — jobs that may run at once for
+    one tenant, default 3. A value out of bounds stops the start with the
+    reason.
+  - The limits of a person and of one job are named constants
+    (`services/agents/limits.py`): three running and six unfinished jobs per
+    person; six work steps, three press queries, ten tool rounds per step,
+    twenty minutes and 800,000 tokens per job.
+  - Admission decides from counts alone whether a start runs, is queued —
+    saying whether it waits for the person's, the tenant's or the machine's
+    limit — or is refused.
+  - **Admin › Providers & Credentials** has a card *Agents* with one switch
+    per tenant. Agents are on unless it is switched off; nothing stored
+    counts as on. The card says that nothing reads the switch yet.
+
 ## [2026.12.0] — 2026-12-28
 
 ### Added

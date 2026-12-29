@@ -58,7 +58,10 @@ Four rules this module exists to keep:
   provider-channel card (ADR-0131) is the first whose pill says
   **dormant**: its one switch is declared and saved like every other row,
   and nothing reads it until the channel's consumers land (Stage B, SB-6)
-  — the pill states that rather than implying a live effect. A row an
+  — the pill states that rather than implying a live effect. The agents
+  card (ADR-0152 §12) is the second: its switch is declared, saved and
+  shown by its own rule — on unless ``false`` — and nothing reads it until
+  the agents' start gestures land (D-AG-1-21). A row an
   operator writes must never *look* consumed when it is not — nor look
   live when it is only stored.
 
@@ -117,6 +120,7 @@ from core.repositories.scoped_setting_repository import (
 )
 from core.repositories.user_repository import UserDTO
 from services import telegram_pairing
+from services.agents.switch import AGENTS_PROVIDER, AGENTS_SWITCH_KEY, agents_switch_is_on
 from services.auth.session import SessionDTO
 from services.credential_vault import (
     PROVIDER_TAXONOMY,
@@ -191,11 +195,14 @@ _USER_PANEL_EXCLUDED: frozenset[tuple[str, str]] = frozenset({("telegram", "chat
 
 #: Whether anything reads a provider's rows *yet*. Rendered as a pill on
 #: every provider card. Every entry is live except ``provider_channel``,
-#: which stays dormant until its reader lands (ADR-0131 §4, SB-6). The
+#: which stays dormant until its reader lands (ADR-0131 §4, SB-6), and
+#: ``agents``, dormant until the start gestures read the switch. The
 #: Telegram entry keeps the restart caveat, because the dispatcher set is
 #: discovered once at bot start (ADR-0112 §5, D2) and a token written
 #: here is therefore not live the way an OpenRouter key is.
 _CONSUMER_STATUS: dict[str, str] = {
+    # ADR-0152 §12, D-AG-1-21: stored and shown, read by nothing yet.
+    "agents": "dormant — nothing reads this switch yet; agents arrive with the January release",
     "openfigi": "live — saves apply instantly",
     "openrouter": "live — saves apply instantly",
     # ADR-0131 §4: dormant until a reader lands (SB-6) — the pill is a
@@ -213,6 +220,10 @@ _CONSUMER_STATUS: dict[str, str] = {
 #: One-line purpose per provider, rendered under the card title. Presentational
 #: only; public naming rules apply ("Watch Desk", never the internal agent name).
 _PROVIDER_DESCRIPTIONS: dict[str, str] = {
+    "agents": (
+        "Shirley working on a longer ask in the background and handing in proposals on a "
+        "case — the on/off switch for this tenant."
+    ),
     "openfigi": "Identifier resolution for market data (ISIN and ticker lookup).",
     "openrouter": (
         "The LLM provider behind Shirley, the Reading Desk, web research and the "
@@ -234,6 +245,7 @@ _PROVIDER_DESCRIPTIONS: dict[str, str] = {
 
 #: Presentational only — the taxonomy key stays the wire value.
 _PROVIDER_LABELS: dict[str, str] = {
+    "agents": "Agents",
     "openfigi": "OpenFIGI",
     "openrouter": "OpenRouter",
     "provider_channel": "Provider channel",
@@ -267,6 +279,11 @@ _FIELD_LABELS: dict[str, str] = {
 #: Short per-field explanation rendered under the input. Keyed by
 #: (provider, key); absent means no hint line.
 _FIELD_HINTS: dict[tuple[str, str], str] = {
+    ("agents", "enabled"): (
+        "On unless switched off — not set counts as on. While off, no agent can be started "
+        "and the start gestures are not shown; what agents did before stays readable. Each "
+        "agent spends on this tenant's model key."
+    ),
     ("openrouter", "model"): (
         "The model Shirley uses. Leave empty for the built-in default, the "
         "newest Claude Sonnet on OpenRouter."
@@ -667,7 +684,16 @@ def _field_view(
     judge it (enabled, and ``true`` case-insensitive); an absent or disabled
     row is off on the card, and a flip of a disabled switch saves ``true``,
     which re-enables the row.
+
+    The agents' switch is the one exception, by its own rule (ADR-0152 §12):
+    it is on unless the stored value is ``false``, so an absent or disabled
+    row is **on** on the card and its flip saves ``false``.
     """
+    stored = row.value_plain if (row is not None and row.enabled) else None
+    if (provider, field.name) == (AGENTS_PROVIDER, AGENTS_SWITCH_KEY):
+        switch_on = agents_switch_is_on(stored)
+    else:
+        switch_on = (stored or "").strip().lower() == "true"
     return {
         "provider": provider,
         "key": field.name,
@@ -676,12 +702,7 @@ def _field_view(
         "is_secret": field.is_secret,
         "choices": sorted(field.choices) if field.choices is not None else None,
         "switch": field.is_switch,
-        "switch_on": (
-            field.is_switch
-            and row is not None
-            and row.enabled
-            and (row.value_plain or "").strip().lower() == "true"
-        ),
+        "switch_on": field.is_switch and switch_on,
         "is_set": row is not None,
         "secret_hint": row.secret_hint if row is not None else None,
         "value": (row.value_plain or "") if (row is not None and not field.is_secret) else "",

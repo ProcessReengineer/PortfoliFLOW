@@ -249,6 +249,17 @@ def test_tx04_provider_channel_declaration_matches_adr_0131() -> None:
     assert declaration.optional is True
 
 
+def test_tx04_agents_declaration_matches_adr_0152() -> None:
+    """ADR-0152 §12: one config field, ``enabled``, tenant scope, no environment fallback."""
+    declaration = declaration_for("agents")
+    assert [field.name for field in declaration.secret_fields] == []
+    assert [field.name for field in declaration.config_fields] == ["enabled"]
+    assert declaration.fields[0].scopes == frozenset({"tenant"})
+    assert declaration.managed_by_matrix is False
+    assert declaration.env_fallback is False
+    assert declaration.optional is True
+
+
 def test_tx04_voice_call_declaration_matches_adr_0137() -> None:
     """ADR-0137 §7: own key, a switch, five settings; tenant scope; no env fallback; optional."""
     declaration = declaration_for("voice_call")
@@ -396,6 +407,12 @@ def test_tx06_voice_call_has_no_env_link_in_either_table() -> None:
     assert "voice_call" not in _ENV_CONFIG_FIELDS
 
 
+def test_tx06_agents_has_no_env_link_in_either_table() -> None:
+    """ADR-0152 §12: no environment variable switches a tenant's agents."""
+    assert "agents" not in _ENV_CREDENTIAL_FIELDS
+    assert "agents" not in _ENV_CONFIG_FIELDS
+
+
 # ---------------------------------------------------------------------------
 # TX-07: the choices field attribute (ADR-0136 §3)
 # ---------------------------------------------------------------------------
@@ -449,6 +466,7 @@ _SWITCH_FIELDS = {
     ("voice", "enabled"),
     ("provider_channel", "enabled"),
     ("voice_call", "enabled"),
+    ("agents", "enabled"),
 }
 
 

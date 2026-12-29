@@ -20,11 +20,19 @@ trustworthy. A press note and the note of a step that read a reading rest
 on content from outside (ADR-0152 §6.5), and the prompt of each call says
 how such content is treated.
 
+What a part cannot do is end its fence. Every part is made inert before it
+is fenced (:func:`inert`): a run of three or more angle brackets is broken
+by spaces, as the tool registry breaks its own delimiter in an untrusted
+result (ADR-0022). No text inside a fence then reads as a marker, or as the
+runner's own words behind one (finding 2b-F-1). The record keeps every text
+as it was written; only what a call reads is made inert.
+
 Standard library only: no database, no model client, no request.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
@@ -46,6 +54,9 @@ _FILE_OPEN: Final = "<<<WORKING FILE>>>"
 _FILE_CLOSE: Final = "<<<END WORKING FILE>>>"
 _NOTES_OPEN: Final = "<<<NOTES>>>"
 _NOTES_CLOSE: Final = "<<<END NOTES>>>"
+
+#: A run of three or more of one angle bracket: what a marker begins or ends with.
+_BRACKET_RUN: Final = re.compile(r"<{3,}|>{3,}")
 
 _NO_NOTES: Final = "(no notes yet)"
 _EMPTY_NOTE: Final = "(nothing noted)"
@@ -75,6 +86,16 @@ def _clip(text: str, limit: int) -> str:
     return (stripped[:keep].rstrip() + _CUT)[:limit]
 
 
+def inert(text: str) -> str:
+    """Return ``text`` with every run of three or more angle brackets broken by spaces.
+
+    A fence's markers begin with ``<<<`` and end with ``>>>``. A text that
+    stands inside a fence carries neither after this, so it cannot close the
+    fence. One or two brackets in a row are left as written.
+    """
+    return _BRACKET_RUN.sub(lambda run: " ".join(run.group()), text)
+
+
 def clip_ask(ask: str) -> str:
     """Return the ask as a call reads it: stripped, at most :data:`ASK_MAX_CHARS`."""
     return _clip(ask, ASK_MAX_CHARS)
@@ -87,7 +108,7 @@ def clip_note(note: str) -> str:
 
 def ask_block(ask: str) -> str:
     """Return the ask in its fence, under its heading."""
-    return f"The PM's ask:\n{_ASK_OPEN}\n{clip_ask(ask)}\n{_ASK_CLOSE}"
+    return f"The PM's ask:\n{_ASK_OPEN}\n{clip_ask(inert(ask))}\n{_ASK_CLOSE}"
 
 
 def file_block(file_text: str) -> str:
@@ -100,7 +121,7 @@ def file_block(file_text: str) -> str:
     """
     return (
         "The working file of the case, as the PM sees it now:\n"
-        f"{_FILE_OPEN}\n{file_text}\n{_FILE_CLOSE}"
+        f"{_FILE_OPEN}\n{inert(file_text)}\n{_FILE_CLOSE}"
     )
 
 
@@ -119,10 +140,10 @@ def notes_block(notes: Sequence[StepNote]) -> str:
     for note in notes:
         if note.kind == "work":
             work_position += 1
-            heading = f"Step {work_position} — {note.title}"
+            heading = f"Step {work_position} — {inert(note.title)}"
         else:
-            heading = f"Press — {note.title}"
-        parts.append(f"{heading}\n{clip_note(note.note) or _EMPTY_NOTE}")
+            heading = f"Press — {inert(note.title)}"
+        parts.append(f"{heading}\n{clip_note(inert(note.note)) or _EMPTY_NOTE}")
     body = "\n\n".join(parts) if parts else _NO_NOTES
     return f"The notes so far, oldest first:\n{_NOTES_OPEN}\n{body}\n{_NOTES_CLOSE}"
 
@@ -136,5 +157,6 @@ __all__ = [
     "clip_ask",
     "clip_note",
     "file_block",
+    "inert",
     "notes_block",
 ]

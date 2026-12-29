@@ -22,7 +22,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Final
 
-from services.agents.context import NOTE_MAX_CHARS, StepNote, ask_block, notes_block
+from services.agents.context import NOTE_MAX_CHARS, StepNote, ask_block, inert, notes_block
 from services.agents.plan import Plan
 
 _PLAN_OPEN: Final = "<<<PLAN>>>"
@@ -63,7 +63,7 @@ def _plan_block(plan: Plan, position: int) -> str:
             mark = " (this step)"
         else:
             mark = ""
-        lines.append(f"{number}. {step.title}{mark}")
+        lines.append(f"{number}. {inert(step.title)}{mark}")
     return "Your plan:\n" + "\n".join([_PLAN_OPEN, *lines, _PLAN_CLOSE])
 
 
@@ -92,7 +92,8 @@ def work_step_text(*, ask: str, plan: Plan, position: int, notes: Sequence[StepN
             ask_block(ask),
             _plan_block(plan, position),
             notes_block(notes),
-            f"This step, {position} of {len(plan.steps)}: {step.title}\n{step.instruction}",
+            f"This step, {position} of {len(plan.steps)}: {inert(step.title)}\n"
+            f"{inert(step.instruction)}",
         ]
     )
 

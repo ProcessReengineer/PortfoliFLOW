@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) 2025-2026 Sönke Pinkernelle
 
-"""The fixed texts of admission: the refusal and the three reasons.
+"""The fixed texts of admission, and of a job that reached a limit.
 
 ADR-0152 §4.4: a queued job "says why", and "the seventh start is refused
 with a fixed text". The sentences are those of the approved surface mockup
@@ -9,14 +9,25 @@ with a fixed text". The sentences are those of the approved surface mockup
 states and written as a word, never typed into the sentence (D-AG-1-22): a
 changed limit changes the text with it.
 
+ADR-0152 §5.2: a job that reaches a limit hands in what it has, and its
+package "says at which step the job ended and why". The sentence and its two
+reasons are the mockup's as well. A reason completes a sentence, so it is
+stored as it stands here and the surface prints it without rewriting.
+
 Plain text for the caller to escape; no markup, no request, no database.
 """
 
 from __future__ import annotations
 
-from typing import Final
+from typing import Final, Literal
 
 from services.agents.admission import AdmissionLimits, WaitReason
+
+LimitReason = Literal["time", "tokens"]
+"""The limits at which a job hands in what it has (ADR-0152 §5.2)."""
+
+LIMIT_REASONS: Final[tuple[LimitReason, ...]] = ("time", "tokens")
+"""Every limit reason, the time limit first."""
 
 _WORDS: Final[tuple[str, ...]] = (
     "no",
@@ -93,4 +104,43 @@ def wait_reason_text(
     return "Every agent place on this machine is taken."
 
 
-__all__ = ["count_word", "refusal_text", "wait_reason_text"]
+def limit_reason_text(reason: LimitReason) -> str:
+    """Return why a job ended at a limit, as the end of a sentence.
+
+    This is the text a job that landed at a limit stores as its reason.
+
+    Args:
+        reason: The limit the job reached.
+
+    Returns:
+        The reason, without a capital and without a full stop.
+    """
+    if reason == "time":
+        return "its time limit was reached"
+    return "its token budget was used up"
+
+
+def ended_at_limit_text(*, step: int, of: int, reason: LimitReason) -> str:
+    """Return the sentence of a package whose job ended at a limit (ADR-0152 §5.2).
+
+    Args:
+        step: The work step the job ended at.
+        of: The work steps its plan holds.
+        reason: The limit it reached.
+
+    Returns:
+        The sentence the package's review block shows and the compose call
+        is told.
+    """
+    return f"The agent ended at step {step} of {of}: {limit_reason_text(reason)}."
+
+
+__all__ = [
+    "LIMIT_REASONS",
+    "LimitReason",
+    "count_word",
+    "ended_at_limit_text",
+    "limit_reason_text",
+    "refusal_text",
+    "wait_reason_text",
+]

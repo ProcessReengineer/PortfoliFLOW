@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) 2025-2026 Sönke Pinkernelle
 
-"""The fixed texts of admission (ADR-0152 §4.4; mockup M-AG-1 r1, "Copy: AG-1").
+"""The fixed texts of admission and of a limit (ADR-0152 §4.4, §5.2; mockup M-AG-1 r1).
 
 Each sentence is pinned with limits of the test's own, and once more with
 the shipped limits, where the number is read and never written here.
@@ -13,7 +13,14 @@ import pytest
 
 from services.agents import limits as shipped
 from services.agents.admission import WAIT_REASONS, AdmissionLimits
-from services.agents.wording import count_word, refusal_text, wait_reason_text
+from services.agents.wording import (
+    LIMIT_REASONS,
+    count_word,
+    ended_at_limit_text,
+    limit_reason_text,
+    refusal_text,
+    wait_reason_text,
+)
 
 _LIMITS = AdmissionLimits(
     person_running=3, person_unfinished=6, tenant_running=3, machine_running=3
@@ -79,3 +86,20 @@ def test_the_shipped_limits_reach_the_text() -> None:
     running = count_word(shipped.MAX_RUNNING_JOBS_PER_PERSON)
     assert refusal_text(limits).startswith(f"You have {unfinished} unfinished ")
     assert wait_reason_text("person", limits).startswith(f"Your {running} ")
+
+
+def test_the_two_limit_reasons_read_as_the_mockup_fixed_them() -> None:
+    """Each completes a sentence: no capital, no full stop."""
+    assert LIMIT_REASONS == ("time", "tokens")
+    assert limit_reason_text("time") == "its time limit was reached"
+    assert limit_reason_text("tokens") == "its token budget was used up"
+
+
+def test_the_package_of_a_job_at_a_limit_says_where_it_ended_and_why() -> None:
+    """The sentence of ADR-0152 §5.2, step and plan length read from the call."""
+    assert ended_at_limit_text(step=3, of=6, reason="time") == (
+        "The agent ended at step 3 of 6: its time limit was reached."
+    )
+    assert ended_at_limit_text(step=1, of=2, reason="tokens") == (
+        "The agent ended at step 1 of 2: its token budget was used up."
+    )

@@ -8,7 +8,8 @@ package as its result. The record of a job lives in
 :mod:`core.repositories.agent_job_repository`; this package holds what
 decides and drives a job.
 
-So far it holds the rules, and nothing that runs:
+So far it holds the rules and the texts of a job's calls, and nothing that
+runs:
 
 * :mod:`services.agents.limits` names the limits of a person and of one job
   (ADR-0152 §3.3, §4.4, §5.1). The limits of the machine and of a tenant
@@ -21,6 +22,16 @@ So far it holds the rules, and nothing that runs:
   of the three reasons.
 * :mod:`services.agents.switch` holds the rule of the tenant's switch
   (ADR-0152 §12).
+* :mod:`services.agents.plan` builds the plan call and reads its answer
+  into a plan within the limits (ADR-0152 §2.1).
+* :mod:`services.agents.work` holds what an agent is told beyond the Soul
+  and what a work step is handed (ADR-0152 §2.3);
+  :mod:`services.agents.allowlist` derives the tools a work step is offered
+  (ADR-0152 §6.2).
+* :mod:`services.agents.compose` builds the call that turns the notes into
+  a proposal package (ADR-0152 §2.4).
+* :mod:`services.agents.context` holds the bounds and the fences the three
+  calls share.
 
 Nothing is re-exported here: a caller imports from the module it needs, so
 pure code never loads more than it asked for.

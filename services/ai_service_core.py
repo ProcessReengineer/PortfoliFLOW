@@ -31,8 +31,9 @@ translate those events into their respective wire shapes.
 Concurrency:
     Every :meth:`AIServiceCore.stream_response` turn is admitted by the
     turn gate (:mod:`services.turn_gate`, ADR-0144 §1–§3) before it runs.
-    A turn carries a key naming the person driving it
-    (:class:`~services.turn_gate.TurnKey`); turns of one key run one after
+    A turn carries a key naming the person driving it, or one of that
+    person's agent jobs (:class:`~services.turn_gate.TurnKey`, ADR-0152
+    §3.1); turns of one key run one after
     the other in arrival order, turns of different keys run at the same
     time, and a turn that passes no key runs under the one shared key, so
     keyless turns serialise with each other. At most *N* turns run at once
@@ -83,6 +84,7 @@ from services.ai_models import (
     MessageRole,
     ToolCall,
 )
+from services.ai_usage import CallUsage, estimate_usage, usage_from_report
 from services.turn_gate import SHARED_KEY, TurnKey, get_turn_gate
 from services.turn_state import TurnState, run_in_turn
 
@@ -224,6 +226,7 @@ EventType = Literal[
     "tool_completed",
     "chart_artifact",
     "case_write",
+    "call_usage",
     "stream_finished",
     "error",
 ]
@@ -242,7 +245,8 @@ class StreamEvent:
         payload: Event-specific data. Keys depend on ``event_type``:
 
             * ``turn_waiting`` — ``{"reason": "own_turn" | "capacity"}``:
-              the turn cannot start yet, behind the same person's turn or
+              the turn cannot start yet, behind an earlier turn of its
+              key — the same person's, or the same agent job's — or
               behind the process-wide ceiling (ADR-0144 §4). Yielded before
               any other event, at most once per reason, and never by a turn
               that is admitted at once.
@@ -265,6 +269,13 @@ class StreamEvent:
               §10, D-CS-B-114). ``undo`` names what takes it out again
               (``kind``, ``row_id``, ``case_id``; ``appended`` for a prose
               paragraph). The model saw only the acknowledgement.
+            * ``call_usage`` — ``{"usage": CallUsage, "model": str}``: what
+              one completion call of the turn consumed (ADR-0152 §5.3) and
+              the model the provider named for it (ADR-0146). Yielded only
+              by a turn started with ``report_usage=True``, once per
+              completion call that ended without an error — a turn of three
+              tool rounds yields four. ``usage`` is the endpoint's report,
+              or an estimate from the call's text marked ``estimated``.
             * ``stream_finished`` — ``{"message": Message,
               "iterations": int}``. ``message`` carries the final
               assembled assistant reply.
@@ -352,11 +363,16 @@ class SynthesisResult:
             the model the alias resolved to (ADR-0146). ``""`` when a caller
             builds the result without one; a consumer then falls back to
             the model it asked for.
+        usage: What the call consumed (ADR-0152 §5.3): the endpoint's
+            report, or an estimate from the call's text marked
+            ``estimated``. ``None`` only when a caller builds the result
+            without one; :meth:`AIServiceCore.run_synthesis` always sets it.
     """
 
     tool_calls: list[dict[str, Any]]
     raw_text: str
     model: str = ""
+    usage: CallUsage | None = None
 
 
 @dataclass(frozen=True)
@@ -483,6 +499,7 @@ class AIServiceCore:
         llm: ResolvedLLM,
         tool_names: frozenset[str] | None = None,
         turn_key: TurnKey | None = None,
+        report_usage: bool = False,
     ) -> AsyncGenerator[StreamEvent, None]:
         """Drive one Shirley turn end-to-end, yielding :class:`StreamEvent`.
 
@@ -534,13 +551,19 @@ class AIServiceCore:
                 ``None`` offers the whole registry. An unknown name raises
                 :class:`~services.tool_registry.ToolRegistryError` before the
                 turn enters the turn gate.
-            turn_key: The person driving the turn (ADR-0144 §1): the
+            turn_key: The person driving the turn, or the agent job the
+                turn is a work step of (ADR-0144 §1, ADR-0152 §3.1): the
                 session's user on the web, the paired user — or, on the
                 whitelist path, the chat — in Telegram. Turns of one key run
                 one after the other; turns of different keys run at the same
                 time, up to ``AI_TURN_CONCURRENCY_LIMIT``. ``None`` runs the
                 turn under :data:`~services.turn_gate.SHARED_KEY`, serial with
                 every other keyless turn. Every runtime consumer passes one.
+            report_usage: Ask the endpoint for the usage of each completion
+                call of this turn and yield it as ``call_usage`` (ADR-0152
+                §5.3). ``False`` (the default) sends the request exactly as
+                before and yields no such event: the live turns do not ask.
+                An agent's work step does.
 
         Yields:
             :class:`StreamEvent` records describing the turn.
@@ -586,6 +609,7 @@ class AIServiceCore:
                 tool_context,
                 llm=llm,
                 tool_names=tool_names,
+                report_usage=report_usage,
             ):
                 yield event
         finally:
@@ -601,6 +625,7 @@ class AIServiceCore:
         *,
         llm: ResolvedLLM,
         tool_names: frozenset[str] | None = None,
+        report_usage: bool = False,
     ) -> AsyncGenerator[StreamEvent, None]:
         """Body of :meth:`stream_response` assuming the turn has been admitted by the turn gate.
 
@@ -625,6 +650,15 @@ class AIServiceCore:
         ``tool_names`` is this turn's tool allowlist (ADR-0137 §3.1): only
         those definitions are offered, and the registry refuses every other
         name for the rest of the turn. ``None`` offers the whole registry.
+
+        ``report_usage`` asks the endpoint for each completion call's usage
+        (ADR-0152 §5.3): the request then carries ``stream_options`` with
+        ``include_usage``, the usage is read from whichever chunk carries
+        it — an endpoint may send it with the last choice or in a chunk of
+        its own without one — and one ``call_usage`` event follows each
+        call that ended without an error. A call that reported none is
+        estimated from what was sent and what came back. Without it the
+        request and the events are what they were.
         """
         # The turn's state is a local of the turn (ADR-0144 §5): it is
         # bound only for the duration of each tool dispatch below, never
@@ -649,6 +683,8 @@ class AIServiceCore:
                 tool_calls_raw: list[dict[str, Any]] = []
                 finish_reason: str | None = None
                 stripper = _StopTokenStripper()
+                call_usage: CallUsage | None = None
+                call_model = ""
 
                 try:
                     kwargs: dict[str, Any] = {
@@ -659,9 +695,18 @@ class AIServiceCore:
                     }
                     if tool_defs:
                         kwargs["tools"] = tool_defs
+                    if report_usage:
+                        kwargs["stream_options"] = {"include_usage": True}
 
                     stream = await client.chat.completions.create(**kwargs)
                     async for delta_chunk in stream:
+                        if report_usage:
+                            # Before the choice is looked at: an endpoint may
+                            # report usage in a chunk that carries no choice.
+                            reported = usage_from_report(getattr(delta_chunk, "usage", None))
+                            if reported is not None:
+                                call_usage = reported
+                            call_model = _answering_model(delta_chunk, call_model)
                         choice = delta_chunk.choices[0] if delta_chunk.choices else None
                         if choice is None:
                             continue
@@ -734,6 +779,22 @@ class AIServiceCore:
                 if tail:
                     accumulated += tail
                     yield StreamEvent("chunk", {"text": tail})
+
+                # What this completion call consumed (ADR-0152 §5.3), before
+                # ``messages`` grows by its answer: the estimate counts what
+                # was sent.
+                if report_usage:
+                    yield StreamEvent(
+                        "call_usage",
+                        {
+                            "usage": call_usage
+                            or estimate_usage(
+                                prompt=[messages, tool_defs],
+                                completion=[accumulated, tool_calls_raw or None],
+                            ),
+                            "model": call_model or active_model,
+                        },
+                    )
 
                 # --- Tool-call branch ---------------------------------
                 if finish_reason == "tool_calls" and tool_calls_raw:
@@ -1180,7 +1241,9 @@ class AIServiceCore:
 
         Returns:
             A :class:`SynthesisResult`; an empty ``tool_calls`` list is
-            the silence outcome.
+            the silence outcome. Its ``usage`` is what the call consumed
+            (ADR-0152 §5.3): the response's report, or an estimate from
+            what was sent and what came back when it reports none.
 
         Raises:
             openai.OpenAIError: Any error class the SDK raises on
@@ -1231,6 +1294,11 @@ class AIServiceCore:
             tool_calls=parsed,
             raw_text=message.content or "",
             model=_answering_model(response, active_model),
+            usage=usage_from_report(getattr(response, "usage", None))
+            or estimate_usage(
+                prompt=[messages, tool],
+                completion=[message.content, parsed or None],
+            ),
         )
 
     # ------------------------------------------------------------------

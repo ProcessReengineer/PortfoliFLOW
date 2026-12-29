@@ -10,9 +10,9 @@ stripped and lower-cased, is ``"false"``."
 The first switch that is on when nothing is stored: every other ``enabled``
 field is on only at ``"true"``. The rule therefore has one home, here, and
 its two readers use it — the Admin card, which shows the switch, and
-whoever asks whether a tenant's agents may start. Nothing asks yet: the
-start gestures and the Section that read the switch arrive with the
-agents' surface (D-AG-1-21).
+whoever asks whether a tenant's agents may start. The start of a job asks
+(:func:`services.agents.start.start_job`); the start gestures and the
+Section that read the switch arrive with the agents' surface (D-AG-1-21).
 
 This module does not import the credential resolver (it would bring
 SQLAlchemy into the package); it reads through the one method it needs.

@@ -14,6 +14,13 @@ package "says at which step the job ended and why". The sentence and its two
 reasons are the mockup's as well. A reason completes a sentence, so it is
 stored as it stands here and the surface prints it without rewriting.
 
+ADR-0152 §7 and §12: a start is refused before admission while agents are
+switched off, for a case that is not open or waiting, and without an ask.
+The two sentences for agents that are switched off are the mockup's (the
+Section's notes "Off for the tenant" and "Off on the machine"). The mockup
+renders no gesture where the other two apply, so it has no sentence for
+them; theirs restate ADR-0152 §7.1 and §7.2.
+
 Plain text for the caller to escape; no markup, no request, no database.
 """
 
@@ -28,6 +35,18 @@ LimitReason = Literal["time", "tokens"]
 
 LIMIT_REASONS: Final[tuple[LimitReason, ...]] = ("time", "tokens")
 """Every limit reason, the time limit first."""
+
+AGENTS_OFF_FOR_TENANT_TEXT: Final = "Agents are switched off for this tenant."
+"""What a start is refused with while the tenant's switch is off (ADR-0152 §12)."""
+
+AGENTS_OFF_ON_MACHINE_TEXT: Final = "Agents are switched off on this machine."
+"""What a start is refused with while the machine's limit is 0 (ADR-0152 §4.2)."""
+
+ASK_MISSING_TEXT: Final = "Say what the agent should work on."
+"""What a start without an ask is refused with (ADR-0152 §7.2)."""
+
+CASE_NOT_OPEN_TEXT: Final = "An agent needs a case that is open or waiting."
+"""What a start on a closed or unknown case is refused with (ADR-0152 §7.1)."""
 
 _WORDS: Final[tuple[str, ...]] = (
     "no",
@@ -136,6 +155,10 @@ def ended_at_limit_text(*, step: int, of: int, reason: LimitReason) -> str:
 
 
 __all__ = [
+    "AGENTS_OFF_FOR_TENANT_TEXT",
+    "AGENTS_OFF_ON_MACHINE_TEXT",
+    "ASK_MISSING_TEXT",
+    "CASE_NOT_OPEN_TEXT",
     "LIMIT_REASONS",
     "LimitReason",
     "count_word",

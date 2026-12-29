@@ -8,8 +8,8 @@ package as its result. The record of a job lives in
 :mod:`core.repositories.agent_job_repository`; this package holds what
 decides and drives a job.
 
-So far it holds the rules and the texts of a job's calls, and nothing that
-runs:
+So far it holds the rules, the texts of a job's calls and the start of a
+job. Nothing runs one yet:
 
 * :mod:`services.agents.limits` names the limits of a person and of one job
   (ADR-0152 §3.3, §4.4, §5.1). The limits of the machine and of a tenant
@@ -32,6 +32,11 @@ runs:
   a proposal package (ADR-0152 §2.4).
 * :mod:`services.agents.context` holds the bounds and the fences the three
   calls share.
+* :mod:`services.agents.start` refuses a start with its text or files the
+  job, queued (ADR-0152 §7.3); :mod:`services.agents.job_limits` is the set
+  of limits a job is filed with (ADR-0152 §5.1). The start asks the
+  database through a port, and :mod:`services.agents.store` is the adapter
+  over the repositories — the one module of the package that loads them.
 
 Nothing is re-exported here: a caller imports from the module it needs, so
 pure code never loads more than it asked for.

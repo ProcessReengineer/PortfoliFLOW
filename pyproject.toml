@@ -159,6 +159,8 @@ include = [
     # The turn gate and the turn state (ADR-0144): entered at 0 errors by P-HS-3d-1.
     "services/turn_gate.py",
     "services/turn_state.py",
+    # The agents' package (ADR-0152): entered at 0 errors by P-AG-1b.
+    "services/agents",
     # Entered at 0 errors by P-CQ-17 (register item TD-6).
     "services/cases",
     "services/credential_vault",

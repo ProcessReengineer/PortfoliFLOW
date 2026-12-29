@@ -19,9 +19,9 @@ All values are read from environment variables / ``.env`` via
 from __future__ import annotations
 
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Self
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from services.turn_gate import (
@@ -36,6 +36,11 @@ from services.turn_gate import (
 # hour, which no per-tenant cadence expects.
 _MIN_TICK_INTERVAL_SECONDS = 5
 _MAX_TICK_INTERVAL_SECONDS = 3600
+
+# The default of ``AGENT_JOBS_PER_TENANT`` (ADR-0152 §4.3). An operating fact,
+# settled only under real load: a changed default is a code and changelog
+# change, not a revision of the decision of record (ADR-0152 §4.6).
+_DEFAULT_AGENT_JOBS_PER_TENANT = 3
 
 # The levels ``LOG_LEVEL`` may name. The same set ``core.config`` validates
 # its own ``LOG_LEVEL`` against — one spelling of the knob across both
@@ -140,6 +145,22 @@ class WebSettings(BaseSettings):
     # Bounds-checked below; the bounds live in ``services.turn_gate``.
     ai_turn_concurrency_limit: int = DEFAULT_TURN_CONCURRENCY_LIMIT
 
+    # How many agents' jobs may run at the same time in this process
+    # (``AGENT_CONCURRENCY_LIMIT``, ADR-0152 §4.2): between 0 and the turn
+    # ceiling above minus one, so at least one place is never taken by an
+    # agent. 0 switches agents off on the machine. ``None`` — the variable
+    # unset — means the ceiling minus one; read the number through
+    # :meth:`resolved_agent_concurrency_limit`, never the field. Checked
+    # against the ceiling below, across the two fields.
+    agent_concurrency_limit: int | None = None
+
+    # How many jobs may run for one tenant at the same time
+    # (``AGENT_JOBS_PER_TENANT``, ADR-0152 §4.3). At least 1, checked below.
+    # It has no upper bound and is not checked against the machine's limit: a
+    # value above that limit never binds, and a small ceiling must start with
+    # this default untouched.
+    agent_jobs_per_tenant: int = _DEFAULT_AGENT_JOBS_PER_TENANT
+
     # Upper bound for one Excel workbook on the Data Import section, in
     # megabytes (``WEB_MAX_UPLOAD_SIZE_MB``). ``web/routes/data_import.py``
     # reads it from the app's settings, so it is fixed at startup like every
@@ -237,6 +258,63 @@ class WebSettings(BaseSettings):
             )
         return value
 
+    @field_validator("agent_jobs_per_tenant")
+    @classmethod
+    def _validate_agent_jobs_per_tenant(cls, value: int) -> int:
+        """Reject a tenant limit below one at settings load (ADR-0152 §4.3).
+
+        Fail fast rather than clamp, as for the turn ceiling. Zero is refused
+        too: agents are switched off for the machine by
+        ``AGENT_CONCURRENCY_LIMIT=0`` and for one tenant by the tenant's own
+        switch, and a third way to say it would only hide which one applies.
+
+        Args:
+            value: The configured number of jobs one tenant may run at once.
+
+        Returns:
+            The value, unchanged, when it is at least 1.
+
+        Raises:
+            ValueError: If the value is below 1. Pydantic surfaces this as a
+                ``ValidationError`` from ``WebSettings()``, i.e. before the
+                app is built.
+        """
+        if value < 1:
+            raise ValueError(f"AGENT_JOBS_PER_TENANT must be at least 1 (got {value}).")
+        return value
+
+    @model_validator(mode="after")
+    def _validate_agent_concurrency_limit(self) -> Self:
+        """Check ``AGENT_CONCURRENCY_LIMIT`` against the turn ceiling (ADR-0152 §4.2).
+
+        A check across two fields, so it runs after both are loaded; it does
+        not run when the ceiling itself was refused. Fail fast rather than
+        clamp: a silently lowered limit would leave fewer agents running than
+        the operator configured, with nothing saying why. An unset limit is
+        not judged — :meth:`resolved_agent_concurrency_limit` computes it
+        from the ceiling.
+
+        Returns:
+            The settings, unchanged.
+
+        Raises:
+            ValueError: If the limit is set and outside
+                ``[0, ai_turn_concurrency_limit - 1]``. Pydantic surfaces this
+                as a ``ValidationError`` from ``WebSettings()``, i.e. before
+                the app is built.
+        """
+        limit = self.agent_concurrency_limit
+        if limit is None:
+            return self
+        ceiling = self.ai_turn_concurrency_limit
+        if not 0 <= limit <= ceiling - 1:
+            raise ValueError(
+                f"AGENT_CONCURRENCY_LIMIT must be between 0 and {ceiling - 1} — "
+                f"AI_TURN_CONCURRENCY_LIMIT ({ceiling}) minus one, so that one "
+                f"place is never taken by an agent (got {limit})."
+            )
+        return self
+
     @field_validator("web_max_upload_size_mb")
     @classmethod
     def _validate_max_upload_size(cls, value: int) -> int:
@@ -274,6 +352,18 @@ class WebSettings(BaseSettings):
             The stripped identifier, or ``"dev"`` when it is blank.
         """
         return value.strip() or "dev"
+
+    def resolved_agent_concurrency_limit(self) -> int:
+        """Return how many agents' jobs may run at once on this machine (ADR-0152 §4.2).
+
+        Returns:
+            ``AGENT_CONCURRENCY_LIMIT`` when it is set; otherwise the turn
+            ceiling minus one. 0 means agents are switched off on the machine
+            — set so, or the consequence of a ceiling of 1.
+        """
+        if self.agent_concurrency_limit is not None:
+            return self.agent_concurrency_limit
+        return self.ai_turn_concurrency_limit - 1
 
     def privileged_database_url(self) -> PrivilegedDatabaseUrl:
         """Resolve "platform, else superuser" (ADR-0143 clause 2).

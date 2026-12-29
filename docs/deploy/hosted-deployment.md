@@ -439,6 +439,8 @@ Before the first user logs in, check these in `/opt/portfoliflow/.env`:
 | `WEB_MAX_UPLOAD_SIZE_MB` | `50` | Caddy's body limit sits just above |
 | `TICK_SCHEDULER_ENABLED` | `true` | the built-in scheduler; no external timer units |
 | `AI_TURN_CONCURRENCY_LIMIT` | `4` | Shirley turns of different people that may run at once (1 to 16; `1` is serial) |
+| `AGENT_CONCURRENCY_LIMIT` | unset | agents' jobs that may run at once on the machine; unset is the turn limit minus one, `0` switches agents off, a value above the turn limit minus one stops the start (ADR-0152) |
+| `AGENT_JOBS_PER_TENANT` | `3` | agents' jobs that may run at once for one tenant (1 or more) |
 | `CREDENTIAL_VAULT_MASTER_KEY` | set, and saved elsewhere | tenants store their own provider keys |
 | `OPENROUTER_API_KEY` | empty | no application-wide key |
 | `TELEGRAM_BOT_ENABLED`, `VOICE_ENABLED` | `false` | off until deliberately switched on |

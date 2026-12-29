@@ -301,3 +301,38 @@ async def test_the_lifespan_configures_the_turn_gate(monkeypatch: pytest.MonkeyP
     app = create_app(_settings())
     async with app.router.lifespan_context(app):
         assert get_turn_gate().stats().limit == 2
+
+
+async def test_the_lifespan_states_the_agents_limits_beside_the_ceiling(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """ADR-0152 §4.2, §4.3: start-up says the ceiling and both agent limits."""
+    settings = _settings(
+        ai_turn_concurrency_limit=4, agent_concurrency_limit=2, agent_jobs_per_tenant=5
+    )
+    with caplog.at_level(logging.INFO, logger="portfoliflow.web"):
+        app = create_app(settings)
+        async with app.router.lifespan_context(app):
+            pass
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert "AI turn concurrency limit: 4" in messages
+    assert "Agent concurrency limit: 2" in messages
+    assert "Agent jobs per tenant: 5" in messages
+    assert messages.index("Agent concurrency limit: 2") == (
+        messages.index("AI turn concurrency limit: 4") + 1
+    )
+
+
+async def test_the_lifespan_says_when_agents_are_off_on_the_machine(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A ceiling of 1 leaves no place for an agent, and the log says so."""
+    settings = _settings(ai_turn_concurrency_limit=1, agent_concurrency_limit=None)
+    with caplog.at_level(logging.INFO, logger="portfoliflow.web"):
+        app = create_app(settings)
+        async with app.router.lifespan_context(app):
+            pass
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert "Agent concurrency limit: 0 (agents are switched off on this machine)" in messages

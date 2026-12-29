@@ -259,6 +259,16 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
         # bot or the tick scheduler exists and so before any turn can start.
         configure_turn_gate(resolved_settings.ai_turn_concurrency_limit)
         _LOG.info("AI turn concurrency limit: %d", resolved_settings.ai_turn_concurrency_limit)
+        # The agents' two limits (ADR-0152 §4.2, §4.3), stated beside the
+        # ceiling they are checked against. Nothing reads them yet: the
+        # runner that does arrives with the agents' loop.
+        agent_limit = resolved_settings.resolved_agent_concurrency_limit()
+        _LOG.info(
+            "Agent concurrency limit: %d%s",
+            agent_limit,
+            "" if agent_limit else " (agents are switched off on this machine)",
+        )
+        _LOG.info("Agent jobs per tenant: %d", resolved_settings.agent_jobs_per_tenant)
 
         # Start-up schema check (#099, D-HS-1-4): before any engine, the bot
         # or the tick scheduler exists, so a refusal leaves nothing behind

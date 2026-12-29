@@ -4,17 +4,26 @@
 """The turn gate: Shirley's turns serial per person, under a process-wide ceiling.
 
 Every :meth:`~services.ai_service_core.AIServiceCore.stream_response` turn is
-admitted here before it runs (ADR-0144 §1–§3). A turn carries a key that
-names the person driving it, a :class:`TurnKey`; a turn that passes none
-runs under :data:`SHARED_KEY`, so keyless turns serialise with each other.
+admitted here before it runs (ADR-0144 §1–§3). A turn carries a key, a
+:class:`TurnKey`, that names the person driving it or one of that person's
+jobs (ADR-0152 §3.1); a turn that passes none runs under :data:`SHARED_KEY`,
+so keyless turns serialise with each other.
 
 Admission has two stages, held in one component:
 
 1. **Per key, in arrival order.** A turn waits behind earlier turns of the
-   same key. Turns of different keys do not wait for each other.
+   same key. Turns of different keys do not wait for each other. A job's
+   key is a key of its own: the work steps of one job run one after the
+   other, they wait for no live turn of the person who started the job, and
+   no live turn waits for them (ADR-0152 §3.1). A person's live turns —
+   typed, call and Telegram — share the key without a job and stay serial
+   (ADR-0152 §3.2).
 2. **For a slot.** A turn at the head of its key's queue waits for one of
    *N* process-wide slots (``AI_TURN_CONCURRENCY_LIMIT``). A person's second
-   turn therefore never holds a slot while it waits behind their first.
+   turn therefore never holds a slot while it waits behind their first. The
+   slots count live turns and work steps alike (ADR-0152 §4.1); a job holds
+   one only while a step of it runs, so a live turn that finds every slot
+   taken waits for one step to end, not for a job (ADR-0152 §4.5).
 
 The slot queue is first-in, first-out by the moment a ticket **entered the
 slot queue** — that is, became the head of its key — not by its original
@@ -64,7 +73,10 @@ _State = Literal["own_turn", "capacity", "admitted", "released"]
 
 @dataclass(frozen=True)
 class TurnKey:
-    """The person a turn runs for (ADR-0144 §1.1, D-HS-3-1).
+    """The person a turn runs for, or one of that person's jobs.
+
+    ADR-0144 §1.1 and D-HS-3-1, as amended by ADR-0152 §3.1: "A key names a
+    person or one of that person's jobs."
 
     A web turn and a paired Telegram chat key on the PortfoliFLOW user, so
     ``TurnKey(tenant_id=t, user_id=u)`` from either compares equal and one
@@ -72,24 +84,37 @@ class TurnKey:
     (D-HS-3-2). A Telegram chat admitted through the deprecated whitelist has
     no user and keys on its chat.
 
+    A work step of an agent's job keys on the job as well:
+    ``TurnKey(tenant_id=t, user_id=u, job_id=j)``. Such a key equals no key
+    without a job, so a job's steps wait for no live turn of its owner and no
+    live turn waits for them; the steps of one job share a key and run one
+    after the other (ADR-0152 §3.1). The call job of the voice call is not
+    such a job: it is the person's live turn and carries no ``job_id``.
+
     Attributes:
         tenant_id: The tenant the turn runs in; ``None`` only where no tenant
             is bound (the bot's test binding).
-        user_id: The PortfoliFLOW user driving the turn.
+        user_id: The PortfoliFLOW user driving the turn, or owning the job.
         chat_id: The Telegram chat of a whitelist turn, which has no user.
+        job_id: The agent's job a work step belongs to (``agent_jobs.id``);
+            ``None`` for every live turn.
 
     Raises:
-        ValueError: Unless exactly one of ``user_id`` and ``chat_id`` is set.
+        ValueError: Unless exactly one of ``user_id`` and ``chat_id`` is set,
+            or if ``job_id`` is set without ``user_id``.
     """
 
     tenant_id: UUID | None
     user_id: UUID | None = None
     chat_id: int | None = None
+    job_id: UUID | None = None
 
     def __post_init__(self) -> None:
-        """Refuse a key that names no person, or two."""
+        """Refuse a key that names no person, or two, or a job without its person."""
         if (self.user_id is None) == (self.chat_id is None):
             raise ValueError("A TurnKey names exactly one of user_id and chat_id.")
+        if self.job_id is not None and self.user_id is None:
+            raise ValueError("A TurnKey names a job only together with its user_id.")
 
 
 @final
@@ -107,7 +132,7 @@ SHARED_KEY: Final = _SharedKey()
 """The key of every turn that passes none (ADR-0144 §1.3); equals no :class:`TurnKey`."""
 
 GateKey = TurnKey | _SharedKey
-"""What a ticket is queued under: a person's key, or the shared key."""
+"""What a ticket is queued under: a person's key, a job's key, or the shared key."""
 
 
 @dataclass(frozen=True)

@@ -57,6 +57,8 @@ _TENANT_DATA_TABLES: tuple[str, ...] = (
     "trade_ticket_effects",
     "document_readings",
     "reading_purges",
+    "agent_jobs",
+    "agent_job_steps",
 )
 
 

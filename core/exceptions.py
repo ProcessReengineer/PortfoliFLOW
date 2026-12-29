@@ -698,3 +698,48 @@ class ReadingNotFound(PortfoliFlowError):
     or that belongs to another tenant and is therefore invisible under RLS,
     is this error, not a silent no-op.
     """
+
+
+# ---------------------------------------------------------------------------
+# Agents (ADR-0152). ``AgentJobNotFound`` states absence in the active tenant;
+# ``AgentJobInvalid``, ``AgentJobStateInvalid`` and ``AgentJobEnded`` are
+# validation errors of a write that did find its tenant.
+# ---------------------------------------------------------------------------
+
+
+class AgentJobInvalid(ValidationError):
+    """Raised when a job or step write violates a vocabulary or shape rule.
+
+    Per ADR-0152 §11 the vocabularies of a job and its steps are plain TEXT,
+    enforced in the repository, as are the shapes of the limits, the plan,
+    the usage and the tool calls. The repository raises this typed error
+    with ``field`` naming the offending field. The message never repeats a
+    value: an ask, a plan and a note name holdings.
+    """
+
+
+class AgentJobStateInvalid(ValidationError):
+    """Raised when a job is asked for a move its state does not allow.
+
+    A job moves ``queued`` to ``running`` or ``stopped``, and ``running`` to
+    ``landed``, ``stopped``, ``failed`` or ``interrupted`` (ADR-0152 §11);
+    it has at most one open step, and it cannot land while a step is open.
+    Every other move raises this typed error and writes nothing.
+    """
+
+
+class AgentJobEnded(ValidationError):
+    """Raised when a write targets a job that has ended, or one of its steps.
+
+    Per ADR-0152 §11 an ended job's rows are not changed: ``landed``,
+    ``stopped``, ``failed`` and ``interrupted`` are final.
+    """
+
+
+class AgentJobNotFound(PortfoliFlowError):
+    """Raised when a job or step id is unknown in the active tenant.
+
+    Jobs are tenant-scoped (ADR-0152 §11). An id that was never written, or
+    that belongs to another tenant and is therefore invisible under RLS, is
+    this error, not a silent no-op.
+    """

@@ -108,8 +108,7 @@ release.
     from the voice call, whose only tool is read-only (ADR-0137).
   - the surface: a Section under Assistants is the starting point, not a new
     Area.
-- **ADR:** ADR-0138 §8 (landing contract), ADR-0144, ADR-0022; one of its own
-  at kickoff.
+- **ADR:** ADR-0152; ADR-0138 §8 (landing contract), ADR-0144, ADR-0022.
 - **Depends on:** #071 (shipped), #078 (shipped; the landing place).
 
 ### #070 — UX overhaul and user manual

@@ -8,6 +8,7 @@ Models are imported here so Alembic's autogenerate (and any
 having to import every module individually.
 """
 
+from core.models.agent_job import AgentJob, AgentJobStep
 from core.models.anlv_category import AnlVCategory
 from core.models.asset_class import AssetClass
 from core.models.asset_class_benchmark_mapping import (
@@ -69,6 +70,8 @@ from core.models.watch_family_scope import WatchFamilyScope
 from core.models.watchpoint import Watchpoint
 
 __all__ = [
+    "AgentJob",
+    "AgentJobStep",
     "AnlVCategory",
     "AssetClass",
     "AssetClassBenchmarkMapping",

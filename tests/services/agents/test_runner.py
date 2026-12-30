@@ -68,6 +68,8 @@ class _Db:
     reason_errors: list[Exception] = field(default_factory=list)
     refusal: StartRefused | None = None
     hold_begin: asyncio.Event | None = None
+    hold_file: asyncio.Event | None = None
+    on_reasons: Callable[[], None] | None = None
     filed_reason: WaitReason | None = None
     filed: list[dict[str, object]] = field(default_factory=list)
     began: list[tuple[UUID, datetime]] = field(default_factory=list)
@@ -95,6 +97,8 @@ class _Db:
                 "machine_running": machine_running,
             }
         )
+        if self.hold_file is not None:
+            await self.hold_file.wait()
         if self.refusal is not None:
             return self.refusal
         return StartFiled(
@@ -120,6 +124,8 @@ class _Db:
     async def set_reasons(
         self, tenant_id: UUID, reasons: Sequence[tuple[UUID, WaitReason]]
     ) -> frozenset[UUID]:
+        if self.on_reasons is not None:
+            self.on_reasons()
         await asyncio.sleep(0)
         if self.reason_errors:
             raise self.reason_errors.pop(0)
@@ -555,6 +561,14 @@ async def test_closing_cancels_every_run_and_forgets_the_queue(
         assert "cancelled" in caplog.text
 
 
+async def test_idle_returns_after_the_runner_was_closed() -> None:
+    async with _queue() as (runner, _, _):
+        await runner.take(_job(), None)
+        await runner.close()
+        await asyncio.wait_for(runner.idle(), timeout=5)
+        assert runner.running == ()
+
+
 async def test_a_closed_runner_takes_no_job() -> None:
     async with _queue() as (runner, db, runs):
         await runner.close()
@@ -589,3 +603,72 @@ async def test_closing_while_jobs_are_being_started_lets_the_write_end_and_drive
         assert runs.started == []
         assert runner.running == ()
         assert runner.waiting == ()
+
+
+# ---------------------------------------------------------------------------
+# A caller that goes away, and a run that never began
+# ---------------------------------------------------------------------------
+
+
+async def test_a_caller_cancelled_during_the_start_write_does_not_strand_the_job() -> None:
+    """The write ends in the runner's own task: the job it recorded as running runs."""
+    db = _Db(hold_begin=asyncio.Event())
+    async with _queue(db=db) as (runner, _, runs):
+        job = _job()
+        caller = asyncio.create_task(runner.take(job, None))
+        await _settled()
+        caller.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+        assert db.began == []
+
+        assert db.hold_begin is not None
+        db.hold_begin.set()
+        await _until(lambda: runs.started == [job.job_id])
+        assert [job_id for job_id, _ in db.began] == [job.job_id]
+        assert runner.running == (job,)
+        assert runner.waiting == ()
+
+
+async def test_a_caller_cancelled_while_its_start_is_filed_leaves_a_job_that_is_taken() -> None:
+    db = _Db(hold_file=asyncio.Event())
+    async with _queue(db=db) as (runner, _, runs):
+        caller = asyncio.create_task(
+            runner.start(tenant_id=uuid4(), case_id=uuid4(), requested_by=uuid4(), ask=_ASK)
+        )
+        await _settled()
+        caller.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+        assert runner.running == ()
+
+        assert db.hold_file is not None
+        db.hold_file.set()
+        await _until(lambda: len(runs.started) == 1)
+        assert len(db.filed) == 1
+        assert [job.job_id for job in runner.running] == runs.started
+
+
+async def test_a_run_cancelled_before_its_first_step_frees_its_place() -> None:
+    """Such a task never enters its coroutine; the place is freed all the same."""
+    db = _Db(begin_errors=[ConnectionError("lost")])
+    async with _queue(_limits(machine=1), db) as (runner, _, runs):
+        first, second = _job(), _job()
+        await runner.take(first, None)
+        assert runner.waiting == ((first, None),)
+
+        def cancel_the_run_of_the_first() -> None:
+            # Called in the pass that has just created the task, before the loop turns.
+            for task in asyncio.all_tasks():
+                if task.get_name() == f"agent-job-{first.job_id}":
+                    task.cancel()
+
+        db.on_reasons = cancel_the_run_of_the_first
+        await runner.take(second, None)
+        await _until(lambda: runs.started == [second.job_id])
+        assert runner.running == (second,)
+        assert runner.waiting == ()
+
+        runs.end(second)
+        await asyncio.wait_for(runner.idle(), timeout=5)
+        assert runner.running == ()

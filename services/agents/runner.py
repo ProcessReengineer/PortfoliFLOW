@@ -22,7 +22,9 @@ and why each other one waits. A job that starts takes its place in the
 tally first, is then recorded as running, and is then driven by
 :func:`services.agents.job.run_job` as a task on the loop. A waiting job's
 reason is written only where it differs from the one its record holds, one
-call per tenant. Passes run one after the other.
+call per tenant. Passes run one after the other, and each runs in a task of
+the runner's own: a caller that is cancelled — a request whose client went
+away — ends neither a pass nor a start that is being filed.
 
 A job comes to the queue in one of two ways: through :meth:`Runner.start`,
 which files a start and takes the job once the start's transaction has
@@ -56,15 +58,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from datetime import datetime
-from typing import Protocol
+from functools import partial
+from typing import Any, Protocol, TypeVar
 from uuid import UUID
 
 from services.agents.admission import AdmissionLimits, JobRef, WaitReason, plan_queue
 from services.agents.start import StartFiled, StartRefused
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 RunJob = Callable[[JobRef], Awaitable[object]]
 """Works one job, recorded as running, to its end. What it returns is not read."""
@@ -128,6 +133,7 @@ class Runner:
         self._stored: dict[UUID, WaitReason | None] = {}
         self._running: dict[UUID, JobRef] = {}
         self._tasks: dict[UUID, asyncio.Task[None]] = {}
+        self._own: set[asyncio.Task[Any]] = set()
         self._pass_lock = asyncio.Lock()
         self._closed = False
 
@@ -159,6 +165,8 @@ class Runner:
         The start is judged with this runner's limits and tally. A filed job
         is in the queue when this returns, and runs already if no limit
         holds it back. Who may start is the caller's check (ADR-0152 §7.2).
+        A start runs to its end even when its caller is cancelled: a job
+        that was filed is taken.
 
         Args:
             tenant_id: The tenant the start belongs to.
@@ -169,6 +177,23 @@ class Runner:
         Returns:
             What :func:`services.agents.start.start_job` answered.
         """
+        return await asyncio.shield(
+            self._spawn(
+                self._file_and_take(
+                    tenant_id=tenant_id, case_id=case_id, requested_by=requested_by, ask=ask
+                )
+            )
+        )
+
+    async def _file_and_take(
+        self,
+        *,
+        tenant_id: UUID,
+        case_id: UUID,
+        requested_by: UUID,
+        ask: str,
+    ) -> StartFiled | StartRefused:
+        """File one start and take its job: one piece of the runner's own work."""
         outcome = await self._store.file(
             tenant_id=tenant_id,
             case_id=case_id,
@@ -179,7 +204,7 @@ class Runner:
             machine_running=len(self._running),
         )
         if isinstance(outcome, StartFiled):
-            await self.take(outcome.job, outcome.reason)
+            await self._take(outcome.job, outcome.reason)
         return outcome
 
     async def take(self, job: JobRef, reason: WaitReason | None) -> None:
@@ -194,6 +219,10 @@ class Runner:
             reason: The waiting reason its record holds
                 (``agent_jobs.reason``), or ``None``.
         """
+        await asyncio.shield(self._spawn(self._take(job, reason)))
+
+    async def _take(self, job: JobRef, reason: WaitReason | None) -> None:
+        """Queue a job once and read the queue."""
         if self._closed or job.job_id in self._stored or job.job_id in self._running:
             return
         self._queue.append(job)
@@ -201,21 +230,21 @@ class Runner:
         await self._settle()
 
     async def idle(self) -> None:
-        """Return when no job runs: every run has ended and so has what it started."""
-        while self._tasks:
-            await asyncio.wait(list(self._tasks.values()))
+        """Return when no job runs and no pass or start is under way."""
+        while self._tasks or self._own:
+            await asyncio.wait([*self._tasks.values(), *self._own])
 
     async def close(self) -> None:
         """End the runner: cancel every run and forget the queue.
 
-        A pass in flight ends first and starts nothing more. The record is
-        left as it is. A job recorded as running is ended as interrupted,
-        and a queued one is taken again, by the next start-up's walk
-        (ADR-0152 §8.5).
+        A pass or a start in flight ends first and starts nothing more. The
+        record is left as it is. A job recorded as running is ended as
+        interrupted, and a queued one is taken again, by the next
+        start-up's walk (ADR-0152 §8.5).
         """
         self._closed = True
-        async with self._pass_lock:
-            pass
+        while self._own:
+            await asyncio.wait(list(self._own))
         tasks = list(self._tasks.values())
         for task in tasks:
             task.cancel()
@@ -223,6 +252,8 @@ class Runner:
             await asyncio.wait(tasks)
         self._queue.clear()
         self._stored.clear()
+        self._running.clear()
+        self._tasks.clear()
 
     async def _settle(self) -> None:
         """Read the queue once more; passes run one after the other."""
@@ -284,30 +315,49 @@ class Runner:
         if self._closed:
             del self._running[job.job_id]
             return True
-        self._tasks[job.job_id] = asyncio.get_running_loop().create_task(
+        task = asyncio.get_running_loop().create_task(
             self._drive(job), name=f"agent-job-{job.job_id}"
         )
+        self._tasks[job.job_id] = task
+        task.add_done_callback(partial(self._ended, job))
         return True
 
     async def _drive(self, job: JobRef) -> None:
-        """Run one job to its end, free its place, and read the queue again."""
+        """Run one job to its end; whatever it raises is logged by its kind."""
         try:
-            try:
-                await self._run(job)
-            except asyncio.CancelledError:
-                logger.info("agent job %s: its run was cancelled.", job.job_id)
-                raise
-            except Exception as exc:  # noqa: BLE001 — a run never dies silently
-                logger.error(
-                    "agent job %s: its run ended on %s; its place is freed.",
-                    job.job_id,
-                    type(exc).__name__,
-                )
-            finally:
-                del self._running[job.job_id]
-            await self._settle()
-        finally:
-            del self._tasks[job.job_id]
+            await self._run(job)
+        except Exception as exc:  # noqa: BLE001 — a run never dies silently
+            logger.error(
+                "agent job %s: its run ended on %s; its place is freed.",
+                job.job_id,
+                type(exc).__name__,
+            )
+
+    def _ended(self, job: JobRef, task: asyncio.Task[None]) -> None:
+        """Free the place of a run that has ended, however, and read the queue again.
+
+        A callback of the task, not the end of :meth:`_drive`: a task that
+        is cancelled before its first step never enters its coroutine.
+        """
+        self._running.pop(job.job_id, None)
+        self._tasks.pop(job.job_id, None)
+        if task.cancelled():
+            logger.info("agent job %s: its run was cancelled.", job.job_id)
+        if not self._closed:
+            self._spawn(self._settle())
+
+    def _spawn(self, work: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
+        """Run a piece of the runner's own work as a task it holds until it has ended."""
+        task = asyncio.get_running_loop().create_task(work)
+        self._own.add(task)
+        task.add_done_callback(self._let_go)
+        return task
+
+    def _let_go(self, task: asyncio.Task[Any]) -> None:
+        """Let go of a task of the runner's own; what it raised is its caller's to read."""
+        self._own.discard(task)
+        if not task.cancelled():
+            task.exception()
 
     async def _keep_reasons(self, waiting: Sequence[tuple[JobRef, WaitReason]]) -> None:
         """Write each waiting reason that differs from the record's, one call per tenant."""

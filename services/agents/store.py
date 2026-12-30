@@ -26,14 +26,20 @@ stand or fall together.
 :class:`FeedPress` is the :class:`services.agents.job.Press` of one job: it
 resolves the tenant's research model for the call and runs the query
 through the web research service off the event loop, as written.
+
+:class:`DbQueueStore` is the :class:`services.agents.runner.QueueStore`: it
+files a start in a transaction of its own, records a queued job as running
+and writes waiting reasons, each inside the job's tenant's context. A job
+that is no longer queued is an answer, not an error. :func:`db_runner`
+builds the runner of the web process over these adapters.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Iterable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Iterable, Sequence
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Final
 from uuid import UUID
 
@@ -42,6 +48,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from core.exceptions import (
     AgentJobEnded,
+    AgentJobNotFound,
+    AgentJobStateInvalid,
     CaseClosedError,
     CaseStateInvalid,
     CaseWorkingFileInvalid,
@@ -58,10 +66,19 @@ from core.repositories import (
 from core.repositories._case_common import _MUTABLE_STATES
 from core.repositories.agent_job_repository import AgentJobDTO
 from core.repositories.case_repository import CaseDTO
-from services.agents.admission import JobRef, WaitReason
-from services.agents.job import CaseFile, JobFacts, JobOver, LandingRefused
+from services.agents.admission import AdmissionLimits, JobRef, WaitReason
+from services.agents.job import (
+    AgentCore,
+    CaseFile,
+    JobFacts,
+    JobOver,
+    JobRun,
+    LandingRefused,
+    run_job,
+)
 from services.agents.press import PRESS_ARTICLES_PER_QUERY, PressFound, PressItem
-from services.agents.start import FiledJob, StartCounts
+from services.agents.runner import Runner
+from services.agents.start import FiledJob, StartCounts, StartFiled, StartRefused, start_job
 from services.agents.switch import agents_enabled_for_tenant
 from services.ai_service_core import ResolvedLLM
 from services.cases.file_text import file_user_ids, render_case_file_text
@@ -80,6 +97,9 @@ START_LOCK_DOMAIN: Final = "agent_start"
 
 _UNNAMED_SOURCE: Final = "an allowlisted feed"
 """How a press item is cited when no entry of the allowlist claims its address."""
+
+_NO_LONGER_QUEUED: Final = (AgentJobEnded, AgentJobNotFound, AgentJobStateInvalid)
+"""What the repository raises for a job the queue holds that cannot start or wait any more."""
 
 
 class DbStartStore:
@@ -481,11 +501,130 @@ class FeedPress:
         return await asyncio.to_thread(_read_press_as_shipped, query, llm)
 
 
+class DbQueueStore:
+    """What the queue reads and writes, each call inside the job's tenant's context."""
+
+    def __init__(self, engine: AsyncEngine) -> None:
+        """Bind the store to the application's engine.
+
+        Args:
+            engine: The application's engine; every call opens a tenant's
+                context on it and has ended its transaction when it returns.
+        """
+        self._engine = engine
+
+    async def file(
+        self,
+        *,
+        tenant_id: UUID,
+        case_id: UUID,
+        requested_by: UUID,
+        ask: str,
+        now: datetime,
+        limits: AdmissionLimits,
+        machine_running: int,
+    ) -> StartFiled | StartRefused:
+        """Judge one start and file it — the one transaction of ADR-0152 §7.3.
+
+        The job row, the requested package and the ``job_requested`` line
+        are committed when this returns, so the queue can record the job as
+        running at once. A refusal has written nothing.
+        """
+        async with tenant_context(self._engine, tenant_id, user_id=requested_by) as db:
+            return await start_job(
+                DbStartStore(db),
+                case_id=case_id,
+                requested_by=requested_by,
+                ask=ask,
+                now=now,
+                limits=limits,
+                machine_running=machine_running,
+            )
+
+    async def begin(self, job: JobRef, *, now: datetime) -> bool:
+        """Record a queued job as running; ``False`` if it is no longer queued."""
+        try:
+            async with tenant_context(self._engine, job.tenant_id, user_id=job.requested_by) as db:
+                await AgentJobRepository(db).start(job.job_id, now=now)
+        except _NO_LONGER_QUEUED:
+            return False
+        return True
+
+    async def set_reasons(
+        self, tenant_id: UUID, reasons: Sequence[tuple[UUID, WaitReason]]
+    ) -> frozenset[UUID]:
+        """Write why jobs of one tenant wait, in one transaction.
+
+        Returns:
+            The jobs that are no longer queued; nothing was written for them.
+        """
+        gone: set[UUID] = set()
+        async with tenant_context(self._engine, tenant_id) as db:
+            jobs = AgentJobRepository(db)
+            for job_id, reason in reasons:
+                try:
+                    await jobs.set_wait_reason(job_id, reason)
+                except _NO_LONGER_QUEUED:
+                    gone.add(job_id)
+        return frozenset(gone)
+
+
+def _now() -> datetime:
+    """Return the moment of a write."""
+    return datetime.now(UTC)
+
+
+def db_runner(
+    engine: AsyncEngine,
+    *,
+    core: AgentCore,
+    tools: frozenset[str],
+    limits: AdmissionLimits,
+    default_base_url: str,
+    database_url: str,
+) -> Runner:
+    """Build the runner of the web process over the database, the feeds and the core.
+
+    Args:
+        engine: The application's engine.
+        core: The AI core every run calls.
+        tools: The names a work step is offered
+            (:func:`services.agents.allowlist.work_step_tools`).
+        limits: The limits admission judges by
+            (:meth:`services.agents.admission.AdmissionLimits.for_machine`
+            of the two settings).
+        default_base_url: The endpoint a model call goes to when no scope
+            configures one (``settings.openrouter_base_url``).
+        database_url: The connection URL a work step's tools build their
+            own engine from (``settings.database_url``).
+
+    Returns:
+        A runner with an empty queue. Whoever builds it holds it and closes
+        it; nothing in the application does so yet.
+    """
+
+    def run(job: JobRef) -> Awaitable[JobRun]:
+        return run_job(
+            job,
+            store=DbJobStore(
+                engine, job, default_base_url=default_base_url, database_url=database_url
+            ),
+            core=core,
+            press=FeedPress(engine, job),
+            tools=tools,
+            clock=_now,
+        )
+
+    return Runner(store=DbQueueStore(engine), run=run, limits=limits, clock=_now)
+
+
 __all__ = [
     "START_LOCK_DOMAIN",
     "DbJobStore",
+    "DbQueueStore",
     "DbStartStore",
     "FeedPress",
+    "db_runner",
     "press_found",
     "read_press",
 ]

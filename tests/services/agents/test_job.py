@@ -53,7 +53,7 @@ from services.turn_gate import TurnKey
 
 _T0 = datetime(2026, 12, 30, 9, 0, tzinfo=UTC)
 _ASK = "Prepare the general meeting of fund X"
-_FILE = "CASE-0031 — General meeting of fund X\n\nThe question\nWhat is on the agenda?"
+_FILE = "The question\n  CASE-0031 — General meeting of fund X\n\nWhat is on the agenda?"
 _SOUL = "SOUL"
 _TOOLS = frozenset({"get_case", "list_investments"})
 _LIMITS = JobLimits.current()

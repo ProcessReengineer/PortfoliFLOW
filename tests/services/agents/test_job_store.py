@@ -12,7 +12,8 @@ Coverage
 --------
 * JS-01: the facts of a running job — the ask, the case's number and title,
   the limits it was filed with.
-* JS-02: the working file as text opens on the case's badge and title.
+* JS-02: the working file as text opens on its first heading, the case's
+  badge and title beneath it.
 * JS-03: a step is opened and completed; the record holds what it was given.
 * JS-04: the plan and the usage are stored on the job.
 * JS-05: landing — the package with its items, the job landed, one
@@ -22,13 +23,18 @@ Coverage
 * JS-08: a failed job carries the reason and its open step ends with it.
 * JS-09: the model is resolved for the job's tenant and requester, with the
   defaults where no scope configures one.
+* JS-10: the press resolves the research model inside the tenant's context,
+  for the job's tenant and requester, and reads the feeds off the event
+  loop, the query as written.
 
 All moments are fixed; the limits are read from their module.
 """
 
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -52,8 +58,9 @@ from services.agents.admission import AdmissionLimits, JobRef
 from services.agents.job import JobOver, LandingRefused
 from services.agents.job_limits import JobLimits
 from services.agents.limits import MAX_UNFINISHED_JOBS_PER_PERSON
+from services.agents.press import PressFound
 from services.agents.start import StartFiled, start_job
-from services.agents.store import DbJobStore, DbStartStore
+from services.agents.store import DbJobStore, DbStartStore, FeedPress
 from services.agents.wording import STEP_FAILED_REASON
 from services.cases.system_lines import EVENT_JOB_LANDED
 from services.investments.credential_resolver import ProviderCredential
@@ -151,7 +158,7 @@ async def test_js01_the_facts_of_a_running_job(app_engine: AsyncEngine, seed_ten
     assert JobLimits.from_record(dict(facts.limits)) == JobLimits.current()
 
 
-async def test_js02_the_working_file_opens_on_the_cases_badge_and_title(
+async def test_js02_the_working_file_opens_on_its_heading_with_badge_and_title_beneath(
     app_engine: AsyncEngine, seed_tenant
 ) -> None:
     job, _, _ = await _running_job(app_engine, seed_tenant, "JS02")
@@ -441,3 +448,38 @@ async def test_js09_without_a_configured_model_or_endpoint_the_defaults_apply(
 
     assert llm.model == DEFAULT_MODEL
     assert llm.base_url == _DEFAULT_BASE_URL
+
+
+# ---------------------------------------------------------------------------
+# JS-10: the press's own call
+# ---------------------------------------------------------------------------
+
+
+async def test_js10_the_press_resolves_in_the_tenants_context_and_reads_off_the_loop(
+    app_engine: AsyncEngine, seed_tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job, _, _ = await _running_job(app_engine, seed_tenant, "JS10")
+    query = "Fund X general meeting"
+    research_llm = SimpleNamespace(model="model/research")
+    found = PressFound()
+    seen: dict[str, Any] = {}
+
+    async def _resolve(resolver: Any, *, tenant_id: UUID, user_id: UUID) -> Any:
+        seen["resolved_for"] = (tenant_id, user_id)
+        return research_llm
+
+    def _read(asked: str, llm: Any) -> PressFound:
+        seen["read"] = (asked, llm, threading.get_ident())
+        return found
+
+    monkeypatch.setattr("services.agents.store.resolve_research_llm", _resolve)
+    monkeypatch.setattr("services.agents.store._read_press_as_shipped", _read)
+
+    result = await FeedPress(app_engine, job)(query)
+
+    assert result is found
+    assert seen["resolved_for"] == (job.tenant_id, job.requested_by)
+    asked, llm, thread = seen["read"]
+    assert asked == query
+    assert llm is research_llm
+    assert thread != threading.get_ident()

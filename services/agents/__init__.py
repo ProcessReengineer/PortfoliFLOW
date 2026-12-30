@@ -8,8 +8,9 @@ package as its result. The record of a job lives in
 :mod:`core.repositories.agent_job_repository`; this package holds what
 decides and drives a job.
 
-So far it holds the rules, the texts of a job's calls, the start of a job
-and the four stages of one job. Nothing takes a job from the queue yet:
+So far it holds the rules, the texts of a job's calls, the start of a job,
+the four stages of one job and the queue that says which job runs now. No
+route and no gesture calls it yet:
 
 * :mod:`services.agents.limits` names the limits of a person and of one job
   (ADR-0152 §3.3, §4.4, §5.1). The limits of the machine and of a tenant
@@ -42,6 +43,10 @@ and the four stages of one job. Nothing takes a job from the queue yet:
   work steps and compose to its landing (ADR-0152 §2, §9), through ports
   the same adapter module fills; :mod:`services.agents.press` is the note a
   press query leaves (ADR-0152 §2.2).
+* :mod:`services.agents.runner` holds the tally of the jobs that run on the
+  machine and the queue of those that wait: a job starts when a place is
+  free, in arrival order, and a waiting job's reason is kept true
+  (ADR-0152 §4.4, §8.6).
 
 Nothing is re-exported here: a caller imports from the module it needs, so
 pure code never loads more than it asked for.

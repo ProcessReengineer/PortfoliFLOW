@@ -22,6 +22,7 @@ _AI_CORE_SOURCE: Path = _REPO_ROOT / "services" / "ai_service_core.py"
 
 _NAMES: frozenset[str] = frozenset(
     {
+        "JOB_GRACE_SECONDS",
         "JOB_TIME_LIMIT_SECONDS",
         "JOB_TOKEN_BUDGET",
         "MAX_PRESS_QUERIES",

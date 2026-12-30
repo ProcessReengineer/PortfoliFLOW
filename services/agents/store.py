@@ -270,15 +270,23 @@ class DbJobStore:
         return case
 
     async def facts(self) -> JobFacts:
-        """Return the job's ask, its case's number and title, and its limits."""
+        """Return the job's ask, its case's number and title, its limits and its start.
+
+        Raises:
+            AgentJobStateInvalid: If the job is not recorded as running: a
+                run is handed a job that has been started.
+        """
         async with self._session() as db:
             row = await self._row(db)
             case = await self._case(db, row.case_id)
+        if row.started_at is None:
+            raise AgentJobStateInvalid("The job is not recorded as running.", field="state")
         return JobFacts(
             ask=row.ask,
             case_number=case.case_number,
             case_title=case.title,
             limits=row.limits,
+            started_at=row.started_at,
         )
 
     async def case_file(self, *, now: datetime) -> CaseFile:
@@ -378,12 +386,16 @@ class DbJobStore:
                 self._job.job_id, usage=usage, estimated=estimated
             )
 
-    async def land(self, *, items: list[dict[str, Any]], now: datetime) -> None:
+    async def land(
+        self, *, items: list[dict[str, Any]], now: datetime, reason: str | None = None
+    ) -> None:
         """Land the package, write ``job_landed`` and end the job — one transaction.
 
         The job's row is written first, as every writer of a job locks it
         first; a stop and a landing therefore run one after the other. If
-        the case refuses the package, nothing of the three is written.
+        the case refuses the package, nothing of the three is written. A
+        job that reached a limit lands with the reason it ended early
+        (ADR-0152 §5.2).
 
         Raises:
             JobOver: If the job has ended.
@@ -394,7 +406,7 @@ class DbJobStore:
             async with self._session() as db:
                 row = await self._row(db)
                 case = await self._case(db, row.case_id)
-                await AgentJobRepository(db).land(self._job.job_id, now=now)
+                await AgentJobRepository(db).land(self._job.job_id, now=now, reason=reason)
                 await CaseProposalRepository(db).land(row.proposal_id, items=items, now=now)
                 await job_landed(
                     CaseRepository(db),

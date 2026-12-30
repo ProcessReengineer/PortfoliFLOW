@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) 2025-2026 Sönke Pinkernelle
 
-"""The limits of a person and of one job (ADR-0152 §3.3, §4.4, §5.1).
+"""The limits of a person and of one job (ADR-0152 §3.3, §4.4, §5.1, §5.2).
 
 Constants and nothing else: every number an agent is bound by that is not a
 setting has its one name here. They are operating facts, settled only under
@@ -47,7 +47,13 @@ JOB_TIME_LIMIT_SECONDS: Final = 20 * 60
 JOB_TOKEN_BUDGET: Final = 800_000
 """Tokens over all model calls of one job (ADR-0152 §5.1)."""
 
+JOB_GRACE_SECONDS: Final = 5 * 60
+"""Seconds past its time limit after which a job that still runs is ended as
+failed (ADR-0152 §5.2). Not one of the limits a job is filed with: it is read
+when the job runs."""
+
 __all__ = [
+    "JOB_GRACE_SECONDS",
     "JOB_TIME_LIMIT_SECONDS",
     "JOB_TOKEN_BUDGET",
     "MAX_PRESS_QUERIES",

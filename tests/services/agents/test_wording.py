@@ -15,6 +15,7 @@ from services.agents import limits as shipped
 from services.agents.admission import WAIT_REASONS, AdmissionLimits
 from services.agents.wording import (
     LIMIT_REASONS,
+    RAN_PAST_TIME_LIMIT_REASON,
     count_word,
     ended_at_limit_text,
     limit_reason_text,
@@ -103,3 +104,15 @@ def test_the_package_of_a_job_at_a_limit_says_where_it_ended_and_why() -> None:
     assert ended_at_limit_text(step=1, of=2, reason="tokens") == (
         "The agent ended at step 1 of 2: its token budget was used up."
     )
+
+
+def test_a_job_that_ended_before_its_first_work_step_says_step_nought() -> None:
+    """The step is the last work step that ran; none ran when a limit fell in the press stage."""
+    assert ended_at_limit_text(step=0, of=6, reason="time") == (
+        "The agent ended at step 0 of 6: its time limit was reached."
+    )
+
+
+def test_the_reason_of_a_job_past_its_grace_period_completes_a_sentence() -> None:
+    """ADR-0152 §5.2: no capital, no full stop, as the other reasons."""
+    assert RAN_PAST_TIME_LIMIT_REASON == "it ran past its time limit"

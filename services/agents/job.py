@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) 2025-2026 Sönke Pinkernelle
 
-"""One job's four stages, from running to landed (ADR-0152 §2, §9).
+"""One job's four stages, from running to landed (ADR-0152 §2, §5.2, §9).
 
 :func:`run_job` takes a job that is recorded as running and works it to its
 end: plan, press, the work steps, compose, landing. It is the rule and
@@ -27,10 +27,20 @@ database, a feed or a model.
   and the job's end, in one transaction of the store.
 * **Usage is added up per step and per job** (§5.3); the press stage's own
   model calls are not counted.
+* **Before each planned step the limits are checked** (§5.2): the time since
+  the job started and the tokens its calls have used. When either is used
+  up, the press queries and work steps that remain are skipped and the job
+  composes with what it has. The compose call is told at which step the
+  work ended and why, and the job lands with that reason. The step it names
+  is the last work step that ran: 0 when none did.
+* **A job past its grace period fails** (§5.2). The check before a planned
+  step and before compose says so, and a watch over the whole run ends a
+  stage that does not return.
 
-What this module does not do yet: it checks no time and no budget before a
-step, it reads no stop, and a job that fails leaves its requested package
-as it is. A stage that fails ends the job as failed with one fixed reason.
+What this module does not do yet: it reads no stop, it does not look at its
+case or its requester before a step, and a job that fails leaves its
+requested package as it is. A stage that fails ends the job as failed with
+one fixed reason; a job past its grace period, with its own.
 
 A job's ask, plan, queries and notes name holdings. No log line written
 here carries one: a line names the job, the stage and a kind of error.
@@ -38,6 +48,7 @@ here carries one: a line names the job, the stage and a kind of error.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
@@ -51,6 +62,7 @@ from services.agents.admission import JobRef
 from services.agents.compose import COMPOSE_SYSTEM_PROMPT, compose_messages
 from services.agents.context import StepNote, clip_note
 from services.agents.job_limits import JobLimits
+from services.agents.limits import JOB_GRACE_SECONDS
 from services.agents.plan import (
     PLAN_SYSTEM_PROMPT,
     PLAN_TOOL,
@@ -60,7 +72,13 @@ from services.agents.plan import (
     plan_messages,
 )
 from services.agents.press import PressFound, press_note
-from services.agents.wording import STEP_FAILED_REASON
+from services.agents.wording import (
+    RAN_PAST_TIME_LIMIT_REASON,
+    STEP_FAILED_REASON,
+    LimitReason,
+    ended_at_limit_text,
+    limit_reason_text,
+)
 from services.agents.work import WORK_STEP_ADDENDUM, work_step_text
 from services.ai_models import Conversation, Message, MessageRole
 from services.ai_usage import CallUsage, add_usage
@@ -83,6 +101,9 @@ _WORK: Final = "work"
 _COMPOSE: Final = "compose"
 _LANDING: Final = "landing"
 
+_PAST_GRACE: Final = "the grace period after its time limit has passed"
+"""The kind a log line names when a job is ended past its grace period."""
+
 
 class JobOver(PortfoliFlowError):
     """The job has ended elsewhere; the run writes nothing more.
@@ -103,12 +124,14 @@ class LandingRefused(PortfoliFlowError):
 
 
 class _StageFailed(Exception):
-    """A stage could not do its work. Carries the stage and a kind, no value."""
+    """A stage could not do its work. Carries the stage, a kind and the reason
+    the job's record is given, no value."""
 
-    def __init__(self, stage: str, kind: str) -> None:
+    def __init__(self, stage: str, kind: str, *, reason: str = STEP_FAILED_REASON) -> None:
         super().__init__(f"{stage}: {kind}")
         self.stage = stage
         self.kind = kind
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -120,12 +143,15 @@ class JobFacts:
         case_number: The number of the job's case.
         case_title: The title of the job's case.
         limits: The limits the job was filed with (``agent_jobs.limits``).
+        started_at: The moment the job was recorded as running; its time
+            limit counts from it (ADR-0152 §5.1).
     """
 
     ask: str
     case_number: int
     case_title: str
     limits: Mapping[str, Any]
+    started_at: datetime
 
 
 @dataclass(frozen=True)
@@ -148,10 +174,14 @@ class JobRun:
     Attributes:
         outcome: See :data:`JobOutcome`.
         items: The items of the landed package; 0 otherwise.
+        limit: The limit at which a landed job handed in what it had;
+            ``None`` for a job that worked its whole plan, and for every
+            other outcome.
     """
 
     outcome: JobOutcome
     items: int = 0
+    limit: LimitReason | None = None
 
 
 class JobStore(Protocol):
@@ -210,8 +240,16 @@ class JobStore(Protocol):
         """Replace the job's usage with the sum so far."""
         ...
 
-    async def land(self, *, items: list[dict[str, Any]], now: datetime) -> None:
+    async def land(
+        self, *, items: list[dict[str, Any]], now: datetime, reason: str | None = None
+    ) -> None:
         """Land the package, write ``job_landed`` and end the job as landed.
+
+        Args:
+            items: The package's items.
+            now: The moment of the landing.
+            reason: Why the job ended early, for a job that reached a limit
+                (ADR-0152 §5.2); ``None`` for a job that worked its whole plan.
 
         Raises:
             LandingRefused: If the case no longer takes the package.
@@ -368,9 +406,13 @@ class _Run:
         self._tools = tools
         self._clock = clock
         self._usages: list[CallUsage] = []
+        self._stage: str = _PLAN
+        self._limit: LimitReason | None = None
+        self._worked = 0
 
     async def _guarded(self, stage: str, work: Awaitable[T]) -> T:
         """Await a stage; whatever it raises becomes the stage's failure."""
+        self._stage = stage
         try:
             return await work
         except (JobOver, _StageFailed):
@@ -382,6 +424,50 @@ class _Run:
         total = add_usage(self._usages)
         await self._store.record_usage(usage=total.to_record(), estimated=total.estimated)
 
+    def _elapsed(self, facts: JobFacts) -> float:
+        """Return the seconds since the job was recorded as running."""
+        return (self._clock() - facts.started_at).total_seconds()
+
+    def _past_grace(self) -> _StageFailed:
+        """Return the failure of a job that still runs past its grace period."""
+        return _StageFailed(self._stage, _PAST_GRACE, reason=RAN_PAST_TIME_LIMIT_REASON)
+
+    def _within_grace(self, facts: JobFacts, limits: JobLimits) -> float:
+        """Read the clock; a job past its grace period fails (ADR-0152 §5.2).
+
+        Returns:
+            The seconds since the job started.
+        """
+        elapsed = self._elapsed(facts)
+        if elapsed >= limits.time_limit_seconds + JOB_GRACE_SECONDS:
+            raise self._past_grace()
+        return elapsed
+
+    def _may_go_on(self, facts: JobFacts, limits: JobLimits) -> bool:
+        """Check the limits before a planned step (ADR-0152 §5.2).
+
+        Returns:
+            ``False`` when a limit is used up — the time is asked before the
+            tokens. Which one is kept, and every step that remains is skipped.
+        """
+        if self._limit is not None:
+            return False
+        elapsed = self._within_grace(facts, limits)
+        if elapsed >= limits.time_limit_seconds:
+            self._limit = "time"
+        elif add_usage(self._usages).total_tokens >= limits.token_budget:
+            self._limit = "tokens"
+        if self._limit is None:
+            return True
+        logger.info(
+            "agent job %s: a limit is used up (%s) after %d work steps; "
+            "the steps that remain are skipped.",
+            self._job.job_id,
+            self._limit,
+            self._worked,
+        )
+        return False
+
     async def run(self) -> JobRun:
         facts = await self._store.facts()
         try:
@@ -389,14 +475,15 @@ class _Run:
                 limits = JobLimits.from_record(dict(facts.limits))
             except ValueError as exc:
                 raise _StageFailed(_PLAN, "the job's limits are unreadable") from exc
-            plan = await self._guarded(_PLAN, self._plan(facts, limits))
-            notes = await self._guarded(_PRESS, self._press_stage(plan))
-            notes = await self._guarded(_WORK, self._work(facts, plan, limits, notes))
-            items = await self._guarded(_COMPOSE, self._compose(facts, notes))
+            left = limits.time_limit_seconds + JOB_GRACE_SECONDS - self._elapsed(facts)
+            watch = asyncio.timeout(max(left, 0.0))
             try:
-                await self._store.land(items=items, now=self._clock())
-            except LandingRefused as exc:
-                raise _StageFailed(_LANDING, "the case no longer takes the package") from exc
+                async with watch:
+                    items = await self._stages(facts, limits)
+            except TimeoutError as exc:
+                if not watch.expired():
+                    raise
+                raise self._past_grace() from exc
         except _StageFailed as failed:
             logger.warning(
                 "agent job %s: the %s stage failed (%s).",
@@ -405,9 +492,23 @@ class _Run:
                 failed.kind,
             )
             await self._record_usage()
-            await self._store.fail(reason=STEP_FAILED_REASON, now=self._clock())
+            await self._store.fail(reason=failed.reason, now=self._clock())
             return JobRun(outcome="failed")
-        return JobRun(outcome="landed", items=len(items))
+        return JobRun(outcome="landed", items=len(items), limit=self._limit)
+
+    async def _stages(self, facts: JobFacts, limits: JobLimits) -> list[dict[str, Any]]:
+        """Work the four stages and land the package; return its items."""
+        plan = await self._guarded(_PLAN, self._plan(facts, limits))
+        notes = await self._guarded(_PRESS, self._press_stage(facts, plan, limits))
+        notes = await self._guarded(_WORK, self._work(facts, plan, limits, notes))
+        items = await self._guarded(_COMPOSE, self._compose(facts, plan, limits, notes))
+        self._stage = _LANDING
+        reason = None if self._limit is None else limit_reason_text(self._limit)
+        try:
+            await self._store.land(items=items, now=self._clock(), reason=reason)
+        except LandingRefused as exc:
+            raise _StageFailed(_LANDING, "the case no longer takes the package") from exc
+        return items
 
     async def _plan(self, facts: JobFacts, limits: JobLimits) -> Plan:
         step_id = await self._store.open_step(kind=_PLAN, now=self._clock())
@@ -449,9 +550,11 @@ class _Run:
         self._usages.extend(counted)
         return add_usage(counted)
 
-    async def _press_stage(self, plan: Plan) -> list[StepNote]:
+    async def _press_stage(self, facts: JobFacts, plan: Plan, limits: JobLimits) -> list[StepNote]:
         notes: list[StepNote] = []
         for query in plan.press_queries:
+            if not self._may_go_on(facts, limits):
+                break
             step_id = await self._store.open_step(kind=_PRESS, now=self._clock(), title=query)
             note = clip_note(press_note(await self._press(query)))
             await self._store.complete_step(step_id, outcome="ended", now=self._clock(), note=note)
@@ -469,6 +572,8 @@ class _Run:
             job_id=self._job.job_id,
         )
         for position, step in enumerate(plan.steps, start=1):
+            if not self._may_go_on(facts, limits):
+                break
             step_id = await self._store.open_step(
                 kind=_WORK, now=self._clock(), title=step.title, instruction=step.instruction
             )
@@ -519,15 +624,26 @@ class _Run:
             )
             await self._record_usage()
             notes.append(StepNote(kind="work", title=step.title, note=note))
+            self._worked = position
         return notes
 
-    async def _compose(self, facts: JobFacts, notes: list[StepNote]) -> list[dict[str, Any]]:
+    async def _compose(
+        self, facts: JobFacts, plan: Plan, limits: JobLimits, notes: list[StepNote]
+    ) -> list[dict[str, Any]]:
+        self._within_grace(facts, limits)
+        ended_early = (
+            None
+            if self._limit is None
+            else ended_at_limit_text(step=self._worked, of=len(plan.steps), reason=self._limit)
+        )
         step_id = await self._store.open_step(kind=_COMPOSE, now=self._clock())
         file = await self._store.case_file(now=self._clock())
         llm = await self._store.resolve_llm()
         result = await self._core.run_synthesis(
             system_prompt=COMPOSE_SYSTEM_PROMPT,
-            context_messages=compose_messages(ask=facts.ask, file_text=file.text, notes=notes),
+            context_messages=compose_messages(
+                ask=facts.ask, file_text=file.text, notes=notes, ended_early=ended_early
+            ),
             tool=dict(PROPOSAL_TOOL),
             tool_choice=_forced(PROPOSAL_TOOL_NAME),
             llm=llm,
@@ -576,9 +692,11 @@ async def run_job(
         clock: Returns the moment of a write, timezone-aware.
 
     Returns:
-        How the run ended. A stage that fails ends the job as failed; a job
-        that had ended elsewhere is left as it is. Nothing a stage raises
-        leaves this function, a cancellation apart.
+        How the run ended. A job that reaches its time limit or its token
+        budget lands with what it has and says so; a stage that fails, and
+        a job past its grace period, end the job as failed; a job that had
+        ended elsewhere is left as it is. Nothing a stage raises leaves
+        this function, a cancellation apart.
     """
     try:
         return await _Run(job, store=store, core=core, press=press, tools=tools, clock=clock).run()

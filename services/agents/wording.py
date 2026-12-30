@@ -52,6 +52,10 @@ STEP_FAILED_REASON: Final = "a step failed"
 """Why a job failed when one of its stages could not do its work (ADR-0152
 §8.3). Stored as it stands: it completes a sentence on the surface."""
 
+RAN_PAST_TIME_LIMIT_REASON: Final = "it ran past its time limit"
+"""Why a job failed that still ran when the grace period after its time
+limit had passed (ADR-0152 §5.2). Stored as it stands, like the others."""
+
 _WORDS: Final[tuple[str, ...]] = (
     "no",
     "one",
@@ -164,6 +168,7 @@ __all__ = [
     "ASK_MISSING_TEXT",
     "CASE_NOT_OPEN_TEXT",
     "LIMIT_REASONS",
+    "RAN_PAST_TIME_LIMIT_REASON",
     "STEP_FAILED_REASON",
     "LimitReason",
     "count_word",

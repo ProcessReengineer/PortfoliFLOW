@@ -7,11 +7,14 @@
 what the record is given, and how a run ends. No database, no feed and no
 model is touched here; ``test_job_store.py`` proves the adapter.
 
-Every limit is read from the job's own record or from its name.
+Every limit is read from the job's own record or from its name. A test of
+a limit moves its clock by hand; the two tests of the watch over a run are
+the only ones in which real time passes, a hundredth of a second each.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field, replace
@@ -35,6 +38,7 @@ from services.agents.job import (
     run_job,
 )
 from services.agents.job_limits import JobLimits
+from services.agents.limits import JOB_GRACE_SECONDS
 from services.agents.plan import (
     PLAN_SYSTEM_PROMPT,
     PLAN_TOOL,
@@ -44,7 +48,12 @@ from services.agents.plan import (
     plan_messages,
 )
 from services.agents.press import PressFound, PressItem, press_note
-from services.agents.wording import STEP_FAILED_REASON
+from services.agents.wording import (
+    RAN_PAST_TIME_LIMIT_REASON,
+    STEP_FAILED_REASON,
+    ended_at_limit_text,
+    limit_reason_text,
+)
 from services.agents.work import WORK_STEP_ADDENDUM, case_line, work_step_text
 from services.ai_models import Conversation, MessageRole
 from services.ai_usage import CallUsage, add_usage
@@ -175,7 +184,9 @@ class _Store:
     plan: dict[str, Any] | None = None
     usage: tuple[dict[str, int], bool] | None = None
     landed: list[dict[str, Any]] | None = None
+    land_reason: str | None = None
     failed: str | None = None
+    started_at: datetime = _T0
     file_reads: list[datetime] = field(default_factory=list)
     context: object = field(default_factory=object)
     llm: SimpleNamespace = field(default_factory=lambda: SimpleNamespace(model="model/asked"))
@@ -187,7 +198,11 @@ class _Store:
 
     async def facts(self) -> JobFacts:
         return JobFacts(
-            ask=_ASK, case_number=31, case_title="General meeting of fund X", limits=self.limits
+            ask=_ASK,
+            case_number=31,
+            case_title="General meeting of fund X",
+            limits=self.limits,
+            started_at=self.started_at,
         )
 
     async def case_file(self, *, now: datetime) -> CaseFile:
@@ -243,12 +258,15 @@ class _Store:
         self._write("record_usage")
         self.usage = (usage, estimated)
 
-    async def land(self, *, items: list[dict[str, Any]], now: datetime) -> None:
+    async def land(
+        self, *, items: list[dict[str, Any]], now: datetime, reason: str | None = None
+    ) -> None:
         self._write("land")
         if self.refuse_landing:
             raise LandingRefused
         assert all(step.ended is not None for step in self.steps.values())
         self.landed = items
+        self.land_reason = reason
 
     async def fail(self, *, reason: str, now: datetime) -> None:
         self._write("fail")
@@ -314,14 +332,14 @@ class _Core:
             raise RuntimeError("the connection was lost")
 
 
-async def _run(store: _Store, core: _Core, press: _Press | None = None) -> Any:
+async def _run(store: _Store, core: _Core, press: Any = None, *, clock: Any = None) -> Any:
     return await run_job(
         _JOB,
         store=store,
         core=core,
         press=_Press() if press is None else press,
         tools=_TOOLS,
-        clock=_Clock(),
+        clock=_Clock() if clock is None else clock,
     )
 
 
@@ -636,6 +654,352 @@ async def test_a_job_is_bound_by_the_limits_in_its_own_record() -> None:
     assert store.plan is not None
     assert store.plan["steps_cut"] == 1
     assert store.plan["press_queries_cut"] == 1
+
+
+async def test_a_plan_past_the_limits_works_every_step_they_allow_and_says_what_was_cut() -> None:
+    extra = 2
+    steps = [
+        {"title": f"Step {n}", "instruction": f"Do part {n}."}
+        for n in range(1, _LIMITS.work_steps + extra + 1)
+    ]
+    queries = [f"query {n}" for n in range(1, _LIMITS.press_queries + extra + 1)]
+    turns = [_turn(f"Note {n}.") for n in range(1, _LIMITS.work_steps + 1)]
+    store, press = _Store(), _Press()
+    core = _Core(plan=_plan_answer(steps=steps, queries=queries), turns=turns)
+    result = await _run(store, core, press)
+    assert result.outcome == "landed"
+    assert result.limit is None
+    assert store.kinds() == (
+        ["plan"] + ["press"] * _LIMITS.press_queries + ["work"] * _LIMITS.work_steps + ["compose"]
+    )
+    assert press.queries == queries[: _LIMITS.press_queries]
+    assert store.plan is not None
+    assert store.plan["steps_cut"] == extra
+    assert store.plan["press_queries_cut"] == extra
+    assert store.land_reason is None
+
+
+# ---------------------------------------------------------------------------
+# At a limit: the job hands in what it has (ADR-0152 §5.2, §14)
+# ---------------------------------------------------------------------------
+
+_TIME = _LIMITS.time_limit_seconds
+_GRACE = JOB_GRACE_SECONDS
+_THREE = [
+    {"title": "Gather the figures", "instruction": "Read NAV and commitments of fund X."},
+    {"title": "Read the reports", "instruction": "Read the last two quarterly reports."},
+    {"title": "Draft the memo", "instruction": "Draft the preparation memo."},
+]
+_PLAN_TOKENS = _usage(100, 10).total_tokens
+_TURN_TOKENS = _usage(200, 20).total_tokens
+_A_MOMENT = 0.01
+"""Seconds of real time the watch over a run is left with in its two tests."""
+_TOO_LONG = 30.0
+"""Seconds after which a test of the watch gives up instead of waiting for ever."""
+
+
+class _Hands:
+    """A clock a test moves by hand."""
+
+    def __init__(self, now: datetime = _T0) -> None:
+        self.now = now
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += timedelta(seconds=seconds)
+
+
+class _TimedCore(_Core):
+    """A core whose work steps each take their seconds on a clock moved by hand."""
+
+    def __init__(self, hands: _Hands, seconds: list[float], **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._hands = hands
+        self._seconds = seconds
+
+    async def stream_response(
+        self, conversation: Conversation, system_prompt: str = "", **kwargs: Any
+    ) -> AsyncIterator[Any]:
+        async for event in super().stream_response(conversation, system_prompt, **kwargs):
+            yield event
+        self._hands.advance(self._seconds[len(self.streams) - 1])
+
+
+class _TimedPress(_Press):
+    """A press whose queries each take their seconds on a clock moved by hand."""
+
+    def __init__(self, hands: _Hands, seconds: list[float]) -> None:
+        super().__init__()
+        self._hands = hands
+        self._seconds = seconds
+
+    async def __call__(self, query: str) -> PressFound:
+        found = await super().__call__(query)
+        self._hands.advance(self._seconds[len(self.queries) - 1])
+        return found
+
+
+class _HangingCore(_Core):
+    """A core whose plan call or compose call never returns."""
+
+    def __init__(self, hangs_at: str, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._hangs_at = hangs_at
+        self.hanging = False
+
+    async def run_synthesis(self, **kwargs: Any) -> Any:
+        if kwargs["tool"]["function"]["name"] == self._hangs_at:
+            self.one_shots.append(kwargs)
+            self.hanging = True
+            await asyncio.Event().wait()
+        return await super().run_synthesis(**kwargs)
+
+
+def _three(hands: _Hands, seconds: list[float]) -> _TimedCore:
+    """A core for a plan of three work steps, each taking its seconds."""
+    return _TimedCore(
+        hands,
+        seconds,
+        plan=_plan_answer(steps=_THREE),
+        turns=[_turn("NAV is 12.4 EUR m."), _turn("Two reports read."), _turn("Drafted.")],
+    )
+
+
+def _notes_of(store: _Store) -> list[StepNote]:
+    """The notes of the press queries and work steps on record, in their order."""
+    return [
+        StepNote(
+            kind="press" if step.kind == "press" else "work",
+            title=step.title or "",
+            note=step.note or "",
+        )
+        for step in store.ordered()
+        if step.kind in {"press", "work"}
+    ]
+
+
+def _assert_handed_in(
+    store: _Store, core: _Core, result: Any, *, reason: str, step: int, of: int
+) -> None:
+    """The job landed early: its reason is on record and the compose call was told."""
+    assert result.outcome == "landed"
+    assert result.limit == reason
+    assert store.failed is None
+    assert store.land_reason == limit_reason_text(reason)  # type: ignore[arg-type]
+    assert store.kinds()[-1] == "compose"
+    assert store.kinds().count("work") == step
+    assert core.one_shots[1]["context_messages"] == compose_messages(
+        ask=_ASK,
+        file_text=_FILE,
+        notes=_notes_of(store),
+        ended_early=ended_at_limit_text(step=step, of=of, reason=reason),  # type: ignore[arg-type]
+    )
+
+
+def _assert_past_grace(store: _Store, result: Any) -> None:
+    assert result.outcome == "failed"
+    assert result.limit is None
+    assert store.failed == RAN_PAST_TIME_LIMIT_REASON
+    assert store.landed is None
+    assert store.calls[-2:] == ["record_usage", "fail"]
+
+
+async def test_a_job_within_its_limits_lands_without_a_reason() -> None:
+    hands = _Hands()
+    store, core = _Store(), _TimedCore(hands, [1, 1])
+    result = await _run(store, core, clock=hands)
+    assert result.outcome == "landed"
+    assert result.limit is None
+    assert store.land_reason is None
+    assert len(core.streams) == len(_STEPS)
+    assert core.one_shots[1]["context_messages"] == compose_messages(
+        ask=_ASK, file_text=_FILE, notes=_notes_of(store)
+    )
+
+
+async def test_a_job_past_its_time_limit_skips_the_steps_that_remain_and_composes() -> None:
+    hands = _Hands()
+    store, core = _Store(), _three(hands, [_TIME, 0, 0])
+    result = await _run(store, core, clock=hands)
+    assert len(core.streams) == 1
+    assert store.kinds() == ["plan", "press", "work", "compose"]
+    _assert_handed_in(store, core, result, reason="time", step=1, of=len(_THREE))
+    assert result.items == len(_ITEMS)
+
+
+async def test_one_second_before_its_time_limit_a_job_takes_the_next_step() -> None:
+    hands = _Hands()
+    store, core = _Store(), _three(hands, [_TIME - 1, 1, 0])
+    result = await _run(store, core, clock=hands)
+    assert len(core.streams) == 2
+    _assert_handed_in(store, core, result, reason="time", step=2, of=len(_THREE))
+
+
+async def test_a_job_whose_token_budget_is_used_up_skips_the_steps_that_remain_and_composes() -> (
+    None
+):
+    budget = _PLAN_TOKENS + _TURN_TOKENS
+    hands = _Hands()
+    store = _Store(limits=replace(_LIMITS, token_budget=budget).to_record())
+    core = _three(hands, [0, 0, 0])
+    result = await _run(store, core, clock=hands)
+    assert len(core.streams) == 1
+    _assert_handed_in(store, core, result, reason="tokens", step=1, of=len(_THREE))
+
+
+async def test_one_token_below_its_budget_a_job_takes_the_next_step() -> None:
+    budget = _PLAN_TOKENS + _TURN_TOKENS + 1
+    hands = _Hands()
+    store = _Store(limits=replace(_LIMITS, token_budget=budget).to_record())
+    core = _three(hands, [0, 0, 0])
+    result = await _run(store, core, clock=hands)
+    assert len(core.streams) == 2
+    _assert_handed_in(store, core, result, reason="tokens", step=2, of=len(_THREE))
+
+
+async def test_the_time_is_named_when_both_limits_are_used_up() -> None:
+    budget = _PLAN_TOKENS + _TURN_TOKENS
+    hands = _Hands()
+    store = _Store(limits=replace(_LIMITS, token_budget=budget).to_record())
+    core = _three(hands, [_TIME, 0, 0])
+    result = await _run(store, core, clock=hands)
+    _assert_handed_in(store, core, result, reason="time", step=1, of=len(_THREE))
+
+
+async def test_a_limit_reached_in_the_press_stage_skips_the_queries_and_steps_that_remain() -> None:
+    hands = _Hands()
+    store, press = _Store(), _TimedPress(hands, [_TIME, 0])
+    core = _Core(plan=_plan_answer(queries=["q1", "q2"]))
+    result = await _run(store, core, press, clock=hands)
+    assert press.queries == ["q1"]
+    assert core.streams == []
+    assert store.kinds() == ["plan", "press", "compose"]
+    _assert_handed_in(store, core, result, reason="time", step=0, of=len(_STEPS))
+
+
+async def test_a_limit_reached_after_the_last_step_ends_nothing_early() -> None:
+    hands = _Hands()
+    store, core = _Store(), _TimedCore(hands, [1, _TIME])
+    result = await _run(store, core, clock=hands)
+    assert result.outcome == "landed"
+    assert result.limit is None
+    assert store.land_reason is None
+    assert len(core.streams) == len(_STEPS)
+    assert core.one_shots[1]["context_messages"] == compose_messages(
+        ask=_ASK, file_text=_FILE, notes=_notes_of(store)
+    )
+
+
+async def test_a_job_bound_by_the_time_limit_in_its_own_record() -> None:
+    """The limit is the one the job was filed with, not the one of the day."""
+    own = _TIME // 2
+    hands = _Hands()
+    store = _Store(limits=replace(_LIMITS, time_limit_seconds=own).to_record())
+    core = _three(hands, [own, 0, 0])
+    result = await _run(store, core, clock=hands)
+    _assert_handed_in(store, core, result, reason="time", step=1, of=len(_THREE))
+
+
+# ---------------------------------------------------------------------------
+# Past the grace period: the job fails (ADR-0152 §5.2, §14)
+# ---------------------------------------------------------------------------
+
+
+async def test_one_second_inside_the_grace_period_a_job_still_hands_in() -> None:
+    hands = _Hands()
+    store, core = _Store(), _three(hands, [_TIME + _GRACE - 1, 0, 0])
+    result = await _run(store, core, clock=hands)
+    _assert_handed_in(store, core, result, reason="time", step=1, of=len(_THREE))
+
+
+async def test_a_job_past_its_grace_period_fails_before_the_next_step() -> None:
+    hands = _Hands()
+    store, core = _Store(), _three(hands, [_TIME + _GRACE, 0, 0])
+    _assert_past_grace(store, await _run(store, core, clock=hands))
+    assert len(core.streams) == 1
+    assert len(core.one_shots) == 1
+    assert store.kinds() == ["plan", "press", "work"]
+
+
+async def test_a_job_past_its_grace_period_fails_before_compose() -> None:
+    hands = _Hands()
+    store, core = _Store(), _TimedCore(hands, [0, _TIME + _GRACE])
+    _assert_past_grace(store, await _run(store, core, clock=hands))
+    assert len(core.streams) == len(_STEPS)
+    assert len(core.one_shots) == 1
+    assert store.kinds() == ["plan", "press", "work", "work"]
+
+
+async def test_a_job_past_its_grace_period_fails_before_the_next_press_query() -> None:
+    hands = _Hands()
+    store, press = _Store(), _TimedPress(hands, [_TIME + _GRACE, 0])
+    core = _Core(plan=_plan_answer(queries=["q1", "q2"]))
+    _assert_past_grace(store, await _run(store, core, press, clock=hands))
+    assert press.queries == ["q1"]
+    assert core.streams == []
+
+
+@pytest.mark.parametrize("hangs_at", [PLAN_TOOL_NAME, PROPOSAL_TOOL_NAME])
+async def test_a_stage_that_does_not_return_is_ended_when_the_grace_period_has_passed(
+    hangs_at: str,
+) -> None:
+    """The watch over the run: a moment of real time before the grace period ends.
+
+    The clock stands a moment before the end of the grace period, so the
+    time limit is used up, every planned step is skipped, and the watch is
+    left with that moment.
+    """
+    hands = _Hands(_T0 + timedelta(seconds=_TIME + _GRACE - _A_MOMENT))
+    store, core = _Store(), _HangingCore(hangs_at)
+    async with asyncio.timeout(_TOO_LONG):
+        result = await _run(store, core, clock=hands)
+    _assert_past_grace(store, result)
+    assert core.hanging
+    assert core.streams == []
+    assert store.kinds()[-1] == ("plan" if hangs_at == PLAN_TOOL_NAME else "compose")
+
+
+async def test_a_stage_that_times_out_by_itself_is_a_failed_step() -> None:
+    """Only the watch's own end is the grace period's; a stage's timeout is the stage's."""
+
+    async def timed_out(query: str) -> PressFound:
+        raise TimeoutError
+
+    store = _Store()
+    _assert_failed(store, await _run(store, _Core(), timed_out))
+
+
+async def test_a_landing_that_times_out_is_not_taken_for_the_grace_period() -> None:
+    """A timeout that is not the watch's leaves the run as it came, as any error of a landing does."""
+
+    class _SlowLanding(_Store):
+        async def land(self, **kwargs: Any) -> None:
+            raise TimeoutError
+
+    store = _SlowLanding()
+    with pytest.raises(TimeoutError):
+        await _run(store, _Core())
+    assert store.failed is None
+
+
+async def test_a_run_cancelled_from_outside_writes_nothing_more() -> None:
+    """A cancellation is not the watch's: it leaves the run, and the record is not touched."""
+    store, core = _Store(), _HangingCore(PLAN_TOOL_NAME)
+    run = asyncio.ensure_future(_run(store, core, clock=_Hands()))
+    for _ in range(50):
+        if core.hanging:
+            break
+        await asyncio.sleep(0)
+    assert core.hanging
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    assert store.failed is None
+    assert store.landed is None
+    assert "fail" not in store.calls
+    assert "record_usage" not in store.calls
 
 
 # ---------------------------------------------------------------------------

@@ -68,6 +68,7 @@ class _Record:
             case_number=31,
             case_title="General meeting of fund X",
             limits=JobLimits.current().to_record(),
+            started_at=_T0,
         )
 
     async def case_file(self, *, now: datetime) -> CaseFile:

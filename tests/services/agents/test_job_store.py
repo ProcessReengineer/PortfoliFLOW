@@ -11,13 +11,14 @@ record, and that a job that has ended refuses every write as
 Coverage
 --------
 * JS-01: the facts of a running job — the ask, the case's number and title,
-  the limits it was filed with.
+  the limits it was filed with, the moment it was started.
 * JS-02: the working file as text opens on its first heading, the case's
   badge and title beneath it.
 * JS-03: a step is opened and completed; the record holds what it was given.
 * JS-04: the plan and the usage are stored on the job.
 * JS-05: landing — the package with its items, the job landed, one
-  ``job_landed`` line, and nothing in the working file.
+  ``job_landed`` line, and nothing in the working file; a job that reached
+  a limit lands with its reason.
 * JS-06: landing on a closed case is refused and nothing is written.
 * JS-07: a job that has ended refuses every call.
 * JS-08: a failed job carries the reason and its open step ends with it.
@@ -61,7 +62,7 @@ from services.agents.limits import MAX_UNFINISHED_JOBS_PER_PERSON
 from services.agents.press import PressFound
 from services.agents.start import StartFiled, start_job
 from services.agents.store import DbJobStore, DbStartStore, FeedPress
-from services.agents.wording import STEP_FAILED_REASON
+from services.agents.wording import STEP_FAILED_REASON, limit_reason_text
 from services.cases.system_lines import EVENT_JOB_LANDED
 from services.investments.credential_resolver import ProviderCredential
 from services.llm_defaults import DEFAULT_MODEL
@@ -156,6 +157,7 @@ async def test_js01_the_facts_of_a_running_job(app_engine: AsyncEngine, seed_ten
     assert facts.case_number == case.case_number
     assert facts.case_title == _TITLE
     assert JobLimits.from_record(dict(facts.limits)) == JobLimits.current()
+    assert facts.started_at == _T2
 
 
 async def test_js02_the_working_file_opens_on_its_heading_with_badge_and_title_beneath(
@@ -281,6 +283,25 @@ async def test_js05_landing_stores_the_package_ends_the_job_and_writes_one_line(
     assert len(lines) == 1
     assert lines[0].payload["proposal_id"] == str(proposal_id)
     assert lines[0].payload["item_count"] == len(_ITEMS)
+
+
+async def test_js05_a_job_that_reached_a_limit_lands_with_its_reason(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    """ADR-0152 §5.2: the package is on the case, and the job's record says why it ended early."""
+    job, _, proposal_id = await _running_job(app_engine, seed_tenant, "JS05C")
+    reason = limit_reason_text("time")
+
+    await _store(app_engine, job).land(items=_ITEMS, now=_T3, reason=reason)
+
+    async with tenant_context(app_engine, job.tenant_id) as session:
+        row = await AgentJobRepository(session).get(job.job_id)
+        package = await CaseProposalRepository(session).get(proposal_id)
+    assert row is not None
+    assert row.state == "landed"
+    assert row.reason == reason
+    assert package is not None
+    assert package.landed_at == _T3
 
 
 async def test_js05_nothing_is_in_the_working_file_after_a_job_landed(

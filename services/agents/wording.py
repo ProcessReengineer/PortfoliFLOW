@@ -48,6 +48,10 @@ ASK_MISSING_TEXT: Final = "Say what the agent should work on."
 CASE_NOT_OPEN_TEXT: Final = "An agent needs a case that is open or waiting."
 """What a start on a closed or unknown case is refused with (ADR-0152 §7.1)."""
 
+STEP_FAILED_REASON: Final = "a step failed"
+"""Why a job failed when one of its stages could not do its work (ADR-0152
+§8.3). Stored as it stands: it completes a sentence on the surface."""
+
 _WORDS: Final[tuple[str, ...]] = (
     "no",
     "one",
@@ -160,6 +164,7 @@ __all__ = [
     "ASK_MISSING_TEXT",
     "CASE_NOT_OPEN_TEXT",
     "LIMIT_REASONS",
+    "STEP_FAILED_REASON",
     "LimitReason",
     "count_word",
     "ended_at_limit_text",

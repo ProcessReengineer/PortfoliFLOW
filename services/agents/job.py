@@ -1,0 +1,602 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2025-2026 Sönke Pinkernelle
+
+"""One job's four stages, from running to landed (ADR-0152 §2, §9).
+
+:func:`run_job` takes a job that is recorded as running and works it to its
+end: plan, press, the work steps, compose, landing. It is the rule and
+nothing else. What it needs of the database it asks through a port
+(:class:`JobStore`), what it needs of the press through a second one
+(:class:`Press`), and the model through the core's two call paths
+(:class:`AgentCore`); :mod:`services.agents.store` holds the adapters. So
+the order of the stages, the notes and the sums are tested without a
+database, a feed or a model.
+
+* **Each stage is on record as it starts and as it ends** (§2, §11): a step
+  row is opened before the stage does anything and completed when it has
+  ended. The plan is stored before the press is read.
+* **The plan call reads the ask and the working file** and is handed
+  exactly the plan tool, forced (§2.1, §6.3). **The press stage runs the
+  planned queries as written**; no model chooses one (§2.2).
+* **A work step is one turn under the job's key** with a conversation of
+  its own that holds one text message (§2.3, §3.1). It is offered the
+  allowlist it was given and nothing else, and its usage is reported per
+  call (§5.3). The system prompt is Shirley's own with the work step's
+  addendum; the case brief of a typed turn is not part of it.
+* **Landing is the last write** (§9): the package, the ``job_landed`` line
+  and the job's end, in one transaction of the store.
+* **Usage is added up per step and per job** (§5.3); the press stage's own
+  model calls are not counted.
+
+What this module does not do yet: it checks no time and no budget before a
+step, it reads no stop, and a job that fails leaves its requested package
+as it is. A stage that fails ends the job as failed with one fixed reason.
+
+A job's ask, plan, queries and notes name holdings. No log line written
+here carries one: a line names the job, the stage and a kind of error.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Final, Literal, Protocol, TypeVar
+from uuid import UUID
+
+from core.exceptions import PortfoliFlowError
+from services.agents.admission import JobRef
+from services.agents.compose import COMPOSE_SYSTEM_PROMPT, compose_messages
+from services.agents.context import StepNote, clip_note
+from services.agents.job_limits import JobLimits
+from services.agents.plan import (
+    PLAN_SYSTEM_PROMPT,
+    PLAN_TOOL,
+    PLAN_TOOL_NAME,
+    Plan,
+    plan_from_tool_calls,
+    plan_messages,
+)
+from services.agents.press import PressFound, press_note
+from services.agents.wording import STEP_FAILED_REASON
+from services.agents.work import WORK_STEP_ADDENDUM, work_step_text
+from services.ai_models import Conversation, Message, MessageRole
+from services.ai_usage import CallUsage, add_usage
+from services.cases.proposals import PROPOSAL_TOOL, PROPOSAL_TOOL_NAME, items_from_tool_calls
+from services.turn_gate import TurnKey
+
+logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
+
+JobOutcome = Literal["landed", "failed", "over"]
+"""How a run ended: the package landed, a stage failed, or the job had
+ended elsewhere and the run wrote nothing more."""
+
+StepOutcome = Literal["ended", "round_limit"]
+
+_PLAN: Final = "plan"
+_PRESS: Final = "press"
+_WORK: Final = "work"
+_COMPOSE: Final = "compose"
+_LANDING: Final = "landing"
+
+
+class JobOver(PortfoliFlowError):
+    """The job has ended elsewhere; the run writes nothing more.
+
+    Raised by a :class:`JobStore` when the job is no longer unfinished —
+    another writer ended it.
+    """
+
+    def __init__(self, message: str = "The agent's job has already ended.") -> None:
+        super().__init__(message)
+
+
+class LandingRefused(PortfoliFlowError):
+    """The case no longer takes the package: it was closed, or is gone."""
+
+    def __init__(self, message: str = "The case no longer takes the agent's proposal.") -> None:
+        super().__init__(message)
+
+
+class _StageFailed(Exception):
+    """A stage could not do its work. Carries the stage and a kind, no value."""
+
+    def __init__(self, stage: str, kind: str) -> None:
+        super().__init__(f"{stage}: {kind}")
+        self.stage = stage
+        self.kind = kind
+
+
+@dataclass(frozen=True)
+class JobFacts:
+    """What a run reads of its job before the first stage.
+
+    Attributes:
+        ask: The ask in the person's words, whole.
+        case_number: The number of the job's case.
+        case_title: The title of the job's case.
+        limits: The limits the job was filed with (``agent_jobs.limits``).
+    """
+
+    ask: str
+    case_number: int
+    case_title: str
+    limits: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class CaseFile:
+    """The job's case as a call reads it.
+
+    Attributes:
+        text: The working file as text, bounded where it is composed.
+        live_threads: The case's live threads, title to id.
+    """
+
+    text: str
+    live_threads: Mapping[str, UUID]
+
+
+@dataclass(frozen=True)
+class JobRun:
+    """How a run ended.
+
+    Attributes:
+        outcome: See :data:`JobOutcome`.
+        items: The items of the landed package; 0 otherwise.
+    """
+
+    outcome: JobOutcome
+    items: int = 0
+
+
+class JobStore(Protocol):
+    """What a run reads and writes of one job. Every call is its own transaction.
+
+    Every write raises :class:`JobOver` when the job has ended.
+    """
+
+    async def facts(self) -> JobFacts:
+        """Return the job's ask, case and limits."""
+        ...
+
+    async def case_file(self, *, now: datetime) -> CaseFile:
+        """Return the working file as text, read now, and the live threads."""
+        ...
+
+    async def resolve_llm(self) -> Any:
+        """Resolve the requester's Shirley model for one call (ADR-0152 §5.5)."""
+        ...
+
+    def tool_context(self) -> Any:
+        """Return the tool context of a work step: the tenant and the requester."""
+        ...
+
+    async def open_step(
+        self,
+        *,
+        kind: str,
+        now: datetime,
+        title: str | None = None,
+        instruction: str | None = None,
+    ) -> UUID:
+        """Write the row of a step that starts now and return its id."""
+        ...
+
+    async def complete_step(
+        self,
+        step_id: UUID,
+        *,
+        outcome: str,
+        now: datetime,
+        note: str | None = None,
+        tool_calls: list[dict[str, Any]] | None = None,
+        model: str | None = None,
+        usage: dict[str, int] | None = None,
+        usage_estimated: bool = False,
+    ) -> None:
+        """Complete the row of a step that ends now."""
+        ...
+
+    async def store_plan(self, plan: dict[str, Any]) -> None:
+        """Store the job's plan."""
+        ...
+
+    async def record_usage(self, *, usage: dict[str, int], estimated: bool) -> None:
+        """Replace the job's usage with the sum so far."""
+        ...
+
+    async def land(self, *, items: list[dict[str, Any]], now: datetime) -> None:
+        """Land the package, write ``job_landed`` and end the job as landed.
+
+        Raises:
+            LandingRefused: If the case no longer takes the package.
+        """
+        ...
+
+    async def fail(self, *, reason: str, now: datetime) -> None:
+        """End the job as failed, with the reason."""
+        ...
+
+
+class Press(Protocol):
+    """The press stage's way out: one planned query, run as written."""
+
+    async def __call__(self, query: str) -> PressFound:
+        """Run one query and return what it brought back."""
+        ...
+
+
+class AgentCore(Protocol):
+    """The part of :class:`services.ai_service_core.AIServiceCore` a run calls."""
+
+    def get_system_prompt(self) -> str:
+        """Return Shirley's system prompt."""
+        ...
+
+    async def run_synthesis(
+        self,
+        *,
+        system_prompt: str,
+        context_messages: list[dict[str, Any]],
+        tool: dict[str, Any],
+        llm: Any,
+        tool_choice: Any = "auto",
+    ) -> Any:
+        """Run one call with one tool and return its result."""
+        ...
+
+    def stream_response(
+        self,
+        conversation: Conversation,
+        system_prompt: str = "",
+        *,
+        tool_context: Any = None,
+        llm: Any,
+        tool_names: frozenset[str] | None = None,
+        turn_key: TurnKey | None = None,
+        report_usage: bool = False,
+    ) -> AsyncIterator[Any]:
+        """Run one turn and yield its events."""
+        ...
+
+
+def _forced(tool_name: str) -> dict[str, Any]:
+    """Return the tool choice that forces one tool."""
+    return {"type": "function", "function": {"name": tool_name}}
+
+
+def _arguments(raw: object) -> dict[str, Any]:
+    """Return a tool call's arguments as the record wants them: an object.
+
+    The stream carries them as the raw JSON string; a string that does not
+    parse, or parses to anything but an object, is recorded as empty.
+    """
+    if isinstance(raw, dict):
+        return raw
+    if not isinstance(raw, str):
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def plan_within(plan: Plan, limits: JobLimits) -> Plan:
+    """Return the plan cut to the limits the job was filed with (ADR-0152 §5.1).
+
+    The plan call cuts to the limits of the day; a job is bound by its own.
+    What is cut here is added to what the plan already records as cut.
+    """
+    steps = plan.steps[: limits.work_steps]
+    queries = plan.press_queries[: limits.press_queries]
+    if len(steps) == len(plan.steps) and len(queries) == len(plan.press_queries):
+        return plan
+    return Plan(
+        steps=steps,
+        press_queries=queries,
+        steps_cut=plan.steps_cut + len(plan.steps) - len(steps),
+        press_queries_cut=plan.press_queries_cut + len(plan.press_queries) - len(queries),
+    )
+
+
+@dataclass
+class _Turn:
+    """What a run keeps of one work step's turn."""
+
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    usages: list[CallUsage] = field(default_factory=list)
+    model: str | None = None
+    text: str = ""
+    iterations: int = 0
+    finished: bool = False
+    failed: bool = False
+
+    def read(self, event: Any) -> None:
+        """Take what the record needs from one event; a tool's result is never read."""
+        kind = getattr(event, "event_type", None)
+        payload = getattr(event, "payload", None)
+        if not isinstance(payload, Mapping):
+            return
+        if kind == "tool_called":
+            self.tool_calls.append(
+                {
+                    "name": str(payload.get("name") or ""),
+                    "arguments": _arguments(payload.get("arguments")),
+                }
+            )
+        elif kind == "call_usage":
+            usage = payload.get("usage")
+            if isinstance(usage, CallUsage):
+                self.usages.append(usage)
+            model = payload.get("model")
+            if isinstance(model, str) and model:
+                self.model = model
+        elif kind == "stream_finished":
+            message = payload.get("message")
+            content = getattr(message, "content", "")
+            self.text = content if isinstance(content, str) else ""
+            iterations = payload.get("iterations")
+            self.iterations = iterations if isinstance(iterations, int) else 0
+            self.finished = True
+        elif kind == "error":
+            self.failed = True
+
+
+class _Run:
+    """One run of one job: the stages in their order, the notes and the sums."""
+
+    def __init__(
+        self,
+        job: JobRef,
+        *,
+        store: JobStore,
+        core: AgentCore,
+        press: Press,
+        tools: frozenset[str],
+        clock: Callable[[], datetime],
+    ) -> None:
+        self._job = job
+        self._store = store
+        self._core = core
+        self._press = press
+        self._tools = tools
+        self._clock = clock
+        self._usages: list[CallUsage] = []
+
+    async def _guarded(self, stage: str, work: Awaitable[T]) -> T:
+        """Await a stage; whatever it raises becomes the stage's failure."""
+        try:
+            return await work
+        except (JobOver, _StageFailed):
+            raise
+        except Exception as exc:  # noqa: BLE001 — a stage's failure ends the job, never the runner
+            raise _StageFailed(stage, type(exc).__name__) from exc
+
+    async def _record_usage(self) -> None:
+        total = add_usage(self._usages)
+        await self._store.record_usage(usage=total.to_record(), estimated=total.estimated)
+
+    async def run(self) -> JobRun:
+        facts = await self._store.facts()
+        try:
+            try:
+                limits = JobLimits.from_record(dict(facts.limits))
+            except ValueError as exc:
+                raise _StageFailed(_PLAN, "the job's limits are unreadable") from exc
+            plan = await self._guarded(_PLAN, self._plan(facts, limits))
+            notes = await self._guarded(_PRESS, self._press_stage(plan))
+            notes = await self._guarded(_WORK, self._work(facts, plan, limits, notes))
+            items = await self._guarded(_COMPOSE, self._compose(facts, notes))
+            try:
+                await self._store.land(items=items, now=self._clock())
+            except LandingRefused as exc:
+                raise _StageFailed(_LANDING, "the case no longer takes the package") from exc
+        except _StageFailed as failed:
+            logger.warning(
+                "agent job %s: the %s stage failed (%s).",
+                self._job.job_id,
+                failed.stage,
+                failed.kind,
+            )
+            await self._record_usage()
+            await self._store.fail(reason=STEP_FAILED_REASON, now=self._clock())
+            return JobRun(outcome="failed")
+        return JobRun(outcome="landed", items=len(items))
+
+    async def _plan(self, facts: JobFacts, limits: JobLimits) -> Plan:
+        step_id = await self._store.open_step(kind=_PLAN, now=self._clock())
+        file = await self._store.case_file(now=self._clock())
+        llm = await self._store.resolve_llm()
+        result = await self._core.run_synthesis(
+            system_prompt=PLAN_SYSTEM_PROMPT,
+            context_messages=plan_messages(facts.ask, file.text),
+            tool=dict(PLAN_TOOL),
+            tool_choice=_forced(PLAN_TOOL_NAME),
+            llm=llm,
+        )
+        usage = self._count([result.usage])
+        answered, reasons = plan_from_tool_calls(result.tool_calls)
+        if reasons:
+            logger.info(
+                "agent job %s: %d parts of the plan's answer were dropped.",
+                self._job.job_id,
+                len(reasons),
+            )
+        if answered is None:
+            raise _StageFailed(_PLAN, "the answer holds no usable plan")
+        plan = plan_within(answered, limits)
+        await self._store.store_plan(plan.to_record())
+        await self._store.complete_step(
+            step_id,
+            outcome="ended",
+            now=self._clock(),
+            model=result.model or getattr(llm, "model", None),
+            usage=usage.to_record(),
+            usage_estimated=usage.estimated,
+        )
+        await self._record_usage()
+        return plan
+
+    def _count(self, usages: list[CallUsage | None]) -> CallUsage:
+        """Add a stage's calls to the job's and return the stage's own sum."""
+        counted = [usage for usage in usages if usage is not None]
+        self._usages.extend(counted)
+        return add_usage(counted)
+
+    async def _press_stage(self, plan: Plan) -> list[StepNote]:
+        notes: list[StepNote] = []
+        for query in plan.press_queries:
+            step_id = await self._store.open_step(kind=_PRESS, now=self._clock(), title=query)
+            note = clip_note(press_note(await self._press(query)))
+            await self._store.complete_step(step_id, outcome="ended", now=self._clock(), note=note)
+            notes.append(StepNote(kind="press", title=query, note=note))
+        return notes
+
+    async def _work(
+        self, facts: JobFacts, plan: Plan, limits: JobLimits, press_notes: list[StepNote]
+    ) -> list[StepNote]:
+        notes = list(press_notes)
+        system_prompt = f"{self._core.get_system_prompt()}\n\n{WORK_STEP_ADDENDUM}"
+        key = TurnKey(
+            tenant_id=self._job.tenant_id,
+            user_id=self._job.requested_by,
+            job_id=self._job.job_id,
+        )
+        for position, step in enumerate(plan.steps, start=1):
+            step_id = await self._store.open_step(
+                kind=_WORK, now=self._clock(), title=step.title, instruction=step.instruction
+            )
+            llm = await self._store.resolve_llm()
+            conversation = Conversation()
+            conversation.add_message(
+                Message(
+                    role=MessageRole.USER,
+                    content=work_step_text(
+                        ask=facts.ask,
+                        case_number=facts.case_number,
+                        case_title=facts.case_title,
+                        plan=plan,
+                        position=position,
+                        notes=notes,
+                    ),
+                )
+            )
+            turn = _Turn()
+            try:
+                async for event in self._core.stream_response(
+                    conversation,
+                    system_prompt,
+                    tool_context=self._store.tool_context(),
+                    llm=llm,
+                    tool_names=self._tools,
+                    turn_key=key,
+                    report_usage=True,
+                ):
+                    turn.read(event)
+            finally:
+                usage = self._count(list(turn.usages))
+            if turn.failed or not turn.finished:
+                raise _StageFailed(_WORK, "the turn ended with an error")
+            outcome: StepOutcome = (
+                "round_limit" if turn.iterations >= limits.tool_rounds_per_step else "ended"
+            )
+            note = clip_note(turn.text)
+            await self._store.complete_step(
+                step_id,
+                outcome=outcome,
+                now=self._clock(),
+                note=note,
+                tool_calls=turn.tool_calls,
+                model=turn.model or getattr(llm, "model", None),
+                usage=usage.to_record(),
+                usage_estimated=usage.estimated,
+            )
+            await self._record_usage()
+            notes.append(StepNote(kind="work", title=step.title, note=note))
+        return notes
+
+    async def _compose(self, facts: JobFacts, notes: list[StepNote]) -> list[dict[str, Any]]:
+        step_id = await self._store.open_step(kind=_COMPOSE, now=self._clock())
+        file = await self._store.case_file(now=self._clock())
+        llm = await self._store.resolve_llm()
+        result = await self._core.run_synthesis(
+            system_prompt=COMPOSE_SYSTEM_PROMPT,
+            context_messages=compose_messages(ask=facts.ask, file_text=file.text, notes=notes),
+            tool=dict(PROPOSAL_TOOL),
+            tool_choice=_forced(PROPOSAL_TOOL_NAME),
+            llm=llm,
+        )
+        usage = self._count([result.usage])
+        calls = [call for call in result.tool_calls if call.get("name") == PROPOSAL_TOOL_NAME]
+        if not calls:
+            raise _StageFailed(_COMPOSE, "the answer holds no package")
+        items, reasons = items_from_tool_calls(calls, live_threads=file.live_threads)
+        if reasons:
+            logger.info(
+                "agent job %s: %d items of the package were dropped.",
+                self._job.job_id,
+                len(reasons),
+            )
+        await self._store.complete_step(
+            step_id,
+            outcome="ended",
+            now=self._clock(),
+            model=result.model or getattr(llm, "model", None),
+            usage=usage.to_record(),
+            usage_estimated=usage.estimated,
+        )
+        await self._record_usage()
+        return items
+
+
+async def run_job(
+    job: JobRef,
+    *,
+    store: JobStore,
+    core: AgentCore,
+    press: Press,
+    tools: frozenset[str],
+    clock: Callable[[], datetime],
+) -> JobRun:
+    """Work a running job through its four stages to its end.
+
+    Args:
+        job: The job, recorded as running.
+        store: The job's way to the database.
+        core: The AI core.
+        press: The press stage's way out.
+        tools: The names a work step is offered
+            (:func:`services.agents.allowlist.work_step_tools`).
+        clock: Returns the moment of a write, timezone-aware.
+
+    Returns:
+        How the run ended. A stage that fails ends the job as failed; a job
+        that had ended elsewhere is left as it is. Nothing a stage raises
+        leaves this function, a cancellation apart.
+    """
+    try:
+        return await _Run(job, store=store, core=core, press=press, tools=tools, clock=clock).run()
+    except JobOver:
+        logger.info("agent job %s: it has ended elsewhere; the run stops.", job.job_id)
+        return JobRun(outcome="over")
+
+
+__all__ = [
+    "AgentCore",
+    "CaseFile",
+    "JobFacts",
+    "JobOutcome",
+    "JobOver",
+    "JobRun",
+    "JobStore",
+    "LandingRefused",
+    "Press",
+    "plan_within",
+    "run_job",
+]

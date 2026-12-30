@@ -32,10 +32,16 @@ _NOTES = [
 def test_a_step_is_handed_the_ask_the_plan_the_notes_and_its_instruction() -> None:
     """The four parts in their order, the step at work marked in the plan."""
     text = work_step_text(
-        ask="Prepare the general meeting of fund X.", plan=_PLAN, position=2, notes=_NOTES
+        ask="Prepare the general meeting of fund X.",
+        case_number=31,
+        case_title="General meeting of fund X",
+        plan=_PLAN,
+        position=2,
+        notes=_NOTES,
     )
     assert text == (
         "The PM's ask:\n<<<ASK>>>\nPrepare the general meeting of fund X.\n<<<END ASK>>>\n\n"
+        "The case this job belongs to: CASE-0031 — General meeting of fund X\n\n"
         "Your plan:\n<<<PLAN>>>\n"
         "1. Gather the figures (done)\n"
         "2. Read the reports (this step)\n"
@@ -52,7 +58,9 @@ def test_a_step_is_handed_the_ask_the_plan_the_notes_and_its_instruction() -> No
 
 def test_the_first_step_of_a_plan_without_press_has_no_notes() -> None:
     """Nothing has ended yet, and the message says so."""
-    text = work_step_text(ask="Ask.", plan=_PLAN, position=1, notes=[])
+    text = work_step_text(
+        ask="Ask.", case_number=31, case_title="Case", plan=_PLAN, position=1, notes=[]
+    )
     assert "1. Gather the figures (this step)\n2. Read the reports\n" in text
     assert "<<<NOTES>>>\n(no notes yet)\n<<<END NOTES>>>" in text
     assert text.endswith(
@@ -64,7 +72,9 @@ def test_the_first_step_of_a_plan_without_press_has_no_notes() -> None:
 def test_a_step_the_plan_does_not_have_is_refused(position: int) -> None:
     """The position counts from one and ends at the plan's last step."""
     with pytest.raises(ValueError, match="no work step"):
-        work_step_text(ask="Ask.", plan=_PLAN, position=position, notes=[])
+        work_step_text(
+            ask="Ask.", case_number=31, case_title="Case", plan=_PLAN, position=position, notes=[]
+        )
 
 
 def test_the_addendum_tells_an_agent_what_it_is_and_what_it_cannot_do() -> None:

@@ -1,0 +1,443 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2025-2026 Sönke Pinkernelle
+
+"""A job's store against the live compose Postgres (ADR-0152 §2, §9, §11, §14).
+
+:class:`services.agents.store.DbJobStore`: what each call leaves in
+``agent_jobs``, ``agent_job_steps``, ``case_proposals`` and the case's
+record, and that a job that has ended refuses every write as
+:class:`services.agents.job.JobOver`.
+
+Coverage
+--------
+* JS-01: the facts of a running job — the ask, the case's number and title,
+  the limits it was filed with.
+* JS-02: the working file as text opens on the case's badge and title.
+* JS-03: a step is opened and completed; the record holds what it was given.
+* JS-04: the plan and the usage are stored on the job.
+* JS-05: landing — the package with its items, the job landed, one
+  ``job_landed`` line, and nothing in the working file.
+* JS-06: landing on a closed case is refused and nothing is written.
+* JS-07: a job that has ended refuses every call.
+* JS-08: a failed job carries the reason and its open step ends with it.
+* JS-09: the model is resolved for the job's tenant and requester, with the
+  defaults where no scope configures one.
+
+All moments are fixed; the limits are read from their module.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from core.repositories import (
+    AgentJobRepository,
+    CaseConversationRepository,
+    CaseDecisionRepository,
+    CaseFigureRepository,
+    CaseKeptRepository,
+    CasePointRepository,
+    CaseProposalRepository,
+    CaseRepository,
+    CaseThreadRepository,
+    UserRepository,
+    tenant_context,
+)
+from services.agents.admission import AdmissionLimits, JobRef
+from services.agents.job import JobOver, LandingRefused
+from services.agents.job_limits import JobLimits
+from services.agents.limits import MAX_UNFINISHED_JOBS_PER_PERSON
+from services.agents.start import StartFiled, start_job
+from services.agents.store import DbJobStore, DbStartStore
+from services.agents.wording import STEP_FAILED_REASON
+from services.cases.system_lines import EVENT_JOB_LANDED
+from services.investments.credential_resolver import ProviderCredential
+from services.llm_defaults import DEFAULT_MODEL
+
+_T0 = datetime(2026, 12, 30, 9, 0, tzinfo=UTC)
+_T1 = _T0 + timedelta(minutes=1)
+_T2 = _T0 + timedelta(minutes=2)
+_T3 = _T0 + timedelta(minutes=3)
+_T4 = _T0 + timedelta(minutes=4)
+_ASK = "Prepare the general meeting of fund X"
+_TITLE = "General meeting of fund X"
+_DEFAULT_BASE_URL = "https://default.example/api/v1"
+_DATABASE_URL = "postgresql+asyncpg://tools.example/portfoliflow"
+
+_LIMITS = AdmissionLimits.for_machine(
+    tenant_running=MAX_UNFINISHED_JOBS_PER_PERSON + 1,
+    machine_running=MAX_UNFINISHED_JOBS_PER_PERSON + 1,
+)
+_ITEMS: list[dict[str, Any]] = [
+    {
+        "kind": "figure",
+        "status": "pending",
+        "fields": {"label": "NAV", "value": "12.4 EUR m"},
+        "why": "step 1",
+    },
+    {
+        "kind": "point",
+        "status": "pending",
+        "fields": {"text": "Ask the GP for the agenda"},
+        "why": "step 2",
+    },
+]
+
+
+async def _seed_user(app_engine: AsyncEngine, tenant_id: UUID, email: str) -> UUID:
+    async with tenant_context(app_engine, tenant_id) as session:
+        user = await UserRepository(session).create(email=email, password_hash="x" * 8)
+    return user.id
+
+
+async def _seed_case(app_engine: AsyncEngine, tenant_id: UUID, user_id: UUID) -> UUID:
+    async with tenant_context(app_engine, tenant_id, user_id=user_id) as session:
+        case = await CaseRepository(session).create(
+            title=_TITLE, opened_by=user_id, opened_actor="pm", now=_T0
+        )
+    return case.id
+
+
+async def _running_job(
+    app_engine: AsyncEngine, seed_tenant, label: str
+) -> tuple[JobRef, UUID, UUID]:
+    """A tenant, a user, an open case and a job of that user on it, running."""
+    tenant_id = await seed_tenant(f"{label} A")
+    user_id = await _seed_user(app_engine, tenant_id, f"pm@{label.lower()}.example")
+    case_id = await _seed_case(app_engine, tenant_id, user_id)
+    async with tenant_context(app_engine, tenant_id, user_id=user_id) as session:
+        filed = await start_job(
+            DbStartStore(session),
+            case_id=case_id,
+            requested_by=user_id,
+            ask=_ASK,
+            now=_T1,
+            limits=_LIMITS,
+            machine_running=0,
+        )
+    assert isinstance(filed, StartFiled)
+    async with tenant_context(app_engine, tenant_id, user_id=user_id) as session:
+        await AgentJobRepository(session).start(filed.job.job_id, now=_T2)
+    return filed.job, case_id, filed.proposal_id
+
+
+def _store(app_engine: AsyncEngine, job: JobRef) -> DbJobStore:
+    return DbJobStore(
+        app_engine, job, default_base_url=_DEFAULT_BASE_URL, database_url=_DATABASE_URL
+    )
+
+
+# ---------------------------------------------------------------------------
+# JS-01, JS-02: what a run reads
+# ---------------------------------------------------------------------------
+
+
+async def test_js01_the_facts_of_a_running_job(app_engine: AsyncEngine, seed_tenant) -> None:
+    job, case_id, _ = await _running_job(app_engine, seed_tenant, "JS01")
+
+    facts = await _store(app_engine, job).facts()
+
+    async with tenant_context(app_engine, job.tenant_id) as session:
+        case = await CaseRepository(session).get(case_id)
+    assert case is not None
+    assert facts.ask == _ASK
+    assert facts.case_number == case.case_number
+    assert facts.case_title == _TITLE
+    assert JobLimits.from_record(dict(facts.limits)) == JobLimits.current()
+
+
+async def test_js02_the_working_file_opens_on_the_cases_badge_and_title(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    job, _, _ = await _running_job(app_engine, seed_tenant, "JS02")
+    store = _store(app_engine, job)
+
+    facts = await store.facts()
+    file = await store.case_file(now=_T3)
+
+    badge = f"CASE-{facts.case_number:04d} — {_TITLE}"
+    assert file.text.splitlines()[:2] == ["The question", f"  {badge}"]
+    assert file.live_threads == {}
+
+
+async def test_js02_the_tool_context_names_the_tenant_and_the_requester(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    job, _, _ = await _running_job(app_engine, seed_tenant, "JS02B")
+
+    context = _store(app_engine, job).tool_context()
+
+    assert context.tenant_id == job.tenant_id
+    assert context.user_id == job.requested_by
+    assert context.database_url == _DATABASE_URL
+
+
+# ---------------------------------------------------------------------------
+# JS-03, JS-04: the record
+# ---------------------------------------------------------------------------
+
+
+async def test_js03_a_step_is_opened_and_completed(app_engine: AsyncEngine, seed_tenant) -> None:
+    job, _, _ = await _running_job(app_engine, seed_tenant, "JS03")
+    store = _store(app_engine, job)
+    usage = {"prompt_tokens": 200, "completion_tokens": 20, "total_tokens": 220}
+    calls = [{"name": "get_case", "arguments": {"case_number": 31}}]
+
+    step_id = await store.open_step(
+        kind="work", now=_T3, title="Gather the figures", instruction="Read the NAV."
+    )
+    async with tenant_context(app_engine, job.tenant_id) as session:
+        opened = await AgentJobRepository(session).list_steps(job.job_id)
+    await store.complete_step(
+        step_id,
+        outcome="round_limit",
+        now=_T4,
+        note="NAV is 12.4 EUR m.",
+        tool_calls=calls,
+        model="model/work",
+        usage=usage,
+        usage_estimated=True,
+    )
+    async with tenant_context(app_engine, job.tenant_id) as session:
+        completed = await AgentJobRepository(session).list_steps(job.job_id)
+
+    assert [(step.id, step.kind, step.is_open) for step in opened] == [(step_id, "work", True)]
+    assert len(completed) == 1
+    step = completed[0]
+    assert step.title == "Gather the figures"
+    assert step.instruction == "Read the NAV."
+    assert step.started_at == _T3
+    assert step.ended_at == _T4
+    assert step.outcome == "round_limit"
+    assert step.note == "NAV is 12.4 EUR m."
+    assert step.tool_calls == calls
+    assert step.model == "model/work"
+    assert step.usage == usage
+    assert step.usage_estimated is True
+
+
+async def test_js04_the_plan_and_the_usage_are_stored_on_the_job(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    job, _, _ = await _running_job(app_engine, seed_tenant, "JS04")
+    store = _store(app_engine, job)
+    plan = {
+        "steps": [{"title": "Gather the figures", "instruction": "Read the NAV."}],
+        "press_queries": ["Fund X general meeting"],
+        "steps_cut": 0,
+        "press_queries_cut": 0,
+    }
+    usage = {"prompt_tokens": 300, "completion_tokens": 30, "total_tokens": 330}
+
+    await store.store_plan(plan)
+    await store.record_usage(usage=usage, estimated=True)
+
+    async with tenant_context(app_engine, job.tenant_id) as session:
+        row = await AgentJobRepository(session).get(job.job_id)
+    assert row is not None
+    assert row.state == "running"
+    assert row.plan == plan
+    assert row.usage == usage
+    assert row.usage_estimated is True
+
+
+# ---------------------------------------------------------------------------
+# JS-05, JS-06: landing
+# ---------------------------------------------------------------------------
+
+
+async def test_js05_landing_stores_the_package_ends_the_job_and_writes_one_line(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    job, case_id, proposal_id = await _running_job(app_engine, seed_tenant, "JS05")
+
+    await _store(app_engine, job).land(items=_ITEMS, now=_T3)
+
+    async with tenant_context(app_engine, job.tenant_id) as session:
+        row = await AgentJobRepository(session).get(job.job_id)
+        package = await CaseProposalRepository(session).get(proposal_id)
+        entries = await CaseRepository(session).list_entries(case_id)
+    assert row is not None
+    assert row.state == "landed"
+    assert row.ended_at == _T3
+    assert row.reason is None
+    assert package is not None
+    assert package.items == _ITEMS
+    assert package.landed_at == _T3
+    assert package.resolved_at is None
+    lines = [entry for entry in entries if entry.payload.get("event") == EVENT_JOB_LANDED]
+    assert len(lines) == 1
+    assert lines[0].payload["proposal_id"] == str(proposal_id)
+    assert lines[0].payload["item_count"] == len(_ITEMS)
+
+
+async def test_js05_nothing_is_in_the_working_file_after_a_job_landed(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    """An agent proposes (ADR-0152 §1.2, §14): the items wait in the package, pending."""
+    job, case_id, proposal_id = await _running_job(app_engine, seed_tenant, "JS05B")
+
+    await _store(app_engine, job).land(items=_ITEMS, now=_T3)
+
+    async with tenant_context(app_engine, job.tenant_id) as session:
+        assert await CaseThreadRepository(session).list_for_case(case_id) == []
+        assert await CaseKeptRepository(session).list_for_case(case_id) == []
+        assert await CaseFigureRepository(session).list_for_case(case_id) == []
+        assert await CaseConversationRepository(session).list_for_case(case_id) == []
+        assert await CasePointRepository(session).list_for_case(case_id) == []
+        decisions = CaseDecisionRepository(session)
+        assert await decisions.list_recorded(case_id) == []
+        assert await decisions.get_draft(case_id) is None
+        package = await CaseProposalRepository(session).get(proposal_id)
+    assert package is not None
+    assert [item["status"] for item in package.items] == ["pending", "pending"]
+
+
+async def test_js06_landing_on_a_closed_case_is_refused_and_writes_nothing(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    job, case_id, proposal_id = await _running_job(app_engine, seed_tenant, "JS06")
+    async with tenant_context(app_engine, job.tenant_id, user_id=job.requested_by) as session:
+        await CaseRepository(session).close(
+            case_id, closed_by=job.requested_by, closing_note="done", now=_T3
+        )
+
+    with pytest.raises(LandingRefused):
+        await _store(app_engine, job).land(items=_ITEMS, now=_T4)
+
+    async with tenant_context(app_engine, job.tenant_id) as session:
+        row = await AgentJobRepository(session).get(job.job_id)
+        package = await CaseProposalRepository(session).get(proposal_id)
+        entries = await CaseRepository(session).list_entries(case_id)
+    assert row is not None
+    assert row.state == "running"
+    assert row.ended_at is None
+    assert package is not None
+    assert package.landed_at is None
+    assert package.items == []
+    assert [e for e in entries if e.payload.get("event") == EVENT_JOB_LANDED] == []
+
+
+# ---------------------------------------------------------------------------
+# JS-07, JS-08: a job's end
+# ---------------------------------------------------------------------------
+
+
+async def test_js07_a_job_that_has_ended_refuses_every_call(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    job, _, _ = await _running_job(app_engine, seed_tenant, "JS07")
+    store = _store(app_engine, job)
+    step_id = await store.open_step(kind="plan", now=_T3)
+    async with tenant_context(app_engine, job.tenant_id, user_id=job.requested_by) as session:
+        await AgentJobRepository(session).stop(job.job_id, stopped_by=job.requested_by, now=_T4)
+
+    with pytest.raises(JobOver):
+        await store.facts()
+    with pytest.raises(JobOver):
+        await store.case_file(now=_T4)
+    with pytest.raises(JobOver):
+        await store.open_step(kind="press", now=_T4, title="Fund X")
+    with pytest.raises(JobOver):
+        await store.complete_step(step_id, outcome="ended", now=_T4)
+    with pytest.raises(JobOver):
+        await store.store_plan({"steps": []})
+    with pytest.raises(JobOver):
+        await store.record_usage(usage={"total_tokens": 1}, estimated=False)
+    with pytest.raises(JobOver):
+        await store.land(items=_ITEMS, now=_T4)
+    with pytest.raises(JobOver):
+        await store.fail(reason=STEP_FAILED_REASON, now=_T4)
+
+    async with tenant_context(app_engine, job.tenant_id) as session:
+        row = await AgentJobRepository(session).get(job.job_id)
+        steps = await AgentJobRepository(session).list_steps(job.job_id)
+    assert row is not None
+    assert row.state == "stopped"
+    assert row.plan is None
+    assert [(step.kind, step.outcome) for step in steps] == [("plan", "stopped")]
+
+
+async def test_js08_a_failed_job_carries_the_reason_and_its_open_step_ends_with_it(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    job, _, proposal_id = await _running_job(app_engine, seed_tenant, "JS08")
+    store = _store(app_engine, job)
+    await store.open_step(kind="work", now=_T3, title="Gather the figures")
+
+    await store.fail(reason=STEP_FAILED_REASON, now=_T4)
+
+    async with tenant_context(app_engine, job.tenant_id) as session:
+        row = await AgentJobRepository(session).get(job.job_id)
+        steps = await AgentJobRepository(session).list_steps(job.job_id)
+        package = await CaseProposalRepository(session).get(proposal_id)
+    assert row is not None
+    assert row.state == "failed"
+    assert row.reason == STEP_FAILED_REASON
+    assert row.ended_at == _T4
+    assert [(step.outcome, step.ended_at) for step in steps] == [("failed", _T4)]
+    assert package is not None
+    assert package.landed_at is None
+
+
+# ---------------------------------------------------------------------------
+# JS-09: the model of a call
+# ---------------------------------------------------------------------------
+
+
+def _resolver_class(config: dict[str, str], seen: list[tuple[Any, ...]]) -> type:
+    """A stand-in for ``CredentialResolver``: one credential, the given config."""
+
+    class _Resolver:
+        def __init__(self, session: Any = None) -> None:
+            seen.append(("session", session is not None))
+
+        async def resolve(self, provider: str, *, tenant_id: UUID, user_id: UUID) -> Any:
+            seen.append(("resolve", provider, tenant_id, user_id))
+            return ProviderCredential(provider=provider, payload={"api_key": "key-of-the-job"})
+
+        async def resolve_config(
+            self, provider: str, key: str, *, user_id: UUID | None = None
+        ) -> str | None:
+            seen.append(("config", provider, key, user_id))
+            return config.get(key)
+
+    return _Resolver
+
+
+async def test_js09_the_model_is_resolved_for_the_jobs_tenant_and_requester(
+    app_engine: AsyncEngine, seed_tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job, _, _ = await _running_job(app_engine, seed_tenant, "JS09")
+    seen: list[tuple[Any, ...]] = []
+    config = {"model": "model/of-the-requester", "base_url": "https://tenant.example/v1"}
+    monkeypatch.setattr("services.agents.store.CredentialResolver", _resolver_class(config, seen))
+
+    llm = await _store(app_engine, job).resolve_llm()
+
+    assert llm.model == "model/of-the-requester"
+    assert llm.base_url == "https://tenant.example/v1"
+    assert llm.api_key == "key-of-the-job"
+    assert seen == [
+        ("session", True),
+        ("resolve", "openrouter", job.tenant_id, job.requested_by),
+        ("config", "openrouter", "model", job.requested_by),
+        ("config", "openrouter", "base_url", None),
+    ]
+
+
+async def test_js09_without_a_configured_model_or_endpoint_the_defaults_apply(
+    app_engine: AsyncEngine, seed_tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job, _, _ = await _running_job(app_engine, seed_tenant, "JS09B")
+    monkeypatch.setattr("services.agents.store.CredentialResolver", _resolver_class({}, []))
+
+    llm = await _store(app_engine, job).resolve_llm()
+
+    assert llm.model == DEFAULT_MODEL
+    assert llm.base_url == _DEFAULT_BASE_URL

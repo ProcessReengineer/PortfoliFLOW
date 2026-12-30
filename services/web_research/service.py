@@ -204,17 +204,18 @@ class WebResearchService:
         all_items = self._harvest_feed_items()
         if not all_items:
             logger.info(
-                "WebResearchService.research: query=%r — no feed items "
-                "survived time-window filtering.",
-                query,
+                "WebResearchService.research: query of %d characters — no feed "
+                "items survived time-window filtering.",
+                len(query),
             )
             return []
 
         # --- Stage 2: LLM pre-filter ---
         selected = self._pre_filter_feed_items(query, all_items, max_articles, llm)
         logger.info(
-            "WebResearchService.research: query=%r — %d items sent to pre-filter, %d returned.",
-            query,
+            "WebResearchService.research: query of %d characters — %d items sent to "
+            "pre-filter, %d returned.",
+            len(query),
             len(all_items),
             len(selected),
         )
@@ -229,9 +230,9 @@ class WebResearchService:
                 results.append(result)
 
         logger.info(
-            "WebResearchService.research: query=%r — %d/%d pre-filtered "
-            "items yielded validated results.",
-            query,
+            "WebResearchService.research: query of %d characters — %d/%d "
+            "pre-filtered items yielded validated results.",
+            len(query),
             len(results),
             len(selected),
         )

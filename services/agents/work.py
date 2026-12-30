@@ -67,19 +67,41 @@ def _plan_block(plan: Plan, position: int) -> str:
     return "Your plan:\n" + "\n".join([_PLAN_OPEN, *lines, _PLAN_CLOSE])
 
 
-def work_step_text(*, ask: str, plan: Plan, position: int, notes: Sequence[StepNote]) -> str:
+def case_line(case_number: int, case_title: str) -> str:
+    """Return the line that names the job's case.
+
+    A work step reads the case's working file with ``get_case``, which takes
+    the case's number; the line gives it the number and, for the reader, the
+    title on one line.
+    """
+    title = inert(" ".join(case_title.split()))
+    return f"The case this job belongs to: CASE-{case_number:04d} — {title}"
+
+
+def work_step_text(
+    *,
+    ask: str,
+    case_number: int,
+    case_title: str,
+    plan: Plan,
+    position: int,
+    notes: Sequence[StepNote],
+) -> str:
     """Build the user message of one work step's conversation (ADR-0152 §2.3).
 
     Args:
         ask: The ask in the person's words.
+        case_number: The number of the job's case.
+        case_title: The title of the job's case.
         plan: The job's plan.
         position: The step at work, counted from 1 among the plan's work steps.
         notes: The notes of the stages that have ended — the press first,
             then the work steps before this one.
 
     Returns:
-        The ask, the plan with this step marked, the notes so far and this
-        step's instruction, each part fenced or headed.
+        The ask, the line that names the case, the plan with this step
+        marked, the notes so far and this step's instruction, each part
+        fenced or headed.
 
     Raises:
         ValueError: If the plan has no step at ``position``.
@@ -90,6 +112,7 @@ def work_step_text(*, ask: str, plan: Plan, position: int, notes: Sequence[StepN
     return "\n\n".join(
         [
             ask_block(ask),
+            case_line(case_number, case_title),
             _plan_block(plan, position),
             notes_block(notes),
             f"This step, {position} of {len(plan.steps)}: {inert(step.title)}\n"
@@ -98,4 +121,4 @@ def work_step_text(*, ask: str, plan: Plan, position: int, notes: Sequence[StepN
     )
 
 
-__all__ = ["WORK_STEP_ADDENDUM", "work_step_text"]
+__all__ = ["WORK_STEP_ADDENDUM", "case_line", "work_step_text"]

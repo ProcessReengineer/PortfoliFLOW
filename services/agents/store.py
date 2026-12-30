@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) 2025-2026 Sönke Pinkernelle
 
-"""The agents' way to the database: the adapter behind a start (ADR-0152 §7.3).
+"""The agents' way to the database and to the press: the adapters (ADR-0152 §7.3, §2).
 
 :class:`DbStartStore` is the :class:`services.agents.start.StartStore` over
 the repositories. It is bound to one session inside a tenant's context
@@ -14,29 +14,72 @@ It decides nothing. Whether a start is refused and why a job waits is
 :func:`services.agents.start.start_job`'s to say; this module only reads
 and writes what it is asked for, so that the rules can be tested without a
 database.
+
+:class:`DbJobStore` is the :class:`services.agents.job.JobStore` of one job.
+Unlike a start it owns its transactions: every call opens the tenant's
+context, does its reads or its write and commits, so no transaction stays
+open across a model call. A write to a job that has ended raises
+:class:`services.agents.job.JobOver`. Landing is the one call with three
+writes — the job's end, the package and the ``job_landed`` line — and they
+stand or fall together.
+
+:class:`FeedPress` is the :class:`services.agents.job.Press` of one job: it
+resolves the tenant's research model for the call and runs the query
+through the web research service off the event loop, as written.
 """
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator, Iterable, Sequence
+from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Final
+from typing import Any, Final
 from uuid import UUID
 
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from core.exceptions import CaseStateInvalid
-from core.repositories import AgentJobRepository, CaseProposalRepository, CaseRepository
+from core.exceptions import (
+    AgentJobEnded,
+    CaseClosedError,
+    CaseStateInvalid,
+    CaseWorkingFileInvalid,
+)
+from core.models.case import Case
+from core.repositories import (
+    AgentJobRepository,
+    CaseProposalRepository,
+    CaseRepository,
+    CaseThreadRepository,
+    UserRepository,
+    tenant_context,
+)
 from core.repositories._case_common import _MUTABLE_STATES
-from services.agents.admission import WaitReason
+from core.repositories.agent_job_repository import AgentJobDTO
+from core.repositories.case_repository import CaseDTO
+from services.agents.admission import JobRef, WaitReason
+from services.agents.job import CaseFile, JobFacts, JobOver, LandingRefused
+from services.agents.press import PRESS_ARTICLES_PER_QUERY, PressFound, PressItem
 from services.agents.start import FiledJob, StartCounts
 from services.agents.switch import agents_enabled_for_tenant
-from services.cases.system_lines import job_requested
-from services.investments.credential_resolver import CredentialResolver
+from services.ai_service_core import ResolvedLLM
+from services.cases.file_text import file_user_ids, render_case_file_text
+from services.cases.system_lines import job_landed, job_requested
+from services.investments.credential_resolver import CredentialResolver, ProviderCredential
 from services.irene.scheduling import advisory_lock_key
+from services.llm_defaults import DEFAULT_MODEL
+from services.tools._tool_context import ToolExecutionContext
+from services.web_research.allowlist import AllowlistConfig, is_allowed, load_allowlist
+from services.web_research.llm import resolve_research_llm
+from services.web_research.models import WebResearchResult
+from services.web_research.service import WebResearchService
 
 START_LOCK_DOMAIN: Final = "agent_start"
 """The advisory-lock domain of a tenant's starts, apart from every tick's."""
+
+_UNNAMED_SOURCE: Final = "an allowlisted feed"
+"""How a press item is cited when no entry of the allowlist claims its address."""
 
 
 class DbStartStore:
@@ -71,9 +114,15 @@ class DbStartStore:
         await self._db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": key})
 
     async def case_takes_a_job(self, case_id: UUID) -> bool:
-        """Answer whether the tenant has this case and it is open or waiting."""
-        case = await CaseRepository(self._db).get(case_id)
-        return case is not None and case.state in _MUTABLE_STATES
+        """Answer whether the tenant has this case and it is open or waiting.
+
+        The case's row is locked until the transaction ends, so a close
+        cannot land between this answer and the start's three writes.
+        """
+        state = (
+            await self._db.execute(select(Case.state).where(Case.id == case_id).with_for_update())
+        ).scalar_one_or_none()
+        return state is not None and state in _MUTABLE_STATES
 
     async def counts(self, requested_by: UUID) -> StartCounts:
         """Count the jobs at work, for the person and for the tenant."""
@@ -97,7 +146,9 @@ class DbStartStore:
         """Write the requested package, the queued job and the ``job_requested`` line.
 
         The line quotes the ask and lifts a waiting case by the existing
-        rule (ADR-0152 §7.3).
+        rule (ADR-0152 §7.3). After :meth:`case_takes_a_job` in the same
+        transaction the case's row is locked, and the case read here is the
+        one that was judged.
 
         Raises:
             CaseStateInvalid: If the tenant has no such case.
@@ -132,4 +183,309 @@ class DbStartStore:
         )
 
 
-__all__ = ["START_LOCK_DOMAIN", "DbStartStore"]
+async def _names(db: AsyncSession, ids: Iterable[UUID]) -> dict[UUID, str]:
+    """Display names by user id, one batch: the display name, else the email."""
+    users = UserRepository(db)
+    names: dict[UUID, str] = {}
+    for user_id in set(ids):
+        user = await users.get_by_id(user_id)
+        if user is not None:
+            names[user_id] = user.display_name or user.email
+    return names
+
+
+class DbJobStore:
+    """What a run reads and writes of one job, each call in its own transaction."""
+
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        job: JobRef,
+        *,
+        default_base_url: str,
+        database_url: str,
+    ) -> None:
+        """Bind the store to one job.
+
+        Args:
+            engine: The application's engine; every call opens the tenant's
+                context on it.
+            job: The job.
+            default_base_url: The endpoint a model call goes to when no
+                scope configures one (``settings.openrouter_base_url``).
+            database_url: The connection URL a work step's tools build
+                their own engine from (``settings.database_url``).
+        """
+        self._engine = engine
+        self._job = job
+        self._default_base_url = default_base_url
+        self._database_url = database_url
+
+    @asynccontextmanager
+    async def _session(self) -> AsyncIterator[AsyncSession]:
+        """Open one transaction in the tenant's context, as the requester.
+
+        A write the repository refuses because the job has ended leaves
+        the transaction rolled back and raises :class:`JobOver`.
+        """
+        try:
+            async with tenant_context(
+                self._engine, self._job.tenant_id, user_id=self._job.requested_by
+            ) as db:
+                yield db
+        except AgentJobEnded as exc:
+            raise JobOver from exc
+
+    async def _row(self, db: AsyncSession) -> AgentJobDTO:
+        """Return the job's row; a job that is gone or has ended is over."""
+        row = await AgentJobRepository(db).get(self._job.job_id)
+        if row is None or row.is_ended:
+            raise JobOver
+        return row
+
+    async def _case(self, db: AsyncSession, case_id: UUID) -> CaseDTO:
+        case = await CaseRepository(db).get(case_id)
+        if case is None:
+            raise CaseStateInvalid("The job's case is not in this tenant.", field="state")
+        return case
+
+    async def facts(self) -> JobFacts:
+        """Return the job's ask, its case's number and title, and its limits."""
+        async with self._session() as db:
+            row = await self._row(db)
+            case = await self._case(db, row.case_id)
+        return JobFacts(
+            ask=row.ask,
+            case_number=case.case_number,
+            case_title=case.title,
+            limits=row.limits,
+        )
+
+    async def case_file(self, *, now: datetime) -> CaseFile:
+        """Return the working file as text, read now, and the live threads."""
+        async with self._session() as db:
+            row = await self._row(db)
+            case = await self._case(db, row.case_id)
+            names = await _names(db, await file_user_ids(db, case))
+            file_text = await render_case_file_text(db, case, now=now, user_names=names)
+            threads = await CaseThreadRepository(db).list_for_case(case.id)
+        return CaseFile(
+            text=file_text, live_threads={thread.title: thread.id for thread in threads}
+        )
+
+    async def resolve_llm(self) -> ResolvedLLM:
+        """Resolve the requester's Shirley model for one call (ADR-0152 §5.5).
+
+        The chains of the typed turn, walked for the job's tenant and
+        requester. Returned, never stored (ADR-0112 §4b).
+
+        Raises:
+            CredentialUnavailableError: If no scope holds a credential.
+        """
+        user_id = self._job.requested_by
+        async with self._session() as db:
+            resolver = CredentialResolver(session=db)
+            credential = await resolver.resolve(
+                "openrouter", tenant_id=self._job.tenant_id, user_id=user_id
+            )
+            if not isinstance(credential, ProviderCredential):
+                raise RuntimeError("No model credential was resolved for the job's requester.")
+            model = await resolver.resolve_config("openrouter", "model", user_id=user_id)
+            base_url = await resolver.resolve_config("openrouter", "base_url")
+        return ResolvedLLM(
+            base_url=base_url or self._default_base_url,
+            api_key=credential.payload["api_key"],
+            model=model or DEFAULT_MODEL,
+        )
+
+    def tool_context(self) -> ToolExecutionContext:
+        """Return the tool context of a work step: the tenant and the requester."""
+        return ToolExecutionContext(
+            tenant_id=self._job.tenant_id,
+            database_url=self._database_url,
+            user_id=self._job.requested_by,
+        )
+
+    async def open_step(
+        self,
+        *,
+        kind: str,
+        now: datetime,
+        title: str | None = None,
+        instruction: str | None = None,
+    ) -> UUID:
+        """Write the row of a step that starts now and return its id."""
+        async with self._session() as db:
+            step = await AgentJobRepository(db).open_step(
+                self._job.job_id, kind=kind, now=now, title=title, instruction=instruction
+            )
+        return step.id
+
+    async def complete_step(
+        self,
+        step_id: UUID,
+        *,
+        outcome: str,
+        now: datetime,
+        note: str | None = None,
+        tool_calls: list[dict[str, Any]] | None = None,
+        model: str | None = None,
+        usage: dict[str, int] | None = None,
+        usage_estimated: bool = False,
+    ) -> None:
+        """Complete the row of a step that ends now."""
+        async with self._session() as db:
+            await AgentJobRepository(db).complete_step(
+                step_id,
+                outcome=outcome,
+                now=now,
+                note=note,
+                tool_calls=tool_calls,
+                model=model,
+                usage=usage,
+                usage_estimated=usage_estimated,
+            )
+
+    async def store_plan(self, plan: dict[str, Any]) -> None:
+        """Store the job's plan."""
+        async with self._session() as db:
+            await AgentJobRepository(db).store_plan(self._job.job_id, plan)
+
+    async def record_usage(self, *, usage: dict[str, int], estimated: bool) -> None:
+        """Replace the job's usage with the sum so far."""
+        async with self._session() as db:
+            await AgentJobRepository(db).record_usage(
+                self._job.job_id, usage=usage, estimated=estimated
+            )
+
+    async def land(self, *, items: list[dict[str, Any]], now: datetime) -> None:
+        """Land the package, write ``job_landed`` and end the job — one transaction.
+
+        The job's row is written first, as every writer of a job locks it
+        first; a stop and a landing therefore run one after the other. If
+        the case refuses the package, nothing of the three is written.
+
+        Raises:
+            JobOver: If the job has ended.
+            LandingRefused: If the case was closed, is gone, or the package
+                was refused.
+        """
+        try:
+            async with self._session() as db:
+                row = await self._row(db)
+                case = await self._case(db, row.case_id)
+                await AgentJobRepository(db).land(self._job.job_id, now=now)
+                await CaseProposalRepository(db).land(row.proposal_id, items=items, now=now)
+                await job_landed(
+                    CaseRepository(db),
+                    case=case,
+                    proposal_id=row.proposal_id,
+                    item_count=len(items),
+                    now=now,
+                )
+        except (CaseClosedError, CaseStateInvalid, CaseWorkingFileInvalid) as exc:
+            raise LandingRefused from exc
+
+    async def fail(self, *, reason: str, now: datetime) -> None:
+        """End the job as failed, with the reason; an open step ends with it."""
+        async with self._session() as db:
+            await AgentJobRepository(db).fail(self._job.job_id, reason=reason, now=now)
+
+
+def _source_name(url: str, allowlist: AllowlistConfig) -> str:
+    """Return the name of the allowlist entry that claims ``url``."""
+    for entry in allowlist.entries:
+        if is_allowed(url, [entry]):
+            return entry.name
+    return _UNNAMED_SOURCE
+
+
+def press_found(results: Sequence[WebResearchResult], allowlist: AllowlistConfig) -> PressFound:
+    """Turn validated research results into what a press note is written from.
+
+    An item carries its feed's name and never its address. A result the
+    Fetcher flagged as carrying text addressed to an AI is counted and
+    left out.
+    """
+    items: list[PressItem] = []
+    left_out = 0
+    for result in results:
+        if result.injection_detected:
+            left_out += 1
+            continue
+        items.append(
+            PressItem(
+                title=result.title,
+                source=_source_name(result.source_url, allowlist),
+                published=result.publication_date,
+                facts=tuple(result.key_facts),
+            )
+        )
+    return PressFound(items=tuple(items), left_out=left_out)
+
+
+def read_press(
+    query: str,
+    llm: ResolvedLLM,
+    *,
+    service: WebResearchService,
+    allowlist: AllowlistConfig,
+) -> PressFound:
+    """Run one planned query through the research service, as written.
+
+    Synchronous, as the service is: the caller runs it off the event loop.
+    """
+    results = service.research(query, max_articles=PRESS_ARTICLES_PER_QUERY, llm=llm)
+    return press_found(results, allowlist)
+
+
+def _read_press_as_shipped(query: str, llm: ResolvedLLM) -> PressFound:
+    """Run one query on the allowlist and the prompts the instance ships."""
+    allowlist = load_allowlist()
+    return read_press(
+        query, llm, service=WebResearchService(allowlist=allowlist), allowlist=allowlist
+    )
+
+
+class FeedPress:
+    """The press stage's way out for one job: the allowlisted feeds."""
+
+    def __init__(self, engine: AsyncEngine, job: JobRef) -> None:
+        """Bind the press to one job.
+
+        Args:
+            engine: The application's engine.
+            job: The job; its tenant and requester decide the research model.
+        """
+        self._engine = engine
+        self._job = job
+
+    async def __call__(self, query: str) -> PressFound:
+        """Run one planned query and return what it brought back.
+
+        The research model is resolved for this call (ADR-0132) inside the
+        tenant's context; the feeds are read in a worker thread, so a live
+        turn never waits for them.
+
+        Raises:
+            ResearchLLMUnavailableError: If no scope holds a credential.
+        """
+        async with tenant_context(
+            self._engine, self._job.tenant_id, user_id=self._job.requested_by
+        ) as db:
+            llm = await resolve_research_llm(
+                CredentialResolver(session=db),
+                tenant_id=self._job.tenant_id,
+                user_id=self._job.requested_by,
+            )
+        return await asyncio.to_thread(_read_press_as_shipped, query, llm)
+
+
+__all__ = [
+    "START_LOCK_DOMAIN",
+    "DbJobStore",
+    "DbStartStore",
+    "FeedPress",
+    "press_found",
+    "read_press",
+]

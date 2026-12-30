@@ -11,9 +11,11 @@ users behind each other. The scan walks the syntax trees of ``web/``, ``bot/``
 and ``services/`` and requires a ``turn_key=`` keyword on every call of an
 attribute named ``stream_response``.
 
-The three call sites — the typed web turn and the voice call's job in
-``web/routes/chat.py``, and the Telegram turn in ``bot/telegram_bot.py`` — are
-pinned by count, so a new consumer is a deliberate change to this guard.
+The four call sites — the typed web turn and the voice call's job in
+``web/routes/chat.py``, the Telegram turn in ``bot/telegram_bot.py``, and an
+agent's work step in ``services/agents/job.py``, which keys on its job
+(ADR-0152 §3.1) — are pinned by count, so a new consumer is a deliberate
+change to this guard.
 """
 
 from __future__ import annotations
@@ -23,7 +25,11 @@ from pathlib import Path
 
 _REPO_ROOT: Path = Path(__file__).resolve().parents[2]
 _SCANNED: tuple[str, ...] = ("web", "bot", "services")
-_EXPECTED_SITES: dict[str, int] = {"web/routes/chat.py": 2, "bot/telegram_bot.py": 1}
+_EXPECTED_SITES: dict[str, int] = {
+    "web/routes/chat.py": 2,
+    "bot/telegram_bot.py": 1,
+    "services/agents/job.py": 1,
+}
 
 
 def _call_sites() -> list[tuple[str, int, bool]]:
@@ -52,8 +58,8 @@ def test_every_runtime_stream_response_call_passes_a_turn_key() -> None:
     )
 
 
-def test_the_runtime_call_sites_are_the_three_known_ones() -> None:
-    """Exactly the typed turn, the call job and the Telegram turn drive a turn."""
+def test_the_runtime_call_sites_are_the_four_known_ones() -> None:
+    """Exactly the typed turn, the call job, the Telegram turn and a work step drive a turn."""
     counts: dict[str, int] = {}
     for path, _line, _keyed in _call_sites():
         counts[path] = counts.get(path, 0) + 1

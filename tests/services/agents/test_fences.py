@@ -86,6 +86,8 @@ def test_a_work_step_message_holds_every_marker_once() -> None:
     )
     text = work_step_text(
         ask=_HOSTILE,
+        case_number=31,
+        case_title=_HOSTILE,
         plan=plan,
         position=1,
         notes=[StepNote(kind="press", title="Fund X", note=_HOSTILE)],

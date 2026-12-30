@@ -37,10 +37,13 @@ database, a feed or a model.
   step and before compose says so, and a watch over the whole run ends a
   stage that does not return.
 
-What this module does not do yet: it reads no stop, it does not look at its
-case or its requester before a step, and a job that fails leaves its
-requested package as it is. A stage that fails ends the job as failed with
-one fixed reason; a job past its grace period, with its own.
+What this module does not do yet: it reads no stop, and it does not look at
+its case or its requester before a step. A stage that fails ends the job as
+failed with one fixed reason; a job past its grace period, with its own —
+also when the stage answered the watch's cancellation with an error of its
+own. Ending a job as failed is one write of the store: the job's row, its
+requested package closed without items and the ``job_ended`` line (§8.3,
+§8.4).
 
 A job's ask, plan, queries and notes name holdings. No log line written
 here carries one: a line names the job, the stage and a kind of error.
@@ -257,7 +260,12 @@ class JobStore(Protocol):
         ...
 
     async def fail(self, *, reason: str, now: datetime) -> None:
-        """End the job as failed, with the reason."""
+        """End the job as failed, with the reason.
+
+        The job's requested package is closed without items and its case
+        gets the ``job_ended`` line, in the same transaction; a closed case
+        gets nothing (ADR-0152 §8.3, §8.4).
+        """
         ...
 
 
@@ -470,6 +478,7 @@ class _Run:
 
     async def run(self) -> JobRun:
         facts = await self._store.facts()
+        watch: asyncio.Timeout | None = None
         try:
             try:
                 limits = JobLimits.from_record(dict(facts.limits))
@@ -485,14 +494,20 @@ class _Run:
                     raise
                 raise self._past_grace() from exc
         except _StageFailed as failed:
+            # A stage may answer the watch's cancellation with an error of
+            # its own; the job then still ran past its time limit.
+            past_grace = watch is not None and watch.expired()
             logger.warning(
                 "agent job %s: the %s stage failed (%s).",
                 self._job.job_id,
                 failed.stage,
-                failed.kind,
+                _PAST_GRACE if past_grace else failed.kind,
             )
             await self._record_usage()
-            await self._store.fail(reason=failed.reason, now=self._clock())
+            await self._store.fail(
+                reason=RAN_PAST_TIME_LIMIT_REASON if past_grace else failed.reason,
+                now=self._clock(),
+            )
             return JobRun(outcome="failed")
         return JobRun(outcome="landed", items=len(items), limit=self._limit)
 

@@ -2930,8 +2930,10 @@ async def _discard_pending_at_close(
     Each pending item resolves ``discarded`` with the note *discarded at
     close*; a package resolves with its last item. Runs in the close's own
     transaction, before :meth:`CaseRepository.close` (``resolve_item`` refuses
-    a closed case). A package requested but never landed holds no item and
-    stays as it is.
+    a closed case). A package requested but never landed holds no item: it
+    is closed without items, so that nothing stays unresolved on a closed
+    case. An agent's job that still works on the case then ends as failed
+    and writes nothing to it (ADR-0152 §8.3, §8.4).
 
     Returns:
         The number of items discarded.
@@ -2939,6 +2941,9 @@ async def _discard_pending_at_close(
     repo = CaseProposalRepository(db_session)
     discarded = 0
     for package in await repo.list_for_case(case_id, open_only=True):
+        if package.landed_at is None:
+            await repo.close_without_items(package.id, now=now)
+            continue
         for index, item in enumerate(package.items):
             if _is_pending(item):
                 await repo.resolve_item(

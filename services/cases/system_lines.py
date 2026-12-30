@@ -8,10 +8,11 @@ the program, never by a PM and never by a model: ``actor = 'system'``, no
 acting user, a machine-readable payload and one fixed template text.
 
 **The event vocabulary.** ``subject_within_ceiling`` · ``nav_restated`` ·
-``press_cluster`` · ``ticket_booked`` · ``job_requested`` · ``job_landed``.
-All but ``press_cluster`` have their template and writer here (P-CS-2b,
-P-CS-2c); ``press_cluster`` stays a reserved constant until MC rules on its
-subject (Q-CS-B-2). ``waiting_lifted`` is a milestone, not a line.
+``press_cluster`` · ``ticket_booked`` · ``job_requested`` · ``job_landed`` ·
+``job_ended``. All but ``press_cluster`` have their template and writer here
+(P-CS-2b, P-CS-2c; ``job_ended`` by ADR-0152 §8.4); ``press_cluster`` stays a
+reserved constant until MC rules on its subject (Q-CS-B-2).
+``waiting_lifted`` is a milestone, not a line.
 
 **The one writer.** Every line goes through
 :meth:`core.repositories.case_repository.CaseRepository.add_system_line`,
@@ -60,7 +61,12 @@ holds one of the templates below.
 * ``job_requested`` / ``job_landed`` — *Summarise into the file*
   (``post_proposals_summarise`` in ``web/routes/chat.py``), when a Shirley
   job for the case is started and when its proposal package is stored in
-  ``case_proposals`` (ADR-0138 §7, §8; D-CS-M-12).
+  ``case_proposals`` (ADR-0138 §7, §8; D-CS-M-12); and an agent's job
+  (``services/agents/store.py``), when it is filed and when its package
+  lands (ADR-0152 §7.3, §9).
+* ``job_ended`` — an agent's job that ends without a package
+  (``services/agents/store.py``), with the reason as fixed text: stopped,
+  failed or interrupted (ADR-0152 §8.4). A closed case gets no line.
 * ``press_cluster`` — reserved; no template and no writer until Q-CS-B-2 is
   ruled.
 """
@@ -91,11 +97,20 @@ EVENT_NAV_RESTATED = "nav_restated"
 EVENT_TICKET_BOOKED = "ticket_booked"
 EVENT_JOB_REQUESTED = "job_requested"
 EVENT_JOB_LANDED = "job_landed"
+EVENT_JOB_ENDED = "job_ended"
 # Reserved: no template and no writer until MC rules on its subject (Q-CS-B-2).
 EVENT_PRESS_CLUSTER = "press_cluster"
 
 #: The longest request text a ``job_requested`` line quotes, ellipsis included.
 REQUEST_TEXT_CLIP = 120
+
+#: Why a job ended without a package, each reason with its fixed sentence
+#: (ADR-0152 §8.4).
+JOB_ENDED_TEXTS: dict[str, str] = {
+    "stopped": "Shirley's agent was stopped — nothing was proposed.",
+    "failed": "Shirley's agent failed — nothing was proposed.",
+    "interrupted": "Shirley's agent was interrupted by a restart — nothing was proposed.",
+}
 
 #: The limit families — a subject with a ceiling. Every other family is a
 #: signal with a threshold the tenant chose (D-CS-B-19).
@@ -334,6 +349,25 @@ def job_landed_line(*, proposal_id: UUID, item_count: int) -> Line:
     text = f"Shirley's proposal landed: {item_count} {noun} to review."
     payload: dict[str, Any] = {"proposal_id": str(proposal_id), "item_count": item_count}
     return str(proposal_id), text, payload
+
+
+def job_ended_line(*, proposal_id: UUID, reason: str) -> Line:
+    """Compose the ``job_ended`` line of a job that ended without a package.
+
+    Args:
+        proposal_id: The proposal the job was to land in.
+        reason: Why the job ended: a key of :data:`JOB_ENDED_TEXTS`.
+
+    Returns:
+        ``(subject, text, payload)`` — the subject is the proposal id.
+
+    Raises:
+        ValueError: On a reason that has no sentence.
+    """
+    if reason not in JOB_ENDED_TEXTS:
+        raise ValueError(f"A job's end has no line for the reason {reason!r}.")
+    payload: dict[str, Any] = {"proposal_id": str(proposal_id), "reason": reason}
+    return str(proposal_id), JOB_ENDED_TEXTS[reason], payload
 
 
 # ---------------------------------------------------------------------------
@@ -686,8 +720,10 @@ async def job_requested(
     """Write the ``job_requested`` line: Shirley was asked to work on the case.
 
     One line per proposal id. An asked job is an event on the case, so a
-    waiting case is lifted by it. The caller is *Summarise into the file*
-    (``post_proposals_summarise`` in ``web/routes/chat.py``, D-CS-M-12).
+    waiting case is lifted by it. The callers are *Summarise into the file*
+    (``post_proposals_summarise`` in ``web/routes/chat.py``, D-CS-M-12) and
+    the start of an agent's job (``DbStartStore.file`` in
+    ``services/agents/store.py``, ADR-0152 §7.3).
 
     Args:
         cases: The tenant-scoped case repository.
@@ -722,9 +758,10 @@ async def job_landed(
 ) -> CaseEntryDTO | None:
     """Write the ``job_landed`` line: the proposal package is in ``case_proposals``.
 
-    One line per proposal id; a waiting case is lifted by it. The caller is
-    *Summarise into the file* (``post_proposals_summarise`` in
-    ``web/routes/chat.py``, D-CS-M-12).
+    One line per proposal id; a waiting case is lifted by it. The callers
+    are *Summarise into the file* (``post_proposals_summarise`` in
+    ``web/routes/chat.py``, D-CS-M-12) and the landing of an agent's job
+    (``DbJobStore.land`` in ``services/agents/store.py``, ADR-0152 §9).
 
     Args:
         cases: The tenant-scoped case repository.
@@ -749,18 +786,64 @@ async def job_landed(
     return line
 
 
+async def job_ended(
+    cases: CaseRepository,
+    *,
+    case: CaseDTO,
+    proposal_id: UUID,
+    reason: str,
+    now: datetime,
+) -> CaseEntryDTO | None:
+    """Write the ``job_ended`` line: an agent's job ended without a package.
+
+    One line per proposal id — a job ends once. A job's end is an event on
+    the case, so a waiting case is lifted by it. A closed case gets no
+    line: nothing is written to a closed case, and the job's own record
+    says what happened (ADR-0152 §8.4). The caller is the write that ends
+    a job without a package (``services/agents/store.py``).
+
+    Args:
+        cases: The tenant-scoped case repository.
+        case: The case the job was for.
+        proposal_id: The proposal the job was to land in.
+        reason: Why the job ended: a key of :data:`JOB_ENDED_TEXTS`.
+        now: The line's time.
+
+    Returns:
+        The line written, or ``None`` (already written, or the case closed).
+
+    Raises:
+        ValueError: On a reason that has no sentence.
+    """
+    subject, text, payload = job_ended_line(proposal_id=proposal_id, reason=reason)
+    line, _ = await _write_line(
+        cases,
+        case,
+        event=EVENT_JOB_ENDED,
+        subject=subject,
+        text=text,
+        payload=payload,
+        now=now,
+    )
+    return line
+
+
 __all__ = [
     "CHANGE_NEW",
     "CHANGE_RESTATED",
+    "EVENT_JOB_ENDED",
     "EVENT_JOB_LANDED",
     "EVENT_JOB_REQUESTED",
     "EVENT_NAV_RESTATED",
     "EVENT_PRESS_CLUSTER",
     "EVENT_SUBJECT_WITHIN_CEILING",
     "EVENT_TICKET_BOOKED",
+    "JOB_ENDED_TEXTS",
     "LIMIT_FAMILIES",
     "REQUEST_TEXT_CLIP",
     "NavSeries",
+    "job_ended",
+    "job_ended_line",
     "job_landed",
     "job_landed_line",
     "job_requested",

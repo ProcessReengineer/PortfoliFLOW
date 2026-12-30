@@ -143,6 +143,7 @@ _SYSTEM_LINE_EVENTS: frozenset[str] = frozenset(
         "ticket_booked",
         "job_requested",
         "job_landed",
+        "job_ended",
     }
 )
 

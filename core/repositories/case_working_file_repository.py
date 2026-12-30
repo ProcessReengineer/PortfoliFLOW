@@ -1566,6 +1566,46 @@ class CaseProposalRepository(_WorkingFileRepository):
         await self._touch(current.case_id, now)
         return CaseProposalDTO(**row._mapping)
 
+    async def close_without_items(self, proposal_id: UUID, *, now: datetime) -> CaseProposalDTO:
+        """Close a requested package that will hold no item (ADR-0152 §8.3).
+
+        Sets ``resolved_at`` and nothing else: the package was asked for and
+        nothing landed in it. A package closed this way before is returned
+        as it stands, and nothing is written. The write names the state it
+        expects, so a package another transaction landed or closed since it
+        was read here is left as that transaction wrote it.
+
+        Raises:
+            CaseWorkingFileInvalid: On a landed proposal — its items resolve
+                it — or an unknown ``proposal_id``.
+            CaseStateInvalid: If the proposal's case is not in the active
+                tenant.
+            CaseClosedError: If the case is closed.
+        """
+        current = await self._fetch_or_raise(_PROPOSAL_COLUMNS, proposal_id, "proposal_id")
+        await self._mutable_case(current.case_id)
+        if current.landed_at is not None:
+            raise _invalid(f"Proposal {proposal_id} has landed; its items resolve it.", "landed_at")
+        if current.resolved_at is not None:
+            return CaseProposalDTO(**current._mapping)
+        closed = (
+            await self._session.execute(
+                update(CaseProposal)
+                .where(
+                    CaseProposal.id == proposal_id,
+                    CaseProposal.landed_at.is_(None),
+                    CaseProposal.resolved_at.is_(None),
+                )
+                .values(resolved_at=now)
+                .returning(*_PROPOSAL_COLUMNS)
+            )
+        ).one_or_none()
+        if closed is None:
+            latest = await self._fetch_or_raise(_PROPOSAL_COLUMNS, proposal_id, "proposal_id")
+            return CaseProposalDTO(**latest._mapping)
+        await self._touch(current.case_id, now)
+        return CaseProposalDTO(**closed._mapping)
+
     async def resolve_item(
         self,
         proposal_id: UUID,

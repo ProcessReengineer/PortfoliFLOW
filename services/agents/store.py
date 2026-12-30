@@ -19,9 +19,14 @@ database.
 Unlike a start it owns its transactions: every call opens the tenant's
 context, does its reads or its write and commits, so no transaction stays
 open across a model call. A write to a job that has ended raises
-:class:`services.agents.job.JobOver`. Landing is the one call with three
+:class:`services.agents.job.JobOver`. Landing is one call with three
 writes — the job's end, the package and the ``job_landed`` line — and they
-stand or fall together.
+stand or fall together. So is failing: the job's end, its requested package
+closed without items and the ``job_ended`` line (ADR-0152 §8.3, §8.4). In
+both the job's row is written first, so whatever ends a job decides under
+the row's lock whether the job is still its to end; a failure that meets a
+landed job is refused and closes nothing. On a closed case a failing job
+writes its own row and nothing else.
 
 :class:`FeedPress` is the :class:`services.agents.job.Press` of one job: it
 resolves the tenant's research model for the call and runs the query
@@ -82,7 +87,7 @@ from services.agents.start import FiledJob, StartCounts, StartFiled, StartRefuse
 from services.agents.switch import agents_enabled_for_tenant
 from services.ai_service_core import ResolvedLLM
 from services.cases.file_text import file_user_ids, render_case_file_text
-from services.cases.system_lines import job_landed, job_requested
+from services.cases.system_lines import job_ended, job_landed, job_requested
 from services.investments.credential_resolver import CredentialResolver, ProviderCredential
 from services.irene.scheduling import advisory_lock_key
 from services.llm_defaults import DEFAULT_MODEL
@@ -212,6 +217,34 @@ async def _names(db: AsyncSession, ids: Iterable[UUID]) -> dict[UUID, str]:
         if user is not None:
             names[user_id] = user.display_name or user.email
     return names
+
+
+async def _end_without_package(
+    db: AsyncSession, job: AgentJobDTO, *, reason: str, now: datetime
+) -> None:
+    """Close the requested package of a job that has just ended, and tell its case.
+
+    The second and third write of a job's end without a package (ADR-0152
+    §8.3, §8.4), in the transaction that has just written the job's row:
+    the package is closed without items, then the case gets its
+    ``job_ended`` line. A case that is closed, or gone, gets neither —
+    nothing is written to a closed case, and the close itself has resolved
+    the package.
+
+    Args:
+        db: The session of the transaction that ended the job.
+        job: The job as its end left it.
+        reason: Why it ended: ``stopped``, ``failed`` or ``interrupted``.
+        now: The moment of the job's end.
+    """
+    try:
+        await CaseProposalRepository(db).close_without_items(job.proposal_id, now=now)
+    except (CaseClosedError, CaseStateInvalid):
+        return
+    cases = CaseRepository(db)
+    case = await cases.get(job.case_id)
+    if case is not None:
+        await job_ended(cases, case=case, proposal_id=job.proposal_id, reason=reason, now=now)
 
 
 class DbJobStore:
@@ -419,9 +452,21 @@ class DbJobStore:
             raise LandingRefused from exc
 
     async def fail(self, *, reason: str, now: datetime) -> None:
-        """End the job as failed, with the reason; an open step ends with it."""
+        """End the job as failed, close its package and tell its case — one transaction.
+
+        The job's row is written first: an open step ends with it, and a
+        job that has ended — landed just before, or stopped — refuses the
+        write, so nothing of its package is touched. Then the requested
+        package is closed without items and the case gets its ``job_ended``
+        line (ADR-0152 §8.3, §8.4); on a closed case only the job's row is
+        written.
+
+        Raises:
+            JobOver: If the job has ended.
+        """
         async with self._session() as db:
-            await AgentJobRepository(db).fail(self._job.job_id, reason=reason, now=now)
+            job = await AgentJobRepository(db).fail(self._job.job_id, reason=reason, now=now)
+            await _end_without_package(db, job, reason="failed", now=now)
 
 
 def _source_name(url: str, allowlist: AllowlistConfig) -> str:

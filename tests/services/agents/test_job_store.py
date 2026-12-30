@@ -21,12 +21,16 @@ Coverage
   a limit lands with its reason.
 * JS-06: landing on a closed case is refused and nothing is written.
 * JS-07: a job that has ended refuses every call.
-* JS-08: a failed job carries the reason and its open step ends with it.
+* JS-08: a failed job carries the reason and its open step ends with it;
+  its requested package is closed without items and its case gets one
+  ``job_ended`` line.
 * JS-09: the model is resolved for the job's tenant and requester, with the
   defaults where no scope configures one.
 * JS-10: the press resolves the research model inside the tenant's context,
   for the job's tenant and requester, and reads the feeds off the event
   loop, the query as written.
+* JS-11: a job that fails on a closed case writes nothing to the case.
+* JS-12: a failure that meets a landed job is refused and closes nothing.
 
 All moments are fixed; the limits are read from their module.
 """
@@ -63,7 +67,7 @@ from services.agents.press import PressFound
 from services.agents.start import StartFiled, start_job
 from services.agents.store import DbJobStore, DbStartStore, FeedPress
 from services.agents.wording import STEP_FAILED_REASON, limit_reason_text
-from services.cases.system_lines import EVENT_JOB_LANDED
+from services.cases.system_lines import EVENT_JOB_ENDED, EVENT_JOB_LANDED, JOB_ENDED_TEXTS
 from services.investments.credential_resolver import ProviderCredential
 from services.llm_defaults import DEFAULT_MODEL
 
@@ -394,7 +398,7 @@ async def test_js07_a_job_that_has_ended_refuses_every_call(
 async def test_js08_a_failed_job_carries_the_reason_and_its_open_step_ends_with_it(
     app_engine: AsyncEngine, seed_tenant
 ) -> None:
-    job, _, proposal_id = await _running_job(app_engine, seed_tenant, "JS08")
+    job, case_id, proposal_id = await _running_job(app_engine, seed_tenant, "JS08")
     store = _store(app_engine, job)
     await store.open_step(kind="work", now=_T3, title="Gather the figures")
 
@@ -404,6 +408,7 @@ async def test_js08_a_failed_job_carries_the_reason_and_its_open_step_ends_with_
         row = await AgentJobRepository(session).get(job.job_id)
         steps = await AgentJobRepository(session).list_steps(job.job_id)
         package = await CaseProposalRepository(session).get(proposal_id)
+        entries = await CaseRepository(session).list_entries(case_id)
     assert row is not None
     assert row.state == "failed"
     assert row.reason == STEP_FAILED_REASON
@@ -411,6 +416,69 @@ async def test_js08_a_failed_job_carries_the_reason_and_its_open_step_ends_with_
     assert [(step.outcome, step.ended_at) for step in steps] == [("failed", _T4)]
     assert package is not None
     assert package.landed_at is None
+    assert package.items == []
+    assert package.resolved_at == _T4
+    lines = [entry for entry in entries if entry.payload.get("event") == EVENT_JOB_ENDED]
+    assert len(lines) == 1
+    assert lines[0].payload["proposal_id"] == str(proposal_id)
+    assert lines[0].payload["reason"] == "failed"
+    assert lines[0].payload["text"] == JOB_ENDED_TEXTS["failed"]
+
+
+async def test_js11_a_job_that_fails_on_a_closed_case_writes_nothing_to_the_case(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    job, case_id, proposal_id = await _running_job(app_engine, seed_tenant, "JS11")
+    async with tenant_context(app_engine, job.tenant_id, user_id=job.requested_by) as session:
+        await CaseRepository(session).close(
+            case_id, closed_by=job.requested_by, closing_note="done", now=_T3
+        )
+    async with tenant_context(app_engine, job.tenant_id) as session:
+        case_before = await CaseRepository(session).get(case_id)
+        entries_before = await CaseRepository(session).list_entries(case_id)
+        package_before = await CaseProposalRepository(session).get(proposal_id)
+
+    await _store(app_engine, job).fail(reason=STEP_FAILED_REASON, now=_T4)
+
+    async with tenant_context(app_engine, job.tenant_id) as session:
+        row = await AgentJobRepository(session).get(job.job_id)
+        case_after = await CaseRepository(session).get(case_id)
+        entries_after = await CaseRepository(session).list_entries(case_id)
+        package_after = await CaseProposalRepository(session).get(proposal_id)
+    assert row is not None
+    assert row.state == "failed"
+    assert row.reason == STEP_FAILED_REASON
+    assert row.ended_at == _T4
+    assert case_before is not None
+    assert case_before.state == "closed"
+    assert case_after == case_before
+    assert entries_after == entries_before
+    assert package_after == package_before
+    assert [e for e in entries_after if e.payload.get("event") == EVENT_JOB_ENDED] == []
+
+
+async def test_js12_a_failure_that_meets_a_landed_job_is_refused_and_closes_nothing(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    job, case_id, proposal_id = await _running_job(app_engine, seed_tenant, "JS12")
+    store = _store(app_engine, job)
+    await store.land(items=_ITEMS, now=_T3)
+
+    with pytest.raises(JobOver):
+        await store.fail(reason=STEP_FAILED_REASON, now=_T4)
+
+    async with tenant_context(app_engine, job.tenant_id) as session:
+        row = await AgentJobRepository(session).get(job.job_id)
+        package = await CaseProposalRepository(session).get(proposal_id)
+        entries = await CaseRepository(session).list_entries(case_id)
+    assert row is not None
+    assert row.state == "landed"
+    assert row.ended_at == _T3
+    assert package is not None
+    assert package.items == _ITEMS
+    assert package.landed_at == _T3
+    assert package.resolved_at is None
+    assert [e for e in entries if e.payload.get("event") == EVENT_JOB_ENDED] == []
 
 
 # ---------------------------------------------------------------------------

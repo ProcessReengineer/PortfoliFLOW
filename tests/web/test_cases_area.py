@@ -88,7 +88,8 @@ survives the P-CS-3d restyle.
   emptied item refuses before anything is written; ``?oob=1`` carries the
   outline.
 * CS-H1-01 — a close discards every pending proposal item, on an open and on
-  a waiting case; nothing is left to review (D-CS-M-9).
+  a waiting case; nothing is left to review (D-CS-M-9). A package that was
+  requested and never landed is closed without items (ADR-0152 §8.3).
 * CS-H1-02 — a generated document's source links only into its own case or a
   linked investment, at acceptance and at render.
 * CS-H1-03 — a PDF opens inline, any other upload downloads.
@@ -6254,6 +6255,34 @@ async def test_close_discards_every_pending_proposal_item(
     body = (await web_client.get(f"/api/cases/{open_case.id}")).text
     assert wd_attr(cs_block(body, "proposals"), "hidden") is not None
     assert cs_count(body, "proposal") == 0 and "proposals" not in _outline_names(body)
+
+
+async def test_close_resolves_a_package_that_was_requested_and_never_landed(
+    web_client: AsyncClient,
+    seeded_user: tuple[UUID, str, str],
+    app_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
+) -> None:
+    """CS-H1-01 (ADR-0152 §8.3): a close leaves no requested package unresolved."""
+    pm1, email, password = seeded_user
+    case = await _seed_case(app_engine, opened_by=pm1, title="Asked", opened_at=_T0)
+    async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=pm1) as session:
+        requested = await CaseProposalRepository(session).request(
+            case.id, requested_by=pm1, request_text=_REQUEST_TEXT, now=_T0 + timedelta(hours=2)
+        )
+    await _login(web_client, email, password)
+    csrf = await _session_csrf(web_client, superuser_engine)
+
+    closed = await _post_form(
+        web_client, f"/api/cases/{case.id}/close", csrf, closing_note="Settled."
+    )
+    assert closed.headers.get("HX-Redirect") == f"/cases/{case.id}", closed.text
+    assert (await _case_now(app_engine, pm1, case.id)).state == "closed"
+
+    package = await _package_now(app_engine, pm1, requested.id)
+    assert package.resolved_at is not None
+    assert package.landed_at is None
+    assert package.items == []
 
 
 async def test_a_generated_documents_sources_link_only_where_they_point(

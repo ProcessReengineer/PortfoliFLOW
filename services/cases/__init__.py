@@ -28,6 +28,7 @@ from services.cases.stand import (
     to_snapshot,
 )
 from services.cases.system_lines import (
+    EVENT_JOB_ENDED,
     EVENT_JOB_LANDED,
     EVENT_JOB_REQUESTED,
     EVENT_NAV_RESTATED,
@@ -35,6 +36,7 @@ from services.cases.system_lines import (
     EVENT_SUBJECT_WITHIN_CEILING,
     EVENT_TICKET_BOOKED,
     NavSeries,
+    job_ended,
     job_landed,
     job_requested,
     linked_investment_ids,
@@ -48,6 +50,7 @@ from services.cases.system_lines import (
 from services.cases.wake import find_case_tick_tenants
 
 __all__ = [
+    "EVENT_JOB_ENDED",
     "EVENT_JOB_LANDED",
     "EVENT_JOB_REQUESTED",
     "EVENT_NAV_RESTATED",
@@ -68,6 +71,7 @@ __all__ = [
     "compose",
     "find_case_tick_tenants",
     "headline_for",
+    "job_ended",
     "job_landed",
     "job_requested",
     "linked_investment_ids",

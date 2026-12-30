@@ -22,6 +22,8 @@ Coverage
   tenant's case, dedup.
 * SL-11: the ``job_requested`` / ``job_landed`` writers — one line each per
   proposal, an asked job lifts a waiting case.
+* SL-12: ``job_ended`` — the three sentences, exact; one line per proposal,
+  a waiting case lifted, a closed case left alone (ADR-0152 §8.4).
 
 SL-06 (the NAV routes), SL-07 (the import) and SL-08 (the booking) sit
 beside their seams' own tests.
@@ -35,6 +37,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
+import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
@@ -48,11 +51,13 @@ from core.repositories.case_repository import CaseDTO, CaseEntryDTO
 from core.repositories.trade_ticket_repository import TradeTicketDTO
 from services.ai_service_core import ResolvedLLM
 from services.cases import (
+    EVENT_JOB_ENDED,
     EVENT_JOB_LANDED,
     EVENT_JOB_REQUESTED,
     EVENT_NAV_RESTATED,
     EVENT_SUBJECT_WITHIN_CEILING,
     EVENT_TICKET_BOOKED,
+    job_ended,
     job_landed,
     job_requested,
     nav_changes,
@@ -61,6 +66,8 @@ from services.cases import (
     ticket_booked,
 )
 from services.cases.system_lines import (
+    JOB_ENDED_TEXTS,
+    job_ended_line,
     job_landed_line,
     job_requested_line,
     limit_within_ceiling_line,
@@ -702,3 +709,74 @@ async def test_sl11_job_writers(
         assert [e.kind for e in entries].count("waiting_lifted") == 1
         reread = await repo.get(waiting.id)
         assert reread is not None and reread.state == "open"
+
+
+# ---------------------------------------------------------------------------
+# SL-12: job_ended
+# ---------------------------------------------------------------------------
+
+
+def test_sl12_job_ended_templates() -> None:
+    proposal_id = uuid4()
+    texts = {
+        "stopped": "Shirley's agent was stopped — nothing was proposed.",
+        "failed": "Shirley's agent failed — nothing was proposed.",
+        "interrupted": "Shirley's agent was interrupted by a restart — nothing was proposed.",
+    }
+    assert texts == JOB_ENDED_TEXTS
+    for reason, text_ in texts.items():
+        subject, line, payload = job_ended_line(proposal_id=proposal_id, reason=reason)
+        assert subject == str(proposal_id)
+        assert line == text_
+        assert payload == {"proposal_id": str(proposal_id), "reason": reason}
+    with pytest.raises(ValueError):
+        job_ended_line(proposal_id=proposal_id, reason="landed")
+
+
+async def test_sl12_job_ended_writer(
+    app_engine: AsyncEngine, superuser_engine: AsyncEngine, seed_tenant
+) -> None:
+    tenant_id = await seed_tenant("SL-12")
+    user_id = await seed_user(superuser_engine, tenant_id)
+    line_time = _T0 + timedelta(hours=1)
+    proposal_id = uuid4()
+
+    async with tenant_context(app_engine, tenant_id, user_id=user_id) as session:
+        repo = CaseRepository(session)
+        case = await _manual_case(session, user_id, "asked")
+
+        ended = await job_ended(
+            repo, case=case, proposal_id=proposal_id, reason="failed", now=line_time
+        )
+        assert ended is not None
+        assert ended.payload["event"] == EVENT_JOB_ENDED
+        assert ended.payload["text"] == JOB_ENDED_TEXTS["failed"]
+        # A job ends once: a second end of the same proposal writes nothing.
+        assert (
+            await job_ended(
+                repo, case=case, proposal_id=proposal_id, reason="stopped", now=line_time
+            )
+            is None
+        )
+        events = [e.payload["event"] for e in await repo.list_system_lines(case.id)]
+        assert events == [EVENT_JOB_ENDED]
+
+        # A job's end is an event on the case: it lifts a waiting case.
+        waiting = await _manual_case(session, user_id, "waiting")
+        waiting = await repo.wait(waiting.id, wait_until=date(2027, 1, 1), by=user_id, now=_T0)
+        woken = await job_ended(
+            repo, case=waiting, proposal_id=uuid4(), reason="stopped", now=line_time
+        )
+        assert woken is not None
+        await _assert_lifted_by(repo, waiting.id, woken)
+
+        # A closed case gets no line.
+        closed = await _manual_case(session, user_id, "closed")
+        await repo.close(closed.id, closed_by=user_id, closing_note="done", now=_T0)
+        assert (
+            await job_ended(
+                repo, case=closed, proposal_id=uuid4(), reason="interrupted", now=line_time
+            )
+            is None
+        )
+        assert await repo.list_system_lines(closed.id) == []

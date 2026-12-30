@@ -757,6 +757,16 @@ class _HangingCore(_Core):
         return await super().run_synthesis(**kwargs)
 
 
+class _ObjectingCore(_HangingCore):
+    """A core whose hanging call answers a cancellation with an error of its own."""
+
+    async def run_synthesis(self, **kwargs: Any) -> Any:
+        try:
+            return await super().run_synthesis(**kwargs)
+        except asyncio.CancelledError:
+            raise RuntimeError("the connection was closed") from None
+
+
 def _three(hands: _Hands, seconds: list[float]) -> _TimedCore:
     """A core for a plan of three work steps, each taking its seconds."""
     return _TimedCore(
@@ -958,6 +968,20 @@ async def test_a_stage_that_does_not_return_is_ended_when_the_grace_period_has_p
     _assert_past_grace(store, result)
     assert core.hanging
     assert core.streams == []
+    assert store.kinds()[-1] == ("plan" if hangs_at == PLAN_TOOL_NAME else "compose")
+
+
+@pytest.mark.parametrize("hangs_at", [PLAN_TOOL_NAME, PROPOSAL_TOOL_NAME])
+async def test_a_stage_that_answers_the_watch_with_its_own_error_still_ran_past_its_time_limit(
+    hangs_at: str,
+) -> None:
+    """The watch ends a stage by a cancellation; what the stage raises instead changes nothing."""
+    hands = _Hands(_T0 + timedelta(seconds=_TIME + _GRACE - _A_MOMENT))
+    store, core = _Store(), _ObjectingCore(hangs_at)
+    async with asyncio.timeout(_TOO_LONG):
+        result = await _run(store, core, clock=hands)
+    _assert_past_grace(store, result)
+    assert core.hanging
     assert store.kinds()[-1] == ("plan" if hangs_at == PLAN_TOOL_NAME else "compose")
 
 

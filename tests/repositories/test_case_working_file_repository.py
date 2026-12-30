@@ -27,7 +27,8 @@ Coverage
   new draft after recording, a recorded row immutable.
 * CW-07: investment links — idempotent link, unlink, the open-or-waiting
   case-id read.
-* CW-08: proposals — request, land, item-by-item resolution.
+* CW-08: proposals — request, land, item-by-item resolution; a requested
+  package is closed without items, once, and a landed one is not.
 * CW-09: the shared guards — every writer refuses a closed case and bumps
   ``updated_at`` on an open one; a waiting case is writable.
 * CW-10: cross-tenant invisibility (RLS smoke).
@@ -609,6 +610,50 @@ async def test_cw08_proposals(app_engine: AsyncEngine, seed_tenant) -> None:
         assert [p.id for p in await repo.list_for_case(case.id)] == [requested.id]
 
 
+async def test_cw08_a_requested_package_is_closed_without_items(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    tenant_id = await seed_tenant("CW-08b")
+    user_id = await _seed_user(app_engine, tenant_id, "pm@cw08b.example")
+    case = await _open_case(app_engine, tenant_id, user_id)
+
+    async with tenant_context(app_engine, tenant_id) as session:
+        repo = CaseProposalRepository(session)
+        requested = await repo.request(
+            case.id, requested_by=user_id, request_text="prepare the meeting", now=_T1
+        )
+        closed = await repo.close_without_items(requested.id, now=_T2)
+        assert closed.resolved_at == _T2
+        assert closed.landed_at is None and closed.items == []
+        assert [p.id for p in await repo.list_for_case(case.id)] == [requested.id]
+        assert await repo.list_for_case(case.id, open_only=True) == []
+    assert await _updated_at(app_engine, tenant_id, case.id) == _T2
+
+    # Closed once: a second close writes nothing.
+    async with tenant_context(app_engine, tenant_id) as session:
+        again = await CaseProposalRepository(session).close_without_items(
+            requested.id, now=_T_WRITE
+        )
+        assert again.resolved_at == _T2
+    assert await _updated_at(app_engine, tenant_id, case.id) == _T2
+
+    # A landed package is resolved by its items; an unknown one is refused.
+    async with tenant_context(app_engine, tenant_id) as session:
+        repo = CaseProposalRepository(session)
+        landed = await repo.request(
+            case.id, requested_by=user_id, request_text="summarise into the file", now=_T2
+        )
+        await repo.land(landed.id, items=[{"kind": "thread", "status": "pending"}], now=_T2)
+        with pytest.raises(CaseWorkingFileInvalid):
+            await repo.close_without_items(landed.id, now=_T_WRITE)
+        with pytest.raises(CaseWorkingFileInvalid):
+            await repo.close_without_items(
+                UUID("00000000-0000-0000-0000-0000000000ab"), now=_T_WRITE
+            )
+        still = await repo.get(landed.id)
+        assert still is not None and still.resolved_at is None
+
+
 # ---------------------------------------------------------------------------
 # CW-09: the two shared guards, across every writer
 # ---------------------------------------------------------------------------
@@ -816,6 +861,10 @@ _WRITERS: list[tuple[str, _Writer]] = [
         lambda s, w, n: CaseProposalRepository(s).resolve_item(
             w.landed_proposal, index=0, status="accepted", now=n
         ),
+    ),
+    (
+        "proposal.close_without_items",
+        lambda s, w, n: CaseProposalRepository(s).close_without_items(w.requested_proposal, now=n),
     ),
 ]
 _WRITER_IDS = [name for name, _ in _WRITERS]

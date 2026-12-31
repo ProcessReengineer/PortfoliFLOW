@@ -170,6 +170,9 @@ include = [
     "services/voice",
     "services/voice_call",
     "services/workbook_import.py",
+    # The agents' runner in the web process: the one place that hands the real
+    # core to the runner's protocol. Entered at 0 errors by P-AG-2e.
+    "web/agent_runner.py",
 ]
 
 [tool.pytest.ini_options]

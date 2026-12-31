@@ -11,7 +11,7 @@ solely so ``login_audit`` inserts can happen even when no trusted
 ``app.tenant_id`` exists yet. ADR-0063 §4 extended the sanctioned usage
 to two further paths, ADR-0064 §1 added the super-admin surface,
 ADR-0112 §5 the token scan, ADR-0117 §3 the tick scheduler; ADR-0143
-clause 3 numbers all six:
+clause 3 numbers these six, and ADR-0152 §8.5 adds the seventh:
 
 1. ``services/auth/local_password.py`` — ``login_audit`` writes only.
 2. ``web/auth.py::get_optional_session`` — the pre-tenant
@@ -46,11 +46,17 @@ clause 3 numbers all six:
    each in one transaction the route opens on the engine; the seed step
    hands the engine to ``seed_tenant_defaults``, which uses it only
    inside ``tenant_context``.
+7. ``web/agent_runner.py`` → ``services/agents/store.py`` — the start-up
+   walk of the agents' runner (ADR-0152 §8.5). Same shape as path 4: one
+   read that spans tenants, here the tenants' ids, before any tenant
+   context exists. The jobs themselves are read and written on the
+   application's engine inside ``tenant_context``; nothing else in
+   ``services/agents/`` holds the privileged engine.
 
 This guard parses each file structurally and asserts the engine
 touches only the table named for that path. Path 6 completes what
 ADR-0064 §1 announced and ADR-0143 clause 7 requires: the guard covers
-all six paths. Its SQL is collected from the string argument of every
+every path. Its SQL is collected from the string argument of every
 ``text(…)`` call with :mod:`ast`, so prose cannot satisfy or trip it.
 
 Paths 1–4 parse with regular expressions because their invariant is
@@ -788,3 +794,88 @@ def test_seed_step_uses_the_engine_only_through_tenant_context() -> None:
             f"`engine` at line {node.lineno} other than as the first argument of "
             "tenant_context."
         )
+
+
+# ---------------------------------------------------------------------------
+# Path 7: web/agent_runner.py → services/agents/store.py — the start-up
+# walk's tenant enumeration (ADR-0152 §8.5)
+# ---------------------------------------------------------------------------
+
+
+_AGENT_RUNNER_SRC = _read("web", "agent_runner.py")
+_AGENTS_STORE_SRC = _read("services", "agents", "store.py")
+
+
+def _keyword_value_ids(tree: ast.AST, callee: str, keyword: str) -> set[int]:
+    """Node ids of the values passed to ``callee(…, keyword=value)``."""
+    return {
+        id(passed.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == callee
+        for passed in node.keywords
+        if passed.arg == keyword
+    }
+
+
+def test_the_agents_runner_hands_the_privileged_engine_to_the_walk_only() -> None:
+    """G7-a: ``web/agent_runner.py`` passes the engine on, once, and never uses it."""
+    tree = ast.parse(_AGENT_RUNNER_SRC)
+
+    sanctioned = _keyword_value_ids(tree, "DbRestartStore", "privileged_engine")
+    uses = _loaded_names(tree, "privileged_engine")
+    assert len(uses) == 1, (
+        "web/agent_runner.py should use `privileged_engine` exactly once, as the "
+        f"argument of DbRestartStore; found it at lines {[n.lineno for n in uses]}."
+    )
+    assert id(uses[0]) in sanctioned, (
+        f"web/agent_runner.py uses `privileged_engine` at line {uses[0].lineno} for "
+        "something other than DbRestartStore(…, privileged_engine=…)."
+    )
+
+
+def test_the_walk_asks_the_privileged_engine_for_the_tenants_and_nothing_else() -> None:
+    """G7-b: one ``connect()``, in ``DbRestartStore.tenants``, and one read of ``tenants``.
+
+    ``connect()`` and not ``begin()``: what is not committed cannot write.
+    """
+    tree = ast.parse(_AGENTS_STORE_SRC)
+
+    names = _loaded_names(tree, "privileged_engine")
+    assert len(names) == 1, "The parameter is stored on the object and not used otherwise."
+    reads = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and node.attr == "_privileged_engine"
+        and isinstance(node.ctx, ast.Load)
+    ]
+    connects = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and node.attr == "connect"
+        and isinstance(node.value, ast.Attribute)
+        and node.value.attr == "_privileged_engine"
+    ]
+    assert len(reads) == 1 and len(connects) == 1 and connects[0].value is reads[0], (
+        "services/agents/store.py should use `self._privileged_engine` exactly once, as "
+        f"`.connect()`; found it at lines {[n.lineno for n in reads]}."
+    )
+
+    tenants = _function(tree, "tenants")
+    assert connects[0] in list(ast.walk(tenants)), (
+        "The privileged connection belongs in DbRestartStore.tenants."
+    )
+    (sql,) = _sql_texts(_as_module(tenants), "services/agents/store.py")
+    assert _table_references(sql) == [("FROM", "tenants")], sql
+    assert sql.startswith("SELECT id "), sql
+
+
+def test_no_other_module_of_the_agents_names_the_privileged_engine() -> None:
+    """G7-c: the engine enters ``services/agents/`` at one place."""
+    named = sorted(
+        path.name
+        for path in (_ROOT / "services" / "agents").glob("*.py")
+        if re.search(r"privileged_engine|audit_engine", path.read_text(encoding="utf-8"))
+    )
+    assert named == ["store.py"]

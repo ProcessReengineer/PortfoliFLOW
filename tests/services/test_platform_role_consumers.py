@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) 2025-2026 Sönke Pinkernelle
 
-"""The six privileged paths on the platform role (ADR-0143 clauses 3 and 7).
+"""The seven privileged paths on the platform role (ADR-0143 clauses 3 and 7, ADR-0152 §8.5).
 
 Each test drives one sanctioned consumer of the web process's privileged
 engine with the ``platform_engine`` fixture — ``portfoliflow_platform``,
@@ -15,6 +15,7 @@ place of the superuser engine it was written against:
 * S-4 — path 5, the shared tick runner: the market-data tick and the case
   wake-up, each due read plus its per-tenant ``tenant_context`` work.
 * S-5 — path 6, the super-admin operations and the seed step.
+* S-6 — path 7, the agents' start-up walk: the tenant enumeration.
 
 Path 2 (the pre-tenant session resolve in ``web/auth.py``) runs through
 HTTP in ``tests/web/test_platform_engine_lifespan.py`` (W-6).
@@ -46,6 +47,7 @@ from core.repositories import (
 )
 from core.repositories.market_data_schedule_repository import MarketDataScheduleRepository
 from core.tenant_constants import SYSTEM_TENANT_ID
+from services.agents.store import DbRestartStore
 from services.auth.local_password import LOCKOUT_THRESHOLD, LocalPasswordAuthBackend
 from services.credential_vault import MASTER_KEY_ENV_VAR, VaultCipher
 from services.investments.live_refresh import TenantRefreshReport
@@ -434,3 +436,29 @@ async def test_s5_super_admin_operations_on_the_platform_engine(
             for row in await conn.execute(text("SELECT DISTINCT tenant_id FROM asset_classes"))
         }
     assert seeded_tenants == {tenant_id}
+
+
+# ---------------------------------------------------------------------------
+# S-6 — path 7: the agents' start-up walk
+# ---------------------------------------------------------------------------
+
+
+async def test_s6_the_start_up_walk_enumerates_the_tenants_on_the_platform_engine(
+    app_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
+    platform_engine: AsyncEngine,
+    seed_tenant,
+) -> None:
+    """Every tenant, a deactivated one included — the same on both engines.
+
+    What the walk then does to a tenant's jobs runs on the application's
+    engine: ``tests/web/test_agent_runner_lifespan.py`` (AL-01).
+    """
+    active = await seed_tenant(name="S6 active")
+    deactivated = await seed_tenant(name="S6 deactivated", is_active=False)
+
+    on_platform = await DbRestartStore(app_engine, privileged_engine=platform_engine).tenants()
+    on_superuser = await DbRestartStore(app_engine, privileged_engine=superuser_engine).tenants()
+
+    assert on_platform == sorted([active, deactivated])
+    assert on_superuser == on_platform

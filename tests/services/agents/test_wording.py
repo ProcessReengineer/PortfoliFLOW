@@ -18,6 +18,7 @@ from services.agents.wording import (
     LIMIT_REASONS,
     RAN_PAST_TIME_LIMIT_REASON,
     REQUESTER_LEFT_REASON,
+    RESTARTED_REASON,
     count_word,
     ended_at_limit_text,
     limit_reason_text,
@@ -124,3 +125,8 @@ def test_the_reasons_of_a_job_that_lost_its_case_or_its_requester_complete_a_sen
     """ADR-0152 §8.3, in the approved mockup's words."""
     assert CASE_CLOSED_REASON == "its case was closed"
     assert REQUESTER_LEFT_REASON == "its requester is no longer a member of this tenant"
+
+
+def test_the_reason_of_a_job_a_restart_interrupted_completes_a_sentence() -> None:
+    """ADR-0152 §8.5, in the approved mockup's words."""
+    assert RESTARTED_REASON == "the program restarted"

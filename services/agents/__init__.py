@@ -9,8 +9,9 @@ package as its result. The record of a job lives in
 decides and drives a job.
 
 So far it holds the rules, the texts of a job's calls, the start of a job,
-the four stages of one job, the queue that says which job runs now and the
-stop. No route and no gesture calls it yet:
+the four stages of one job, the queue that says which job runs now, the stop
+and the start-up walk. The web process holds the queue; no route and no
+gesture starts a job yet:
 
 * :mod:`services.agents.limits` names the limits of a person and of one job
   (ADR-0152 §3.3, §4.4, §5.1). The limits of the machine and of a tenant
@@ -49,6 +50,9 @@ stop. No route and no gesture calls it yet:
   (ADR-0152 §4.4, §8.6). It is also what stops a job;
   :mod:`services.agents.stop` says who may and what came of it
   (ADR-0152 §8.1).
+* :mod:`services.agents.restart` walks the tenants once at start-up: a job a
+  restart left as running ends as interrupted, a queued one waits again
+  (ADR-0152 §8.5). ``web/agent_runner.py`` calls it and holds the runner.
 
 Nothing is re-exported here: a caller imports from the module it needs, so
 pure code never loads more than it asked for.

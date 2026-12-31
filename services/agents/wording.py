@@ -64,6 +64,10 @@ REQUESTER_LEFT_REASON: Final = "its requester is no longer a member of this tena
 """Why a job failed whose requester is no longer an active member of the
 tenant (ADR-0152 §8.3)."""
 
+RESTARTED_REASON: Final = "the program restarted"
+"""Why a job was interrupted: the process it ran in ended under it (ADR-0152
+§8.5). Written by the next start-up. Stored as it stands, like the others."""
+
 _WORDS: Final[tuple[str, ...]] = (
     "no",
     "one",
@@ -179,6 +183,7 @@ __all__ = [
     "LIMIT_REASONS",
     "RAN_PAST_TIME_LIMIT_REASON",
     "REQUESTER_LEFT_REASON",
+    "RESTARTED_REASON",
     "STEP_FAILED_REASON",
     "LimitReason",
     "count_word",

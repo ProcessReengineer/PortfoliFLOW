@@ -10,6 +10,8 @@ the stop runs:
 
 * ``SHUTDOWN_DRAIN_SECONDS`` — uvicorn's wait for open connections
   (``web/main.py``, D-HS-4-3);
+* ``AGENT_RUNNER_CLOSE_SECONDS`` — the end of the agents' runner
+  (``web/agent_runner.py``, ADR-0152 §8.5);
 * 5 s — the Telegram bot thread's join timeout (a literal in
   ``bot/telegram_bot.py``);
 * ``web.tick_scheduler.SHUTDOWN_GRACE_SECONDS`` — the tick in flight;
@@ -32,6 +34,7 @@ import pytest
 import uvicorn
 
 import web.main
+from web.agent_runner import AGENT_RUNNER_CLOSE_SECONDS
 from web.main import SHUTDOWN_DRAIN_SECONDS
 from web.routes.scraper import READING_SHUTDOWN_GRACE_SECONDS
 from web.tick_scheduler import SHUTDOWN_GRACE_SECONDS as TICK_SCHEDULER_GRACE_SECONDS
@@ -62,6 +65,7 @@ def test_the_stop_budget_fits_the_units_stop_timeout() -> None:
     """Every bounded wait of a stop, plus the reserve, fits in ``TimeoutStopSec``."""
     budget = (
         SHUTDOWN_DRAIN_SECONDS
+        + AGENT_RUNNER_CLOSE_SECONDS
         + _BOT_JOIN_SECONDS
         + TICK_SCHEDULER_GRACE_SECONDS
         + READING_SHUTDOWN_GRACE_SECONDS

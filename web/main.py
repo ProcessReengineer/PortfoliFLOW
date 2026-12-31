@@ -15,12 +15,19 @@ Static assets are served with ``Cache-Control: no-cache`` so that browsers
 revalidate them on every use and a redeployed asset is live on the next
 page load instead of staying heuristically fresh for hours.
 
+Before the first request is served the lifespan builds the agents' runner and
+walks the tenants once (ADR-0152 §8.5, :mod:`web.agent_runner`): a job the
+process before left as running is ended as interrupted, a queued one waits
+again. ``app.state.agent_runner`` holds the runner, or ``None`` where one of
+the two engines is missing.
+
 On shutdown uvicorn first waits up to ``SHUTDOWN_DRAIN_SECONDS`` for open
 connections and then runs the lifespan's shutdown, which stops every reading
-run, the bot and the tick scheduler and waits for the reading runs in flight
-before it disposes either engine (D-HS-4-2, D-HS-4-3). A reading run still
-in flight after ``web.routes.scraper.READING_SHUTDOWN_GRACE_SECONDS`` is
-cancelled and writes nothing.
+run, the agents' runner, the bot and the tick scheduler and waits for the
+reading runs in flight before it disposes either engine (D-HS-4-2,
+D-HS-4-3). A reading run still in flight after
+``web.routes.scraper.READING_SHUTDOWN_GRACE_SECONDS`` is cancelled and writes
+nothing.
 
 Two engines are managed:
 
@@ -41,21 +48,22 @@ Two engines are managed:
   asymmetry is documented in ``services/auth/local_password.py``),
   (2) the pre-tenant session resolve, (3) the subdomain lookup, (4) the
   cross-tenant Telegram bot-token scan (ADR-0112 §5), (5) the built-in
-  tick scheduler (ADR-0117 §3), and (6) the super-admin surface
+  tick scheduler (ADR-0117 §3), (6) the super-admin surface
   (``web/routes/super_admin.py`` → ``services/super_admin/operations.py``:
   ``tenants``, ``users``, ``sessions``, ``super_admin_audit`` and a read
-  of ``login_audit``; its seed step runs inside ``tenant_context``). The
-  scheduler and the super-admin seed step carry *tenant-table* writes,
-  and their privileged reach is nonetheless confined: every
-  tenant-scoped statement runs inside ``tenant_context``, which drops
-  the session to the unprivileged ``APP_DB_ROLE`` so RLS is enforced
-  regardless of the role the engine connects as (ADR-0078). Under the
+  of ``login_audit``; its seed step runs inside ``tenant_context``), and
+  (7) the start-up walk of the agents' runner (ADR-0152 §8.5), one read of
+  the tenants' ids. The scheduler and the super-admin seed step carry
+  *tenant-table* writes, and their privileged reach is nonetheless
+  confined: every tenant-scoped statement runs inside ``tenant_context``,
+  which drops the session to the unprivileged ``APP_DB_ROLE`` so RLS is
+  enforced regardless of the role the engine connects as (ADR-0078). Under the
   platform role that switch needs membership in ``APP_DB_ROLE`` with the
   set option, which the role is created with (ADR-0143 clause 1).
   Configured only when one of the two URLs is supplied; without either,
   the auth backend cannot be constructed and ``/login`` breaks, and the
-  tick scheduler stays down (the health endpoint still reports degraded
-  but liveness).
+  tick scheduler and the agents' runner stay down (the health endpoint
+  still reports degraded but liveness).
 
 Per ADR-0041, FastAPI routes do not call ``get_data_store()`` or
 import ``PersistentDataStore``.
@@ -89,6 +97,7 @@ from services.tenant_resolution import (
     TenantResolver,
 )
 from services.turn_gate import configure_turn_gate
+from web.agent_runner import start_agent_runner, stop_agent_runner
 from web.icons import pf_icon
 from web.routes.areas import router as areas_router
 from web.routes.benchmarks_attribution import (
@@ -260,8 +269,8 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
         configure_turn_gate(resolved_settings.ai_turn_concurrency_limit)
         _LOG.info("AI turn concurrency limit: %d", resolved_settings.ai_turn_concurrency_limit)
         # The agents' two limits (ADR-0152 §4.2, §4.3), stated beside the
-        # ceiling they are checked against. Nothing reads them yet: the
-        # runner that does arrives with the agents' loop.
+        # ceiling they are checked against. The runner built at the end of
+        # this start-up judges by them.
         agent_limit = resolved_settings.resolved_agent_concurrency_limit()
         _LOG.info(
             "Agent concurrency limit: %d%s",
@@ -299,13 +308,14 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
 
         # Audit engine — the privileged engine, bound to
         # portfoliflow_platform through DATABASE_URL_PLATFORM, or to the
-        # Postgres superuser as a fallback (ADR-0143). Its six consumers
+        # Postgres superuser as a fallback (ADR-0143). Its seven consumers
         # are enumerated in the module docstring above and asserted by
         # tests/regression/test_audit_engine_only_writes_login_audit.py;
-        # the fifth, the built-in tick scheduler, is started at the end of
-        # this lifespan, and the sixth is the super-admin surface. The
-        # asymmetry is documented in services/auth/local_password.py. The
-        # log line names the variable, never the URL (D-HS-2-16).
+        # the fifth, the built-in tick scheduler, and the seventh, the
+        # agents' start-up walk, run at the end of this start-up, and the
+        # sixth is the super-admin surface. The asymmetry is documented in
+        # services/auth/local_password.py. The log line names the variable,
+        # never the URL (D-HS-2-16).
         privileged = resolved_settings.privileged_database_url()
         if privileged.url:
             if privileged.variable == "DATABASE_URL_PLATFORM":
@@ -406,7 +416,7 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
 
         # Built-in tick scheduler (ADR-0117) — the default tick source, so
         # a fresh install has a working Irene heartbeat and market-data
-        # refresh with no systemd knowledge required. Started last, after
+        # refresh with no systemd knowledge required. Started after
         # the audit engine it drives the shared runner with (ADR-0117 §3 —
         # no second privileged engine on the same URL) and after the bot,
         # and it sleeps one full interval before its first tick, so it
@@ -435,6 +445,28 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
                 app.state.audit_engine, resolved_settings
             )
 
+        # The agents' runner (ADR-0152 §8.5, §8.6), the last step: from here
+        # on jobs run. Its walk ends every job that is on record as running,
+        # so it must be over before a request can start one; that is why it
+        # is awaited here and not run beside the first requests. A database
+        # that does not answer costs the walk, not the start-up.
+        app.state.agent_runner = None
+        if app.state.engine is not None and app.state.audit_engine is not None:
+            try:
+                app.state.agent_runner = await start_agent_runner(
+                    app.state.engine,
+                    app.state.audit_engine,
+                    core=app.state.ai_core,
+                    settings=resolved_settings,
+                )
+            except Exception:  # noqa: BLE001 — agents must never block web startup
+                _LOG.exception("Agents: the runner failed to start; web continues without it.")
+        else:
+            _LOG.warning(
+                "Agents: the application's or the privileged database URL is not set — "
+                "the runner stays down and no agent can be started."
+            )
+
         try:
             yield
         finally:
@@ -445,6 +477,16 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
                 cancel_scraper_runs(app.state)
             except Exception:  # noqa: BLE001 — never let it mask shutdown
                 _LOG.exception("Reading run cancel raised; ignored.")
+            # End the agents' runner: every run is cancelled, its turn closed,
+            # and the record left for the next start-up's walk (ADR-0152
+            # §8.5). Before the bot, whose stop blocks the loop, and before
+            # the app engine is disposed, on which a run may be writing.
+            if app.state.agent_runner is not None:
+                try:
+                    await stop_agent_runner(app.state.agent_runner)
+                except Exception:  # noqa: BLE001 — never let it mask shutdown
+                    _LOG.exception("Agents: the runner's stop raised; ignored.")
+                app.state.agent_runner = None
             # Then stop the bot — it may be mid-turn, and the turn's tools
             # reach Postgres through their own short-lived engine; signal
             # shutdown before disposing the app engines below.

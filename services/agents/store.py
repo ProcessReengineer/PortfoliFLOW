@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) 2025-2026 Sönke Pinkernelle
 
-"""The agents' way to the database and to the press: the adapters (ADR-0152 §2, §7.3, §8.1).
+"""The agents' way to the database and to the press: the adapters (ADR-0152 §2, §7.3, §8).
 
 :class:`DbStartStore` is the :class:`services.agents.start.StartStore` over
 the repositories. It is bound to one session inside a tenant's context
@@ -47,6 +47,13 @@ whether that person may is read in the same transaction and judged by
 :func:`services.agents.stop.may_stop`. :func:`db_runner` builds the runner
 of the web process over these adapters.
 
+:class:`DbRestartStore` is the :class:`services.agents.restart.RestartStore`
+of the start-up walk (ADR-0152 §8.5). It is the one place of the package that
+holds the privileged engine, and it asks one thing of it: which tenants there
+are. The jobs a restart left behind are read, and ended as interrupted with
+the same three writes, inside their tenant's context on the application's
+engine.
+
 A log line written here names a job and one of the fixed reasons, never the
 ask.
 """
@@ -84,7 +91,7 @@ from core.repositories import (
 from core.repositories._case_common import _MUTABLE_STATES
 from core.repositories.agent_job_repository import AgentJobDTO
 from core.repositories.case_repository import CaseDTO
-from services.agents.admission import AdmissionLimits, JobRef, WaitReason
+from services.agents.admission import WAIT_REASONS, AdmissionLimits, JobRef, WaitReason
 from services.agents.job import (
     AgentCore,
     CaseFile,
@@ -97,6 +104,7 @@ from services.agents.job import (
     run_job,
 )
 from services.agents.press import PRESS_ARTICLES_PER_QUERY, PressFound, PressItem
+from services.agents.restart import LeftOnRecord, WaitingJob
 from services.agents.runner import Runner
 from services.agents.start import FiledJob, StartCounts, StartFiled, StartRefused, start_job
 from services.agents.stop import StopOutcome, may_stop
@@ -735,6 +743,84 @@ class DbQueueStore:
         return frozenset(gone)
 
 
+def _ref(row: AgentJobDTO) -> JobRef:
+    """Return a job's row as the queue sees it."""
+    return JobRef(job_id=row.id, tenant_id=row.tenant_id, requested_by=row.requested_by)
+
+
+def _stored_wait_reason(row: AgentJobDTO) -> WaitReason | None:
+    """Return the waiting reason a queued job's row holds.
+
+    Anything else it might hold reads as no reason; the queue then writes
+    the one that is true.
+    """
+    return next((reason for reason in WAIT_REASONS if reason == row.reason), None)
+
+
+class DbRestartStore:
+    """What the start-up walk reads and writes (ADR-0152 §8.5)."""
+
+    def __init__(self, engine: AsyncEngine, *, privileged_engine: AsyncEngine) -> None:
+        """Bind the store to the two engines.
+
+        Args:
+            engine: The application's engine; the jobs are read and written
+                on it, inside a tenant's context.
+            privileged_engine: The engine that bypasses row-level security
+                (ADR-0143). Only the tenants are read on it.
+        """
+        self._engine = engine
+        self._privileged_engine = privileged_engine
+
+    async def tenants(self) -> list[UUID]:
+        """Return every tenant, one that was deactivated included, id ascending.
+
+        The application's role sees a tenant only from inside its context,
+        so this one read runs on the privileged engine.
+        """
+        async with self._privileged_engine.connect() as conn:
+            result = await conn.execute(text("SELECT id FROM tenants ORDER BY id"))
+            return [UUID(str(row.id)) for row in result]
+
+    async def left_on_record(self, tenant_id: UUID) -> LeftOnRecord:
+        """Return one tenant's running and queued jobs, each in arrival order."""
+        async with tenant_context(self._engine, tenant_id) as db:
+            jobs = AgentJobRepository(db)
+            running = await jobs.list_running()
+            queued = await jobs.list_queued()
+        return LeftOnRecord(
+            running=tuple(_ref(row) for row in running),
+            queued=tuple(
+                WaitingJob(
+                    job=_ref(row),
+                    reason=_stored_wait_reason(row),
+                    requested_at=row.requested_at,
+                )
+                for row in queued
+            ),
+        )
+
+    async def interrupt(self, job: JobRef, *, reason: str, now: datetime) -> bool:
+        """End a running job as interrupted — one transaction (ADR-0152 §8.3, §8.5).
+
+        The three writes of every end without a package, in their order: the
+        job's row, with it the step that was open; the requested package,
+        closed without items; the case's ``job_ended`` line. On a closed case
+        only the job's row is written.
+
+        Returns:
+            ``False`` if the job is no longer running; nothing was written.
+        """
+        try:
+            async with tenant_context(self._engine, job.tenant_id, user_id=job.requested_by) as db:
+                ended = await AgentJobRepository(db).interrupt(job.job_id, reason=reason, now=now)
+                await _end_without_package(db, ended, reason="interrupted", now=now)
+        except (AgentJobEnded, AgentJobNotFound, AgentJobStateInvalid):
+            return False
+        logger.info("agent job %s: it was interrupted by a restart.", job.job_id)
+        return True
+
+
 def _now() -> datetime:
     """Return the moment of a write."""
     return datetime.now(UTC)
@@ -766,7 +852,7 @@ def db_runner(
 
     Returns:
         A runner with an empty queue. Whoever builds it holds it and closes
-        it; nothing in the application does so yet.
+        it: the web process, in ``web/agent_runner.py``.
     """
 
     def run(job: JobRef) -> Awaitable[JobRun]:
@@ -788,6 +874,7 @@ __all__ = [
     "START_LOCK_DOMAIN",
     "DbJobStore",
     "DbQueueStore",
+    "DbRestartStore",
     "DbStartStore",
     "FeedPress",
     "db_runner",

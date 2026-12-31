@@ -27,7 +27,8 @@ Coverage
   new draft after recording, a recorded row immutable.
 * CW-07: investment links — idempotent link, unlink, the open-or-waiting
   case-id read.
-* CW-08: proposals — request, land, item-by-item resolution; a requested
+* CW-08: proposals — request, land, item-by-item resolution; the unresolved
+  ones are what a close holds and resolves; a requested
   package is closed without items, once, and a landed one is not; a closed
   one does not land, and a closed case is named before it.
 * CW-09: the shared guards — every writer refuses a closed case and bumps
@@ -588,6 +589,7 @@ async def test_cw08_proposals(app_engine: AsyncEngine, seed_tenant) -> None:
         )
         assert landed.landed_at == _T1 and landed.resolved_at is None
         assert [p.id for p in await repo.list_for_case(case.id, open_only=True)] == [requested.id]
+        assert await repo.claim_open(case.id) == [landed]
 
         created = UUID("00000000-0000-0000-0000-0000000000aa")
         first = await repo.resolve_item(
@@ -608,6 +610,7 @@ async def test_cw08_proposals(app_engine: AsyncEngine, seed_tenant) -> None:
         assert done.items[1]["status"] == "discarded"
         assert done.resolved_at == _T2
         assert await repo.list_for_case(case.id, open_only=True) == []
+        assert await repo.claim_open(case.id) == []
         assert [p.id for p in await repo.list_for_case(case.id)] == [requested.id]
 
 

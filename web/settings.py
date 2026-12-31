@@ -90,7 +90,7 @@ class WebSettings(BaseSettings):
     # engine is built from. ``database_url_superuser``
     # (``DATABASE_URL_SUPERUSER``) is the fallback when it is unset, so an
     # installer-made or existing installation behaves as before. Only
-    # :meth:`privileged_database_url` knows that order. The six consumers of
+    # :meth:`privileged_database_url` knows that order. The seven consumers of
     # the engine are enumerated in ``web/main.py`` and pinned by the
     # regression guard
     # ``tests/regression/test_audit_engine_only_writes_login_audit.py``.

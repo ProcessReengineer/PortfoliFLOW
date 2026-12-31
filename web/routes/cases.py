@@ -2933,14 +2933,16 @@ async def _discard_pending_at_close(
     a closed case). A package requested but never landed holds no item: it
     is closed without items, so that nothing stays unresolved on a closed
     case. An agent's job that still works on the case then ends as failed
-    and writes nothing to it (ADR-0152 §8.3, §8.4).
+    and writes nothing to it (ADR-0152 §8.3, §8.4). The packages are held
+    from the read on (:meth:`CaseProposalRepository.claim_open`): one that
+    lands at the same moment is waited for and discarded like any other.
 
     Returns:
         The number of items discarded.
     """
     repo = CaseProposalRepository(db_session)
     discarded = 0
-    for package in await repo.list_for_case(case_id, open_only=True):
+    for package in await repo.claim_open(case_id):
         if package.landed_at is None:
             await repo.close_without_items(package.id, now=now)
             continue

@@ -1686,3 +1686,21 @@ class CaseProposalRepository(_WorkingFileRepository):
             _PROPOSAL_COLUMNS, *clauses, order_by=(CaseProposal.requested_at.desc(),)
         )
         return [CaseProposalDTO(**row._mapping) for row in rows]
+
+    async def claim_open(self, case_id: UUID) -> list[CaseProposalDTO]:
+        """Return a case's unresolved proposals and hold them until the transaction ends.
+
+        For a writer that resolves every one of them: the close of the case.
+        A package another transaction is landing just now is waited for and
+        returned as landed, with its items; a landing that comes later finds
+        the package resolved. All of them are held before the first is
+        written, and so before the case's row is: every landing takes the
+        package first and the case after it.
+        """
+        result = await self._session.execute(
+            select(*_PROPOSAL_COLUMNS)
+            .where(CaseProposal.case_id == case_id, CaseProposal.resolved_at.is_(None))
+            .order_by(CaseProposal.requested_at.desc())
+            .with_for_update()
+        )
+        return [CaseProposalDTO(**row._mapping) for row in result.all()]

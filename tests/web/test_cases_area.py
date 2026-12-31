@@ -89,7 +89,8 @@ survives the P-CS-3d restyle.
   outline.
 * CS-H1-01 — a close discards every pending proposal item, on an open and on
   a waiting case; nothing is left to review (D-CS-M-9). A package that was
-  requested and never landed is closed without items (ADR-0152 §8.3).
+  requested and never landed is closed without items (ADR-0152 §8.3), and one
+  that lands while the case is being closed is discarded with the others.
 * CS-H1-02 — a generated document's source links only into its own case or a
   linked investment, at acceptance and at render.
 * CS-H1-03 — a PDF opens inline, any other upload downloads.
@@ -117,6 +118,7 @@ through ``tests/_case_record_seed.py`` (D-CS-B-91).
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import html
 import json
@@ -6283,6 +6285,67 @@ async def test_close_resolves_a_package_that_was_requested_and_never_landed(
     assert package.resolved_at is not None
     assert package.landed_at is None
     assert package.items == []
+
+
+async def _until_a_statement_waits_for_a_lock(superuser_engine: AsyncEngine) -> None:
+    """Return once some statement on the database waits for a lock, or after a while."""
+    for _ in range(500):
+        async with superuser_engine.connect() as conn:
+            waiting = await conn.scalar(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                )
+            )
+        if waiting:
+            return
+        await asyncio.sleep(0.01)
+
+
+async def test_close_discards_a_package_that_lands_while_the_case_is_closed(
+    web_client: AsyncClient,
+    seeded_user: tuple[UUID, str, str],
+    app_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
+) -> None:
+    """CS-H1-01 (ADR-0152 §8.3): the close waits for the landing and discards its items.
+
+    The landing's transaction is open when the close begins and is committed
+    once the close waits for it. The case has a second requested package, so
+    the close has one to resolve on either side of the one that lands.
+    """
+    pm1, email, password = seeded_user
+    case = await _seed_case(app_engine, opened_by=pm1, title="Asked", opened_at=_T0)
+    async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=pm1) as session:
+        repo = CaseProposalRepository(session)
+        lands = await repo.request(
+            case.id, requested_by=pm1, request_text=_REQUEST_TEXT, now=_T0 + timedelta(hours=1)
+        )
+        never = await repo.request(
+            case.id, requested_by=pm1, request_text=_REQUEST_TEXT, now=_T0 + timedelta(hours=2)
+        )
+    await _login(web_client, email, password)
+    csrf = await _session_csrf(web_client, superuser_engine)
+
+    async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=pm1) as session:
+        await CaseProposalRepository(session).land(
+            lands.id, items=[{"kind": "thread", "status": "pending"}], now=_T0 + timedelta(hours=3)
+        )
+        closing = asyncio.create_task(
+            _post_form(web_client, f"/api/cases/{case.id}/close", csrf, closing_note="Settled.")
+        )
+        await _until_a_statement_waits_for_a_lock(superuser_engine)
+    closed = await asyncio.wait_for(closing, timeout=30)
+
+    assert closed.headers.get("HX-Redirect") == f"/cases/{case.id}", closed.text
+    assert (await _case_now(app_engine, pm1, case.id)).state == "closed"
+    package = await _package_now(app_engine, pm1, lands.id)
+    assert package.landed_at is not None and package.resolved_at is not None
+    assert [(item["status"], item.get("note")) for item in package.items] == [
+        ("discarded", "discarded at close")
+    ]
+    package = await _package_now(app_engine, pm1, never.id)
+    assert package.landed_at is None and package.resolved_at is not None
 
 
 async def test_a_generated_documents_sources_link_only_where_they_point(

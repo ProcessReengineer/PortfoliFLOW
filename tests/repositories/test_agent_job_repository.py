@@ -90,9 +90,9 @@ _WRITES: dict[str, Action] = {
     ),
 }
 
-#: The writes each unfinished state allows (ADR-0152 §11, the kickoff's machine).
+#: The writes each unfinished state allows (ADR-0152 §8.3, §11).
 _ALLOWED: dict[str, frozenset[str]] = {
-    "queued": frozenset({"set_wait_reason", "start", "stop"}),
+    "queued": frozenset({"set_wait_reason", "start", "stop", "fail"}),
     "running": frozenset(
         {"store_plan", "record_usage", "open_step", "land", "stop", "fail", "interrupt"}
     ),
@@ -337,6 +337,16 @@ async def test_aj02_the_other_endings(app_engine: AsyncEngine, seed_tenant) -> N
     failed = await _job_in(app_engine, tenant_id, user_id, case_id, "failed")
     assert (failed.state, failed.reason, failed.ended_at) == ("failed", "a step failed", _T3)
     assert failed.stopped_by is None
+
+    # A queued job that can no longer start: it has no start, and the reason
+    # it waited with gives way to the one it ended with.
+    waiting = await _new_job(app_engine, tenant_id, user_id, case_id, reason="person")
+    async with tenant_context(app_engine, tenant_id, user_id=user_id) as session:
+        failed = await AgentJobRepository(session).fail(
+            waiting.id, reason="its case was closed", now=_T3
+        )
+    assert (failed.state, failed.reason) == ("failed", "its case was closed")
+    assert (failed.started_at, failed.ended_at) == (None, _T3)
 
     interrupted = await _job_in(app_engine, tenant_id, user_id, case_id, "interrupted")
     assert (interrupted.state, interrupted.reason) == ("interrupted", "the program restarted")

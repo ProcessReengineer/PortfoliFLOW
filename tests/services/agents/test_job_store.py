@@ -31,6 +31,10 @@ Coverage
   loop, the query as written.
 * JS-11: a job that fails on a closed case writes nothing to the case.
 * JS-12: a failure that meets a landed job is refused and closes nothing.
+* JS-13: what a running job stands on — its case takes writes, its requester
+  is an active member of the tenant.
+* JS-14: a step completed as failed keeps its model and its usage when the
+  job fails after it.
 
 All moments are fixed; the limits are read from their module.
 """
@@ -60,7 +64,7 @@ from core.repositories import (
     tenant_context,
 )
 from services.agents.admission import AdmissionLimits, JobRef
-from services.agents.job import JobOver, LandingRefused
+from services.agents.job import JobOver, LandingRefused, Standing
 from services.agents.job_limits import JobLimits
 from services.agents.limits import MAX_UNFINISHED_JOBS_PER_PERSON
 from services.agents.press import PressFound
@@ -372,6 +376,8 @@ async def test_js07_a_job_that_has_ended_refuses_every_call(
     with pytest.raises(JobOver):
         await store.facts()
     with pytest.raises(JobOver):
+        await store.standing()
+    with pytest.raises(JobOver):
         await store.case_file(now=_T4)
     with pytest.raises(JobOver):
         await store.open_step(kind="press", now=_T4, title="Fund X")
@@ -479,6 +485,50 @@ async def test_js12_a_failure_that_meets_a_landed_job_is_refused_and_closes_noth
     assert package.landed_at == _T3
     assert package.resolved_at is None
     assert [e for e in entries if e.payload.get("event") == EVENT_JOB_ENDED] == []
+
+
+async def test_js13_what_a_running_job_stands_on(app_engine: AsyncEngine, seed_tenant) -> None:
+    job, case_id, _ = await _running_job(app_engine, seed_tenant, "JS13")
+    store = _store(app_engine, job)
+
+    at_first = await store.standing()
+    async with tenant_context(app_engine, job.tenant_id) as session:
+        await UserRepository(session).set_active(job.requested_by, False)
+    without_requester = await store.standing()
+    async with tenant_context(app_engine, job.tenant_id, user_id=job.requested_by) as session:
+        await CaseRepository(session).close(
+            case_id, closed_by=job.requested_by, closing_note="done", now=_T3
+        )
+    without_both = await store.standing()
+
+    assert at_first == Standing(case_open=True, requester_active=True)
+    assert without_requester == Standing(case_open=True, requester_active=False)
+    assert without_both == Standing(case_open=False, requester_active=False)
+
+
+async def test_js14_a_failed_step_keeps_its_model_and_usage_when_the_job_fails_after_it(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    job, _, _ = await _running_job(app_engine, seed_tenant, "JS14")
+    store = _store(app_engine, job)
+    usage = {"prompt_tokens": 200, "completion_tokens": 20, "total_tokens": 220}
+    step_id = await store.open_step(kind="work", now=_T2, title="Gather the figures")
+
+    await store.complete_step(
+        step_id, outcome="failed", now=_T3, tool_calls=[], model="model/work", usage=usage
+    )
+    await store.fail(reason=STEP_FAILED_REASON, now=_T4)
+
+    async with tenant_context(app_engine, job.tenant_id) as session:
+        row = await AgentJobRepository(session).get(job.job_id)
+        steps = await AgentJobRepository(session).list_steps(job.job_id)
+    assert row is not None
+    assert row.state == "failed"
+    assert len(steps) == 1
+    assert steps[0].outcome == "failed"
+    assert steps[0].ended_at == _T3
+    assert steps[0].model == "model/work"
+    assert steps[0].usage == usage
 
 
 # ---------------------------------------------------------------------------

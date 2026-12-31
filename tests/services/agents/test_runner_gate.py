@@ -22,7 +22,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from services.agents.admission import AdmissionLimits, JobRef, WaitReason
-from services.agents.job import CaseFile, JobFacts, run_job
+from services.agents.job import CaseFile, JobFacts, Standing, run_job
 from services.agents.job_limits import JobLimits
 from services.agents.limits import MAX_RUNNING_JOBS_PER_PERSON
 from services.agents.plan import PLAN_TOOL_NAME
@@ -71,6 +71,9 @@ class _Record:
             started_at=_T0,
         )
 
+    async def standing(self) -> Standing:
+        return Standing(case_open=True, requester_active=True)
+
     async def case_file(self, *, now: datetime) -> CaseFile:
         return CaseFile(
             text="The question\n  CASE-0031 — General meeting of fund X", live_threads={}
@@ -109,6 +112,9 @@ class _Started:
 
     async def begin(self, job: JobRef, *, now: datetime) -> bool:
         return True
+
+    async def fail(self, job: JobRef, *, reason: str, now: datetime) -> None:
+        raise AssertionError("no run raises here")
 
     async def set_reasons(
         self, tenant_id: UUID, reasons: Sequence[tuple[UUID, WaitReason]]

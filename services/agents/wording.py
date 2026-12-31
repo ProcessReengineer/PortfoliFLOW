@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) 2025-2026 Sönke Pinkernelle
 
-"""The fixed texts of admission, and of a job that reached a limit.
+"""The fixed texts of admission, of a job that reached a limit and of one that failed.
 
 ADR-0152 §4.4: a queued job "says why", and "the seventh start is refused
 with a fixed text". The sentences are those of the approved surface mockup
@@ -55,6 +55,14 @@ STEP_FAILED_REASON: Final = "a step failed"
 RAN_PAST_TIME_LIMIT_REASON: Final = "it ran past its time limit"
 """Why a job failed that still ran when the grace period after its time
 limit had passed (ADR-0152 §5.2). Stored as it stands, like the others."""
+
+CASE_CLOSED_REASON: Final = "its case was closed"
+"""Why a job failed whose case was closed while it waited or worked (ADR-0152
+§8.3). Only the job's own record says so: a closed case gets no line."""
+
+REQUESTER_LEFT_REASON: Final = "its requester is no longer a member of this tenant"
+"""Why a job failed whose requester is no longer an active member of the
+tenant (ADR-0152 §8.3)."""
 
 _WORDS: Final[tuple[str, ...]] = (
     "no",
@@ -166,9 +174,11 @@ __all__ = [
     "AGENTS_OFF_FOR_TENANT_TEXT",
     "AGENTS_OFF_ON_MACHINE_TEXT",
     "ASK_MISSING_TEXT",
+    "CASE_CLOSED_REASON",
     "CASE_NOT_OPEN_TEXT",
     "LIMIT_REASONS",
     "RAN_PAST_TIME_LIMIT_REASON",
+    "REQUESTER_LEFT_REASON",
     "STEP_FAILED_REASON",
     "LimitReason",
     "count_word",

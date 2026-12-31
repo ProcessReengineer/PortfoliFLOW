@@ -721,10 +721,11 @@ class AgentJobInvalid(ValidationError):
 class AgentJobStateInvalid(ValidationError):
     """Raised when a job is asked for a move its state does not allow.
 
-    A job moves ``queued`` to ``running`` or ``stopped``, and ``running`` to
-    ``landed``, ``stopped``, ``failed`` or ``interrupted`` (ADR-0152 §11);
-    it has at most one open step, and it cannot land while a step is open.
-    Every other move raises this typed error and writes nothing.
+    A job moves ``queued`` to ``running``, ``stopped`` or ``failed``, and
+    ``running`` to ``landed``, ``stopped``, ``failed`` or ``interrupted``
+    (ADR-0152 §8.3, §11); it has at most one open step, and it cannot land
+    while a step is open. Every other move raises this typed error and
+    writes nothing.
     """
 
 

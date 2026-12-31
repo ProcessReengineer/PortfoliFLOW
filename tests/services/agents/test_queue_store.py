@@ -23,6 +23,12 @@ Coverage
 * QS-07: a job started through the runner is taken from the queue, plans,
   reads the press, works its steps, composes and lands; its record holds
   each stage, with the model and the usage of every call.
+* QS-08: a queued job whose case was closed ends as failed when its place
+  comes, and nothing is written to the case.
+* QS-09: a queued job whose requester was deactivated ends as failed; its
+  requested package is closed without items and its case gets one
+  ``job_ended`` line.
+* QS-10: a job its run left recorded as running is ended as failed, once.
 
 All moments a test passes are fixed; the limits are read from their module.
 """
@@ -52,15 +58,22 @@ from services.agents.plan import PLAN_TOOL_NAME
 from services.agents.press import PressFound
 from services.agents.start import StartFiled, StartRefused
 from services.agents.store import DbQueueStore, db_runner
+from services.agents.wording import (
+    CASE_CLOSED_REASON,
+    REQUESTER_LEFT_REASON,
+    STEP_FAILED_REASON,
+)
 from services.ai_models import Conversation
 from services.ai_usage import CallUsage, add_usage
 from services.cases.proposals import PROPOSAL_TOOL_NAME
+from services.cases.system_lines import EVENT_JOB_ENDED, JOB_ENDED_TEXTS
 from services.investments.credential_resolver import ProviderCredential
 
 _T0 = datetime(2026, 12, 30, 9, 0, tzinfo=UTC)
 _T1 = _T0 + timedelta(minutes=1)
 _T2 = _T0 + timedelta(minutes=2)
 _T3 = _T0 + timedelta(minutes=3)
+_T4 = _T0 + timedelta(minutes=4)
 _ASK = "Prepare the general meeting of fund X"
 _TITLE = "General meeting of fund X"
 _DEFAULT_BASE_URL = "https://default.example/api/v1"
@@ -216,6 +229,101 @@ async def test_qs04_a_job_the_tenant_does_not_have_is_not_begun(
     unknown = JobRef(job_id=uuid4(), tenant_id=tenant_id, requested_by=user_id)
 
     assert await DbQueueStore(app_engine).begin(unknown, now=_T2) is False
+
+
+# ---------------------------------------------------------------------------
+# QS-08, QS-09, QS-10: a job the queue ends as failed
+# ---------------------------------------------------------------------------
+
+
+async def test_qs08_a_queued_job_whose_case_was_closed_fails_when_its_place_comes(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    tenant_id, user_id, case_id = await _tenant(app_engine, seed_tenant, "QS08")
+    filed = await _file(app_engine, tenant_id, user_id, case_id)
+    assert isinstance(filed, StartFiled)
+    async with tenant_context(app_engine, tenant_id, user_id=user_id) as session:
+        await CaseRepository(session).close(
+            case_id, closed_by=user_id, closing_note="done", now=_T2
+        )
+    async with tenant_context(app_engine, tenant_id) as session:
+        case_before = await CaseRepository(session).get(case_id)
+        entries_before = await CaseRepository(session).list_entries(case_id)
+        package_before = await CaseProposalRepository(session).get(filed.proposal_id)
+
+    assert await DbQueueStore(app_engine).begin(filed.job, now=_T3) is False
+
+    async with tenant_context(app_engine, tenant_id) as session:
+        row = await AgentJobRepository(session).get(filed.job.job_id)
+        case_after = await CaseRepository(session).get(case_id)
+        entries_after = await CaseRepository(session).list_entries(case_id)
+        package_after = await CaseProposalRepository(session).get(filed.proposal_id)
+    assert row is not None
+    assert row.state == "failed"
+    assert row.reason == CASE_CLOSED_REASON
+    assert row.started_at is None
+    assert row.ended_at == _T3
+    assert case_after == case_before
+    assert entries_after == entries_before
+    assert package_after == package_before
+    assert [e for e in entries_after if e.payload.get("event") == EVENT_JOB_ENDED] == []
+
+
+async def test_qs09_a_queued_job_whose_requester_left_fails_and_tells_its_case(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    tenant_id, user_id, case_id = await _tenant(app_engine, seed_tenant, "QS09")
+    filed = await _file(app_engine, tenant_id, user_id, case_id)
+    assert isinstance(filed, StartFiled)
+    async with tenant_context(app_engine, tenant_id) as session:
+        await UserRepository(session).set_active(user_id, False)
+
+    assert await DbQueueStore(app_engine).begin(filed.job, now=_T3) is False
+
+    async with tenant_context(app_engine, tenant_id) as session:
+        row = await AgentJobRepository(session).get(filed.job.job_id)
+        package = await CaseProposalRepository(session).get(filed.proposal_id)
+        entries = await CaseRepository(session).list_entries(case_id)
+    assert row is not None
+    assert row.state == "failed"
+    assert row.reason == REQUESTER_LEFT_REASON
+    assert row.started_at is None
+    assert row.ended_at == _T3
+    assert package is not None
+    assert package.landed_at is None
+    assert package.resolved_at == _T3
+    lines = [entry for entry in entries if entry.payload.get("event") == EVENT_JOB_ENDED]
+    assert len(lines) == 1
+    assert lines[0].payload["proposal_id"] == str(filed.proposal_id)
+    assert lines[0].payload["text"] == JOB_ENDED_TEXTS["failed"]
+
+
+async def test_qs10_a_job_its_run_left_running_is_ended_as_failed_once(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    tenant_id, user_id, case_id = await _tenant(app_engine, seed_tenant, "QS10")
+    filed = await _file(app_engine, tenant_id, user_id, case_id)
+    assert isinstance(filed, StartFiled)
+    store = DbQueueStore(app_engine)
+    assert await store.begin(filed.job, now=_T2) is True
+
+    await store.fail(filed.job, reason=STEP_FAILED_REASON, now=_T3)
+    await store.fail(filed.job, reason=STEP_FAILED_REASON, now=_T4)
+    unknown = JobRef(job_id=uuid4(), tenant_id=tenant_id, requested_by=user_id)
+    await store.fail(unknown, reason=STEP_FAILED_REASON, now=_T4)
+
+    async with tenant_context(app_engine, tenant_id) as session:
+        row = await AgentJobRepository(session).get(filed.job.job_id)
+        package = await CaseProposalRepository(session).get(filed.proposal_id)
+        entries = await CaseRepository(session).list_entries(case_id)
+    assert row is not None
+    assert row.state == "failed"
+    assert row.reason == STEP_FAILED_REASON
+    assert row.ended_at == _T3
+    assert package is not None
+    assert package.resolved_at == _T3
+    lines = [entry for entry in entries if entry.payload.get("event") == EVENT_JOB_ENDED]
+    assert len(lines) == 1
 
 
 # ---------------------------------------------------------------------------

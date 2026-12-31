@@ -11,8 +11,9 @@ Shape mirrors the other tenant-scoped repositories: a tenant-scoped
 ``now``.
 
 * **The state machine.** A job is created ``queued``. ``queued`` moves to
-  ``running`` or to ``stopped``; ``running`` moves to ``landed``,
-  ``stopped``, ``failed`` or ``interrupted``. Every other move raises
+  ``running``, to ``stopped`` or to ``failed``; ``running`` moves to
+  ``landed``, ``stopped``, ``failed`` or ``interrupted``. A job that failed
+  while it was queued has no start. Every other move raises
   :class:`~core.exceptions.AgentJobStateInvalid`. Each write locks the job
   row first, so two writers of one job run one after the other.
 * **An ended job refuses every write.** ``landed``, ``stopped``, ``failed``
@@ -571,21 +572,23 @@ class AgentJobRepository(BaseRepository):
         )
 
     async def fail(self, job_id: UUID, *, reason: str, now: datetime) -> AgentJobDTO:
-        """End a running job as ``failed``, with the reason.
+        """End a queued or running job as ``failed``, with the reason.
 
-        A step that has not ended is closed with the outcome ``failed``.
+        A queued job fails when it can no longer start: its case was closed
+        or its requester left (ADR-0152 §8.3). The reason then replaces the
+        one it waited with. A step that has not ended is closed with the
+        outcome ``failed``.
 
         Raises:
             AgentJobInvalid: On an empty reason.
             AgentJobNotFound: If the active tenant has no job by this id.
             AgentJobEnded: If the job has ended.
-            AgentJobStateInvalid: If the job is not running.
         """
         _require_text(reason, "reason")
         return await self._end(
             job_id,
             state="failed",
-            allowed=frozenset({"running"}),
+            allowed=UNFINISHED_STATES,
             action="fail",
             now=now,
             values={"reason": reason},

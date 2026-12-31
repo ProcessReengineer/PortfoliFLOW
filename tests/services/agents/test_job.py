@@ -34,6 +34,8 @@ from services.agents.job import (
     JobFacts,
     JobOver,
     LandingRefused,
+    Standing,
+    end_reason,
     plan_within,
     run_job,
 )
@@ -49,7 +51,9 @@ from services.agents.plan import (
 )
 from services.agents.press import PressFound, PressItem, press_note
 from services.agents.wording import (
+    CASE_CLOSED_REASON,
     RAN_PAST_TIME_LIMIT_REASON,
+    REQUESTER_LEFT_REASON,
     STEP_FAILED_REASON,
     ended_at_limit_text,
     limit_reason_text,
@@ -68,6 +72,9 @@ _TOOLS = frozenset({"get_case", "list_investments"})
 _LIMITS = JobLimits.current()
 _JOB = JobRef(job_id=uuid4(), tenant_id=uuid4(), requested_by=uuid4())
 _THREAD = uuid4()
+_STANDS = Standing(case_open=True, requester_active=True)
+_CASE_CLOSED = Standing(case_open=False, requester_active=True)
+_REQUESTER_LEFT = Standing(case_open=True, requester_active=False)
 
 _STEPS = [
     {"title": "Gather the figures", "instruction": "Read NAV and commitments of fund X."},
@@ -179,6 +186,9 @@ class _Store:
     over_at: str | None = None
     refuse_landing: bool = False
     file_error: bool = False
+    refuses_from: dict[str, int] = field(default_factory=dict)
+    standings: list[Standing | Exception] = field(default_factory=list)
+    standings_read: int = 0
     steps: dict[UUID, _Step] = field(default_factory=dict)
     calls: list[str] = field(default_factory=list)
     plan: dict[str, Any] | None = None
@@ -195,6 +205,18 @@ class _Store:
         self.calls.append(name)
         if self.over_at == name:
             raise JobOver
+        if self.calls.count(name) >= self.refuses_from.get(name, len(self.calls) + 1):
+            raise ConnectionError("the database is away")
+
+    async def standing(self) -> Standing:
+        """Answer from the script; when it is used up, the job stands."""
+        self.standings_read += 1
+        if self.over_at == "standing":
+            raise JobOver
+        answer = self.standings.pop(0) if self.standings else _STANDS
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
     async def facts(self) -> JobFacts:
         return JobFacts(
@@ -814,6 +836,7 @@ def _assert_past_grace(store: _Store, result: Any) -> None:
     assert store.failed == RAN_PAST_TIME_LIMIT_REASON
     assert store.landed is None
     assert store.calls[-2:] == ["record_usage", "fail"]
+    assert all(step.ended is not None for step in store.ordered())
 
 
 async def test_a_job_within_its_limits_lands_without_a_reason() -> None:
@@ -1031,12 +1054,19 @@ async def test_a_run_cancelled_from_outside_writes_nothing_more() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _assert_failed(store: _Store, result: Any) -> None:
+def _assert_failed(store: _Store, result: Any, reason: str = STEP_FAILED_REASON) -> None:
     assert result.outcome == "failed"
     assert result.items == 0
-    assert store.failed == STEP_FAILED_REASON
+    assert store.failed == reason
     assert store.landed is None
     assert store.calls[-2:] == ["record_usage", "fail"]
+    assert all(step.ended is not None for step in store.ordered())
+
+
+def _last(store: _Store) -> tuple[Any, ...]:
+    """How the last step on record ended, and what its calls left on its row."""
+    step = store.ordered()[-1]
+    return step.outcome, step.model, step.usage, step.tool_calls
 
 
 async def test_an_answer_without_a_usable_plan_fails_the_job() -> None:
@@ -1045,6 +1075,7 @@ async def test_an_answer_without_a_usable_plan_fails_the_job() -> None:
     _assert_failed(store, await _run(store, core, press))
     assert store.plan is None
     assert store.kinds() == ["plan"]
+    assert _last(store) == ("failed", "model/plan", _usage(100, 10).to_record(), None)
     assert press.queries == []
     assert core.streams == []
     assert store.usage == (_usage(100, 10).to_record(), False)
@@ -1060,15 +1091,24 @@ async def test_a_press_query_that_raises_fails_the_job() -> None:
     store, core = _Store(), _Core()
     _assert_failed(store, await _run(store, core, _Press(error=True)))
     assert store.kinds() == ["plan", "press"]
+    assert _last(store) == ("failed", None, None, None)
     assert core.streams == []
 
 
 async def test_a_turn_that_raises_fails_the_job_and_its_usage_is_counted() -> None:
+    """The step's own row carries what the turn used until then, as the job does (§5.3)."""
     store = _Store()
-    core = _Core(turns=[[_event("call_usage", usage=_usage(200, 20), model="m")]], turn_error=True)
+    events = [
+        _event("tool_called", name="get_case", arguments='{"case_number": 31}', tool_call_id="t"),
+        _event("call_usage", usage=_usage(200, 20, estimated=True), model="m"),
+    ]
+    core = _Core(turns=[events], turn_error=True)
     _assert_failed(store, await _run(store, core))
     assert store.kinds() == ["plan", "press", "work"]
-    assert store.usage == (add_usage([_usage(100, 10), _usage(200, 20)]).to_record(), False)
+    calls = [{"name": "get_case", "arguments": {"case_number": 31}}]
+    assert _last(store) == ("failed", "m", _usage(200, 20).to_record(), calls)
+    assert store.ordered()[-1].usage_estimated is True
+    assert store.usage == (add_usage([_usage(100, 10), _usage(200, 20)]).to_record(), True)
 
 
 async def test_a_turn_that_ends_with_an_error_event_fails_the_job() -> None:
@@ -1076,13 +1116,36 @@ async def test_a_turn_that_ends_with_an_error_event_fails_the_job() -> None:
     core = _Core(turns=[[_event("error", message="API error 500")]])
     _assert_failed(store, await _run(store, core))
     assert len(core.one_shots) == 1
+    assert _last(store) == ("failed", None, None, [])
 
 
 async def test_a_compose_answer_without_the_package_fails_the_job() -> None:
-    package = SimpleNamespace(tool_calls=[], raw_text="Here it is.", model="m", usage=None)
+    usage = _usage(300, 30)
+    package = SimpleNamespace(tool_calls=[], raw_text="Here it is.", model="m", usage=usage)
     store = _Store()
     _assert_failed(store, await _run(store, _Core(package=package)))
     assert store.kinds()[-1] == "compose"
+    assert _last(store) == ("failed", "m", usage.to_record(), None)
+
+
+@pytest.mark.parametrize("write", ["complete_step", "record_usage"])
+async def test_a_failing_job_ends_with_its_reason_when_the_rest_of_its_record_is_not_taken(
+    write: str,
+) -> None:
+    """The plan's own writes are taken; from the failure on the database refuses one of them."""
+    store = _Store(refuses_from={write: 2})
+    result = await _run(store, _Core(), _Press(error=True))
+    assert result.outcome == "failed"
+    assert store.failed == STEP_FAILED_REASON
+    assert store.calls[-3:] == ["complete_step", "record_usage", "fail"]
+
+
+async def test_a_failure_the_database_does_not_take_leaves_the_run() -> None:
+    """The job is still on record as running; the runner that drove the run ends it."""
+    store = _Store(refuses_from={"fail": 1})
+    with pytest.raises(ConnectionError):
+        await _run(store, _Core(), _Press(error=True))
+    assert store.failed is None
 
 
 async def test_an_empty_package_lands_with_no_item() -> None:
@@ -1097,6 +1160,7 @@ async def test_a_case_that_no_longer_takes_the_package_fails_the_job() -> None:
     store = _Store(refuse_landing=True)
     _assert_failed(store, await _run(store, _Core()))
     assert store.calls.count("land") == 1
+    assert store.standings_read == _CHECKS + 1
 
 
 async def test_limits_that_cannot_be_read_fail_the_job_before_any_stage() -> None:
@@ -1104,6 +1168,86 @@ async def test_limits_that_cannot_be_read_fail_the_job_before_any_stage() -> Non
     _assert_failed(store, await _run(store, core))
     assert store.steps == {}
     assert core.one_shots == []
+
+
+# ---------------------------------------------------------------------------
+# A closed case, a requester who left (ADR-0152 §8.3)
+# ---------------------------------------------------------------------------
+
+_CHECKS = len(_QUERIES) + len(_STEPS) + 1
+"""A job is checked before each planned step and before compose."""
+_LOST = [
+    pytest.param(_CASE_CLOSED, CASE_CLOSED_REASON, id="case"),
+    pytest.param(_REQUESTER_LEFT, REQUESTER_LEFT_REASON, id="requester"),
+]
+
+
+def test_a_job_that_stands_goes_on_and_a_closed_case_is_named_first() -> None:
+    assert end_reason(_STANDS) is None
+    assert end_reason(_CASE_CLOSED) == CASE_CLOSED_REASON
+    assert end_reason(_REQUESTER_LEFT) == REQUESTER_LEFT_REASON
+    assert end_reason(Standing(case_open=False, requester_active=False)) == CASE_CLOSED_REASON
+
+
+@pytest.mark.parametrize(("lost", "reason"), _LOST)
+@pytest.mark.parametrize("passed", range(_CHECKS))
+async def test_a_job_that_lost_its_case_or_its_requester_fails_before_the_next_step(
+    passed: int, lost: Standing, reason: str
+) -> None:
+    """The check that finds it is the last thing the run asks: no step opens after it."""
+    store, core, press = _Store(standings=[_STANDS] * passed + [lost]), _Core(), _Press()
+    _assert_failed(store, await _run(store, core, press), reason)
+    assert store.kinds() == ["plan", "press", "work", "work"][: passed + 1]
+    assert all(step.outcome == "ended" for step in store.ordered())
+    assert len(press.queries) == min(passed, 1)
+    assert len(core.streams) == max(passed - 1, 0)
+    assert len(core.one_shots) == 1
+    assert store.standings_read == passed + 1
+
+
+async def test_a_job_that_stands_is_checked_before_each_planned_step_and_before_compose() -> None:
+    store = _Store()
+    assert (await _run(store, _Core())).outcome == "landed"
+    assert store.standings_read == _CHECKS
+
+
+async def test_a_job_at_a_limit_is_checked_before_it_composes() -> None:
+    """The steps that remain are skipped without a question; compose asks."""
+    hands = _Hands()
+    store = _Store(standings=[_STANDS, _STANDS, _STANDS, _CASE_CLOSED])
+    core = _three(hands, [_TIME, 0, 0])
+    _assert_failed(store, await _run(store, core, clock=hands), CASE_CLOSED_REASON)
+    assert store.kinds() == ["plan", "press", "work"]
+    assert len(core.one_shots) == 1
+
+
+@pytest.mark.parametrize(("lost", "reason"), _LOST)
+async def test_a_refused_landing_fails_with_the_cause_the_store_names(
+    lost: Standing, reason: str
+) -> None:
+    store = _Store(refuse_landing=True, standings=[_STANDS] * _CHECKS + [lost])
+    _assert_failed(store, await _run(store, _Core()), reason)
+    assert store.calls.count("land") == 1
+
+
+async def test_a_refused_landing_whose_cause_cannot_be_read_is_a_failed_step() -> None:
+    away = ConnectionError("the database is away")
+    store = _Store(refuse_landing=True, standings=[*[_STANDS] * _CHECKS, away])
+    _assert_failed(store, await _run(store, _Core()))
+
+
+async def test_a_standing_that_cannot_be_read_is_a_failed_step() -> None:
+    store = _Store(standings=[ConnectionError("the database is away")])
+    _assert_failed(store, await _run(store, _Core()))
+    assert store.kinds() == ["plan"]
+
+
+async def test_a_job_that_ended_elsewhere_is_found_by_the_check_before_a_step() -> None:
+    store = _Store(over_at="standing")
+    result = await _run(store, _Core())
+    assert result.outcome == "over"
+    assert store.kinds() == ["plan"]
+    assert store.failed is None
 
 
 @pytest.mark.parametrize(

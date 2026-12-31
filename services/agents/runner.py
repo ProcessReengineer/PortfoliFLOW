@@ -34,13 +34,18 @@ record as queued — the way of the start-up walk (ADR-0152 §8.5).
 What the queue does when the record disagrees with it:
 
 * A job that is no longer queued when its place comes, or when its reason
-  is to be written, was ended elsewhere. It is dropped from the queue and
-  the place goes to the next in line.
+  is to be written, was ended elsewhere — or ended as failed right there,
+  because its case was closed or its requester left (ADR-0152 §8.3). It is
+  dropped from the queue and the place goes to the next in line.
 * A write the database does not take ends the pass. The job stays where it
   was, queued and at its place; the next event of the queue runs the pass
-  again. There is no timer.
+  again, and so does a timer after :data:`QUEUE_RETRY_SECONDS`.
 * Whatever leaves a run is logged by its kind and the job, and the place is
-  freed. The job's record is left as it is.
+  freed. So it is with a run that is cancelled while the runner is open. The
+  job is still on record as running then, and the counts of the database go
+  on counting it: the next pass ends it as failed before it starts anything,
+  and a pass that cannot leaves it to the next one and to the timer. If the
+  program ends first, the next start-up's walk ends the job (§8.5).
 
 The runner never reads the tenant's switch: the switch governs starts, and
 an accepted job runs to its end.
@@ -61,15 +66,20 @@ import logging
 from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from datetime import datetime
 from functools import partial
-from typing import Any, Protocol, TypeVar
+from typing import Any, Final, Protocol, TypeVar
 from uuid import UUID
 
 from services.agents.admission import AdmissionLimits, JobRef, WaitReason, plan_queue
 from services.agents.start import StartFiled, StartRefused
+from services.agents.wording import STEP_FAILED_REASON
 
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
+
+QUEUE_RETRY_SECONDS: Final = 30
+"""Seconds after which the queue is read again when the database did not take
+one of its writes and no other event has read it since."""
 
 RunJob = Callable[[JobRef], Awaitable[object]]
 """Works one job, recorded as running, to its end. What it returns is not read."""
@@ -93,7 +103,18 @@ class QueueStore(Protocol):
         ...
 
     async def begin(self, job: JobRef, *, now: datetime) -> bool:
-        """Record a queued job as running; ``False`` if it is no longer queued."""
+        """Record a queued job as running; ``False`` if it is no longer queued.
+
+        A job that can no longer start — its case was closed, its requester
+        left — is ended as failed instead, and is no longer queued.
+        """
+        ...
+
+    async def fail(self, job: JobRef, *, reason: str, now: datetime) -> None:
+        """End a job as failed that its run left on record as running.
+
+        A job that has ended meanwhile is left as it is.
+        """
         ...
 
     async def set_reasons(
@@ -134,6 +155,8 @@ class Runner:
         self._running: dict[UUID, JobRef] = {}
         self._tasks: dict[UUID, asyncio.Task[None]] = {}
         self._own: set[asyncio.Task[Any]] = set()
+        self._unended: dict[UUID, JobRef] = {}
+        self._retry: asyncio.TimerHandle | None = None
         self._pass_lock = asyncio.Lock()
         self._closed = False
 
@@ -230,7 +253,10 @@ class Runner:
         await self._settle()
 
     async def idle(self) -> None:
-        """Return when no job runs and no pass or start is under way."""
+        """Return when no job runs and no pass or start is under way.
+
+        A pass the timer will run later is not under way.
+        """
         while self._tasks or self._own:
             await asyncio.wait([*self._tasks.values(), *self._own])
 
@@ -245,6 +271,7 @@ class Runner:
         self._closed = True
         while self._own:
             await asyncio.wait(list(self._own))
+        self._forget_retry()
         tasks = list(self._tasks.values())
         for task in tasks:
             task.cancel()
@@ -254,19 +281,64 @@ class Runner:
         self._stored.clear()
         self._running.clear()
         self._tasks.clear()
+        self._unended.clear()
 
     async def _settle(self) -> None:
         """Read the queue once more; passes run one after the other."""
         async with self._pass_lock:
             if self._closed:
                 return
+            self._forget_retry()
+            taken = await self._end_unended()
             try:
                 await self._pass()
             except Exception as exc:  # noqa: BLE001 — a failed pass ends itself, never the caller
+                taken = False
                 logger.error(
-                    "agents' queue: a pass ended on %s; the next event of the queue runs it again.",
+                    "agents' queue: a pass ended on %s; the next event of the queue runs it "
+                    "again, or the timer in %d seconds.",
+                    type(exc).__name__,
+                    QUEUE_RETRY_SECONDS,
+                )
+            if not taken and not self._closed:
+                self._retry = asyncio.get_running_loop().call_later(
+                    QUEUE_RETRY_SECONDS, self._read_again
+                )
+
+    def _read_again(self) -> None:
+        """Read the queue because a write was not taken; the timer's callback."""
+        self._retry = None
+        self._spawn(self._settle())
+
+    def _forget_retry(self) -> None:
+        """Take the timer back: a pass runs now, or the runner is closed."""
+        if self._retry is not None:
+            self._retry.cancel()
+            self._retry = None
+
+    async def _end_unended(self) -> bool:
+        """End the jobs as failed that their runs left on record as running.
+
+        Each write stands for itself: one the database does not take keeps
+        neither the other jobs nor the pass.
+
+        Returns:
+            Whether every write was taken.
+        """
+        for job in list(self._unended.values()):
+            if self._closed:
+                break
+            try:
+                await self._store.fail(job, reason=STEP_FAILED_REASON, now=self._clock())
+            except Exception as exc:  # noqa: BLE001 — the job is kept for the next pass
+                logger.error(
+                    "agent job %s: its end could not be recorded (%s); it is tried again.",
+                    job.job_id,
                     type(exc).__name__,
                 )
+            else:
+                del self._unended[job.job_id]
+        return not self._unended
 
     async def _pass(self) -> None:
         """Start what may run, in arrival order, and keep the others' reasons true."""
@@ -291,8 +363,9 @@ class Runner:
         place back and leaves the job where it was in the queue.
 
         Returns:
-            ``False`` when the job was no longer queued: it is dropped. A
-            runner that was closed during the write drives nothing.
+            ``False`` when the job was no longer queued, or could not start
+            and was ended: it is dropped. A runner that was closed during
+            the write drives nothing.
         """
         place = self._queue.index(job)
         del self._queue[place]
@@ -323,10 +396,14 @@ class Runner:
         return True
 
     async def _drive(self, job: JobRef) -> None:
-        """Run one job to its end; whatever it raises is logged by its kind."""
+        """Run one job to its end; whatever it raises is logged by its kind.
+
+        A run that raises has not ended its job; the next pass does.
+        """
         try:
             await self._run(job)
         except Exception as exc:  # noqa: BLE001 — a run never dies silently
+            self._unended[job.job_id] = job
             logger.error(
                 "agent job %s: its run ended on %s; its place is freed.",
                 job.job_id,
@@ -343,6 +420,7 @@ class Runner:
         self._tasks.pop(job.job_id, None)
         if task.cancelled():
             logger.info("agent job %s: its run was cancelled.", job.job_id)
+            self._unended[job.job_id] = job
         if not self._closed:
             self._spawn(self._settle())
 
@@ -381,6 +459,7 @@ class Runner:
 
 
 __all__ = [
+    "QUEUE_RETRY_SECONDS",
     "QueueStore",
     "RunJob",
     "Runner",

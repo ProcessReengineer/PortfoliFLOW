@@ -26,7 +26,10 @@ closed without items and the ``job_ended`` line (ADR-0152 §8.3, §8.4). In
 both the job's row is written first, so whatever ends a job decides under
 the row's lock whether the job is still its to end; a failure that meets a
 landed job is refused and closes nothing. On a closed case a failing job
-writes its own row and nothing else.
+writes its own row and nothing else. What a job stands on besides its record
+— its case and its requester — is read by one function for the run and for
+the queue; what follows from it is :func:`services.agents.job.end_reason`'s
+to say.
 
 :class:`FeedPress` is the :class:`services.agents.job.Press` of one job: it
 resolves the tenant's research model for the call and runs the query
@@ -35,13 +38,20 @@ through the web research service off the event loop, as written.
 :class:`DbQueueStore` is the :class:`services.agents.runner.QueueStore`: it
 files a start in a transaction of its own, records a queued job as running
 and writes waiting reasons, each inside the job's tenant's context. A job
-that is no longer queued is an answer, not an error. :func:`db_runner`
-builds the runner of the web process over these adapters.
+that is no longer queued is an answer, not an error. A queued job whose case
+was closed or whose requester left ends as failed when its place comes, and
+a job its run left recorded as running ends as failed as well, both with
+the same three writes (ADR-0152 §8.3). :func:`db_runner` builds the runner
+of the web process over these adapters.
+
+A log line written here names a job and one of the fixed reasons, never the
+ask.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Awaitable, Iterable, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -79,6 +89,8 @@ from services.agents.job import (
     JobOver,
     JobRun,
     LandingRefused,
+    Standing,
+    end_reason,
     run_job,
 )
 from services.agents.press import PRESS_ARTICLES_PER_QUERY, PressFound, PressItem
@@ -96,6 +108,8 @@ from services.web_research.allowlist import AllowlistConfig, is_allowed, load_al
 from services.web_research.llm import resolve_research_llm
 from services.web_research.models import WebResearchResult
 from services.web_research.service import WebResearchService
+
+logger = logging.getLogger(__name__)
 
 START_LOCK_DOMAIN: Final = "agent_start"
 """The advisory-lock domain of a tenant's starts, apart from every tick's."""
@@ -219,6 +233,20 @@ async def _names(db: AsyncSession, ids: Iterable[UUID]) -> dict[UUID, str]:
     return names
 
 
+async def _standing(db: AsyncSession, job: AgentJobDTO) -> Standing:
+    """Read what a job stands on besides its own record (ADR-0152 §8.3).
+
+    A case that is gone counts as closed, and a requester the tenant does
+    not have as one who left.
+    """
+    case = await CaseRepository(db).get(job.case_id)
+    requester = await UserRepository(db).get_by_id(job.requested_by)
+    return Standing(
+        case_open=case is not None and case.state in _MUTABLE_STATES,
+        requester_active=requester is not None and requester.is_active,
+    )
+
+
 async def _end_without_package(
     db: AsyncSession, job: AgentJobDTO, *, reason: str, now: datetime
 ) -> None:
@@ -321,6 +349,15 @@ class DbJobStore:
             limits=row.limits,
             started_at=row.started_at,
         )
+
+    async def standing(self) -> Standing:
+        """Return whether the job's case still takes writes and its requester is active.
+
+        Raises:
+            JobOver: If the job has ended.
+        """
+        async with self._session() as db:
+            return await _standing(db, await self._row(db))
 
     async def case_file(self, *, now: datetime) -> CaseFile:
         """Return the working file as text, read now, and the live threads."""
@@ -599,13 +636,45 @@ class DbQueueStore:
             )
 
     async def begin(self, job: JobRef, *, now: datetime) -> bool:
-        """Record a queued job as running; ``False`` if it is no longer queued."""
+        """Record a queued job as running; ``False`` if it is no longer queued.
+
+        A queued job whose case was closed or whose requester left does not
+        start: it ends as failed with that reason, its package and its case
+        as after any failure (ADR-0152 §8.3, §8.4), and is no longer queued.
+        """
         try:
             async with tenant_context(self._engine, job.tenant_id, user_id=job.requested_by) as db:
-                await AgentJobRepository(db).start(job.job_id, now=now)
+                jobs = AgentJobRepository(db)
+                row = await jobs.get(job.job_id)
+                reason = None
+                if row is not None and row.state == "queued":
+                    reason = end_reason(await _standing(db, row))
+                if reason is None:
+                    await jobs.start(job.job_id, now=now)
+                else:
+                    ended = await jobs.fail(job.job_id, reason=reason, now=now)
+                    await _end_without_package(db, ended, reason="failed", now=now)
         except _NO_LONGER_QUEUED:
             return False
+        if reason is not None:
+            logger.info("agent job %s: it failed before it started (%s).", job.job_id, reason)
+            return False
         return True
+
+    async def fail(self, job: JobRef, *, reason: str, now: datetime) -> None:
+        """End a job as failed that its run left recorded as running.
+
+        The same three writes in the same order as
+        :meth:`DbJobStore.fail`. A job that has ended meanwhile — its run
+        raised after its last write — or that the tenant does not have is
+        left as it is.
+        """
+        try:
+            async with tenant_context(self._engine, job.tenant_id, user_id=job.requested_by) as db:
+                ended = await AgentJobRepository(db).fail(job.job_id, reason=reason, now=now)
+                await _end_without_package(db, ended, reason="failed", now=now)
+        except (AgentJobEnded, AgentJobNotFound):
+            logger.info("agent job %s: it had ended; its record is left as it is.", job.job_id)
 
     async def set_reasons(
         self, tenant_id: UUID, reasons: Sequence[tuple[UUID, WaitReason]]

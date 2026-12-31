@@ -1535,10 +1535,18 @@ class CaseProposalRepository(_WorkingFileRepository):
         "status": "pending"}``; the rest of the item shape is P-CS-5b's
         contract and is stored opaquely.
 
+        A package is landed or closed without items, never both: one that
+        :meth:`close_without_items` has closed takes nothing more. The write
+        names the state it expects, so a package another transaction landed
+        or closed since it was read here is left as that transaction wrote
+        it, and the landing is refused.
+
         Raises:
-            CaseWorkingFileInvalid: On a malformed item list, an already
-                landed proposal, or an unknown ``proposal_id``.
-            CaseClosedError: If the case is closed.
+            CaseWorkingFileInvalid: On a malformed item list, a proposal
+                that has landed or was closed without items, or an unknown
+                ``proposal_id``.
+            CaseClosedError: If the case is closed. It is named before a
+                package its close has closed.
         """
         if not isinstance(items, list):
             raise _invalid("Proposal items must be a list.", "items")
@@ -1557,14 +1565,26 @@ class CaseProposalRepository(_WorkingFileRepository):
         if current.landed_at is not None:
             raise _invalid(f"Proposal {proposal_id} has already landed.", "landed_at")
         await self._mutable_case(current.case_id)
-        row = await self._update(
-            CaseProposal,
-            _PROPOSAL_COLUMNS,
-            proposal_id,
-            {"items": items, "landed_at": now, "resolved_at": None if items else now},
-        )
+        landed = None
+        if current.resolved_at is None:
+            landed = (
+                await self._session.execute(
+                    update(CaseProposal)
+                    .where(
+                        CaseProposal.id == proposal_id,
+                        CaseProposal.landed_at.is_(None),
+                        CaseProposal.resolved_at.is_(None),
+                    )
+                    .values(items=items, landed_at=now, resolved_at=None if items else now)
+                    .returning(*_PROPOSAL_COLUMNS)
+                )
+            ).one_or_none()
+        if landed is None:
+            # Read again: the transaction that was first may have closed the case.
+            await self._mutable_case(current.case_id)
+            raise _invalid(f"Proposal {proposal_id} was closed and takes no items.", "resolved_at")
         await self._touch(current.case_id, now)
-        return CaseProposalDTO(**row._mapping)
+        return CaseProposalDTO(**landed._mapping)
 
     async def close_without_items(self, proposal_id: UUID, *, now: datetime) -> CaseProposalDTO:
         """Close a requested package that will hold no item (ADR-0152 §8.3).

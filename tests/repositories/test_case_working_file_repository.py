@@ -28,7 +28,8 @@ Coverage
 * CW-07: investment links — idempotent link, unlink, the open-or-waiting
   case-id read.
 * CW-08: proposals — request, land, item-by-item resolution; a requested
-  package is closed without items, once, and a landed one is not.
+  package is closed without items, once, and a landed one is not; a closed
+  one does not land, and a closed case is named before it.
 * CW-09: the shared guards — every writer refuses a closed case and bumps
   ``updated_at`` on an open one; a waiting case is writable.
 * CW-10: cross-tenant invisibility (RLS smoke).
@@ -637,6 +638,17 @@ async def test_cw08_a_requested_package_is_closed_without_items(
         assert again.resolved_at == _T2
     assert await _updated_at(app_engine, tenant_id, case.id) == _T2
 
+    # A package that was closed takes no items.
+    async with tenant_context(app_engine, tenant_id) as session:
+        repo = CaseProposalRepository(session)
+        with pytest.raises(CaseWorkingFileInvalid) as excinfo:
+            await repo.land(
+                requested.id, items=[{"kind": "thread", "status": "pending"}], now=_T_WRITE
+            )
+        assert excinfo.value.field == "resolved_at"
+        assert await repo.get(requested.id) == again
+    assert await _updated_at(app_engine, tenant_id, case.id) == _T2
+
     # A landed package is resolved by its items; an unknown one is refused.
     async with tenant_context(app_engine, tenant_id) as session:
         repo = CaseProposalRepository(session)
@@ -652,6 +664,32 @@ async def test_cw08_a_requested_package_is_closed_without_items(
             )
         still = await repo.get(landed.id)
         assert still is not None and still.resolved_at is None
+
+
+async def test_cw08_a_closed_case_is_named_before_the_package_its_close_closed(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    """The close resolves a requested package; a call that lands after it learns of the case."""
+    tenant_id = await seed_tenant("CW-08c")
+    user_id = await _seed_user(app_engine, tenant_id, "pm@cw08c.example")
+    case = await _open_case(app_engine, tenant_id, user_id)
+    async with tenant_context(app_engine, tenant_id) as session:
+        repo = CaseProposalRepository(session)
+        requested = await repo.request(
+            case.id, requested_by=user_id, request_text="summarise into the file", now=_T1
+        )
+        closed = await repo.close_without_items(requested.id, now=_T2)
+        await CaseRepository(session).close(
+            case.id, closed_by=user_id, closing_note="done", now=_T2
+        )
+
+    async with tenant_context(app_engine, tenant_id) as session:
+        repo = CaseProposalRepository(session)
+        with pytest.raises(CaseClosedError):
+            await repo.land(
+                requested.id, items=[{"kind": "thread", "status": "pending"}], now=_T_WRITE
+            )
+        assert await repo.get(requested.id) == closed
 
 
 # ---------------------------------------------------------------------------

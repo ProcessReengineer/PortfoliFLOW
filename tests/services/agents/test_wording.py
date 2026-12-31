@@ -14,8 +14,10 @@ import pytest
 from services.agents import limits as shipped
 from services.agents.admission import WAIT_REASONS, AdmissionLimits
 from services.agents.wording import (
+    CASE_CLOSED_REASON,
     LIMIT_REASONS,
     RAN_PAST_TIME_LIMIT_REASON,
+    REQUESTER_LEFT_REASON,
     count_word,
     ended_at_limit_text,
     limit_reason_text,
@@ -116,3 +118,9 @@ def test_a_job_that_ended_before_its_first_work_step_says_step_nought() -> None:
 def test_the_reason_of_a_job_past_its_grace_period_completes_a_sentence() -> None:
     """ADR-0152 §5.2: no capital, no full stop, as the other reasons."""
     assert RAN_PAST_TIME_LIMIT_REASON == "it ran past its time limit"
+
+
+def test_the_reasons_of_a_job_that_lost_its_case_or_its_requester_complete_a_sentence() -> None:
+    """ADR-0152 §8.3, in the approved mockup's words."""
+    assert CASE_CLOSED_REASON == "its case was closed"
+    assert REQUESTER_LEFT_REASON == "its requester is no longer a member of this tenant"

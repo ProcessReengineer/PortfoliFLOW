@@ -36,14 +36,24 @@ database, a feed or a model.
 * **A job past its grace period fails** (§5.2). The check before a planned
   step and before compose says so, and a watch over the whole run ends a
   stage that does not return.
+* **A job whose case was closed, or whose requester is no longer an active
+  member of the tenant, fails** (§8.3). Both are asked before each planned
+  step and before compose, and once more when the case refuses the landing;
+  :func:`end_reason` is the rule. A requester who leaves after the last
+  check changes nothing: the package lands.
 
-What this module does not do yet: it reads no stop, and it does not look at
-its case or its requester before a step. A stage that fails ends the job as
-failed with one fixed reason; a job past its grace period, with its own —
-also when the stage answered the watch's cancellation with an error of its
-own. Ending a job as failed is one write of the store: the job's row, its
-requested package closed without items and the ``job_ended`` line (§8.3,
-§8.4).
+What this module does not do yet: it reads no stop.
+
+A stage that fails ends the job as failed with one fixed reason; a job past
+its grace period, one whose case was closed and one whose requester left,
+each with its own — the grace period's also when the stage answered the
+watch's cancellation with an error of its own. The step that was under way
+is completed as failed with the model and the usage of the calls it had
+made, then the job's sum is recorded; neither write keeps the job from its
+end when the database does not take it. Ending a job as failed is one write
+of the store: the job's row, its requested package closed without items and
+the ``job_ended`` line (§8.3, §8.4). When that write is not taken, it leaves
+the run, and the runner ends the job (:mod:`services.agents.runner`).
 
 A job's ask, plan, queries and notes name holdings. No log line written
 here carries one: a line names the job, the stage and a kind of error.
@@ -54,7 +64,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Final, Literal, Protocol, TypeVar
@@ -76,7 +86,9 @@ from services.agents.plan import (
 )
 from services.agents.press import PressFound, press_note
 from services.agents.wording import (
+    CASE_CLOSED_REASON,
     RAN_PAST_TIME_LIMIT_REASON,
+    REQUESTER_LEFT_REASON,
     STEP_FAILED_REASON,
     LimitReason,
     ended_at_limit_text,
@@ -158,6 +170,41 @@ class JobFacts:
 
 
 @dataclass(frozen=True)
+class Standing:
+    """What a job stands on besides its own record (ADR-0152 §8.3).
+
+    Attributes:
+        case_open: The job's case is there and takes writes: it is open or
+            waiting.
+        requester_active: The person who started the job is an active member
+            of the tenant.
+    """
+
+    case_open: bool
+    requester_active: bool
+
+
+def end_reason(standing: Standing) -> str | None:
+    """Return why a job must end that lost its case or its requester.
+
+    The one rule for a running job and for a queued one whose place comes.
+    A closed case is named before a requester who left.
+
+    Args:
+        standing: The case and the requester as they are now.
+
+    Returns:
+        The reason the job's record is given, or ``None`` when the job may
+        go on.
+    """
+    if not standing.case_open:
+        return CASE_CLOSED_REASON
+    if not standing.requester_active:
+        return REQUESTER_LEFT_REASON
+    return None
+
+
+@dataclass(frozen=True)
 class CaseFile:
     """The job's case as a call reads it.
 
@@ -195,6 +242,10 @@ class JobStore(Protocol):
 
     async def facts(self) -> JobFacts:
         """Return the job's ask, case and limits."""
+        ...
+
+    async def standing(self) -> Standing:
+        """Return whether the job's case still takes writes and its requester is active."""
         ...
 
     async def case_file(self, *, now: datetime) -> CaseFile:
@@ -394,6 +445,16 @@ class _Turn:
             self.failed = True
 
 
+@dataclass
+class _OpenStep:
+    """The step on record that has not ended, and what its calls have left so far."""
+
+    step_id: UUID
+    usage: CallUsage | None = None
+    model: str | None = None
+    tool_calls: list[dict[str, Any]] | None = None
+
+
 class _Run:
     """One run of one job: the stages in their order, the notes and the sums."""
 
@@ -417,6 +478,7 @@ class _Run:
         self._stage: str = _PLAN
         self._limit: LimitReason | None = None
         self._worked = 0
+        self._step: _OpenStep | None = None
 
     async def _guarded(self, stage: str, work: Awaitable[T]) -> T:
         """Await a stage; whatever it raises becomes the stage's failure."""
@@ -428,9 +490,47 @@ class _Run:
         except Exception as exc:  # noqa: BLE001 — a stage's failure ends the job, never the runner
             raise _StageFailed(stage, type(exc).__name__) from exc
 
+    async def _open(
+        self, kind: str, *, title: str | None = None, instruction: str | None = None
+    ) -> _OpenStep:
+        """Write the row of a step that starts now and hold it until it has ended."""
+        step_id = await self._store.open_step(
+            kind=kind, now=self._clock(), title=title, instruction=instruction
+        )
+        self._step = _OpenStep(step_id)
+        return self._step
+
+    async def _complete(self, step: _OpenStep, *, outcome: str, note: str | None = None) -> None:
+        """Complete the row of a step that ends now, with what its calls have left."""
+        await self._store.complete_step(
+            step.step_id,
+            outcome=outcome,
+            now=self._clock(),
+            note=note,
+            tool_calls=step.tool_calls,
+            model=step.model,
+            usage=None if step.usage is None else step.usage.to_record(),
+            usage_estimated=step.usage is not None and step.usage.estimated,
+        )
+        self._step = None
+
     async def _record_usage(self) -> None:
         total = add_usage(self._usages)
         await self._store.record_usage(usage=total.to_record(), estimated=total.estimated)
+
+    async def _try_to_record(self, what: str, write: Awaitable[None]) -> None:
+        """Await a write that must not keep a failing job from its end."""
+        try:
+            await write
+        except JobOver:
+            raise
+        except Exception as exc:  # noqa: BLE001 — the job's end is still to be written
+            logger.warning(
+                "agent job %s: %s could not be recorded (%s).",
+                self._job.job_id,
+                what,
+                type(exc).__name__,
+            )
 
     def _elapsed(self, facts: JobFacts) -> float:
         """Return the seconds since the job was recorded as running."""
@@ -451,8 +551,29 @@ class _Run:
             raise self._past_grace()
         return elapsed
 
-    def _may_go_on(self, facts: JobFacts, limits: JobLimits) -> bool:
-        """Check the limits before a planned step (ADR-0152 §5.2).
+    async def _in_standing(self) -> None:
+        """Ask for the case and the requester; a job that lost either fails (ADR-0152 §8.3)."""
+        reason = end_reason(await self._store.standing())
+        if reason is not None:
+            raise _StageFailed(self._stage, reason, reason=reason)
+
+    async def _refusal_reason(self) -> str:
+        """Return why the case refused the landing, asked of the store once more."""
+        try:
+            standing = await self._store.standing()
+        except JobOver:
+            raise
+        except Exception as exc:  # noqa: BLE001 — the job fails either way
+            logger.warning(
+                "agent job %s: why its landing was refused could not be read (%s).",
+                self._job.job_id,
+                type(exc).__name__,
+            )
+            return STEP_FAILED_REASON
+        return end_reason(standing) or STEP_FAILED_REASON
+
+    async def _may_go_on(self, facts: JobFacts, limits: JobLimits) -> bool:
+        """Check the job before a planned step: its standing, then its limits (ADR-0152 §5.2, §8.3).
 
         Returns:
             ``False`` when a limit is used up — the time is asked before the
@@ -461,6 +582,7 @@ class _Run:
         if self._limit is not None:
             return False
         elapsed = self._within_grace(facts, limits)
+        await self._in_standing()
         if elapsed >= limits.time_limit_seconds:
             self._limit = "time"
         elif add_usage(self._usages).total_tokens >= limits.token_budget:
@@ -503,7 +625,11 @@ class _Run:
                 failed.stage,
                 _PAST_GRACE if past_grace else failed.kind,
             )
-            await self._record_usage()
+            if self._step is not None:
+                await self._try_to_record(
+                    "the failed step", self._complete(self._step, outcome="failed")
+                )
+            await self._try_to_record("its usage", self._record_usage())
             await self._store.fail(
                 reason=RAN_PAST_TIME_LIMIT_REASON if past_grace else failed.reason,
                 now=self._clock(),
@@ -522,11 +648,15 @@ class _Run:
         try:
             await self._store.land(items=items, now=self._clock(), reason=reason)
         except LandingRefused as exc:
-            raise _StageFailed(_LANDING, "the case no longer takes the package") from exc
+            raise _StageFailed(
+                _LANDING,
+                "the case no longer takes the package",
+                reason=await self._refusal_reason(),
+            ) from exc
         return items
 
     async def _plan(self, facts: JobFacts, limits: JobLimits) -> Plan:
-        step_id = await self._store.open_step(kind=_PLAN, now=self._clock())
+        step = await self._open(_PLAN)
         file = await self._store.case_file(now=self._clock())
         llm = await self._store.resolve_llm()
         result = await self._core.run_synthesis(
@@ -536,7 +666,7 @@ class _Run:
             tool_choice=_forced(PLAN_TOOL_NAME),
             llm=llm,
         )
-        usage = self._count([result.usage])
+        self._count(step, [result.usage], model=result.model or getattr(llm, "model", None))
         answered, reasons = plan_from_tool_calls(result.tool_calls)
         if reasons:
             logger.info(
@@ -548,31 +678,27 @@ class _Run:
             raise _StageFailed(_PLAN, "the answer holds no usable plan")
         plan = plan_within(answered, limits)
         await self._store.store_plan(plan.to_record())
-        await self._store.complete_step(
-            step_id,
-            outcome="ended",
-            now=self._clock(),
-            model=result.model or getattr(llm, "model", None),
-            usage=usage.to_record(),
-            usage_estimated=usage.estimated,
-        )
+        await self._complete(step, outcome="ended")
         await self._record_usage()
         return plan
 
-    def _count(self, usages: list[CallUsage | None]) -> CallUsage:
-        """Add a stage's calls to the job's and return the stage's own sum."""
+    def _count(
+        self, step: _OpenStep, usages: Sequence[CallUsage | None], *, model: str | None
+    ) -> None:
+        """Add a step's calls to the job's; the step keeps its own sum and its model."""
         counted = [usage for usage in usages if usage is not None]
         self._usages.extend(counted)
-        return add_usage(counted)
+        step.usage = add_usage(counted)
+        step.model = model
 
     async def _press_stage(self, facts: JobFacts, plan: Plan, limits: JobLimits) -> list[StepNote]:
         notes: list[StepNote] = []
         for query in plan.press_queries:
-            if not self._may_go_on(facts, limits):
+            if not await self._may_go_on(facts, limits):
                 break
-            step_id = await self._store.open_step(kind=_PRESS, now=self._clock(), title=query)
+            step = await self._open(_PRESS, title=query)
             note = clip_note(press_note(await self._press(query)))
-            await self._store.complete_step(step_id, outcome="ended", now=self._clock(), note=note)
+            await self._complete(step, outcome="ended", note=note)
             notes.append(StepNote(kind="press", title=query, note=note))
         return notes
 
@@ -586,12 +712,10 @@ class _Run:
             user_id=self._job.requested_by,
             job_id=self._job.job_id,
         )
-        for position, step in enumerate(plan.steps, start=1):
-            if not self._may_go_on(facts, limits):
+        for position, planned in enumerate(plan.steps, start=1):
+            if not await self._may_go_on(facts, limits):
                 break
-            step_id = await self._store.open_step(
-                kind=_WORK, now=self._clock(), title=step.title, instruction=step.instruction
-            )
+            step = await self._open(_WORK, title=planned.title, instruction=planned.instruction)
             llm = await self._store.resolve_llm()
             conversation = Conversation()
             conversation.add_message(
@@ -620,25 +744,18 @@ class _Run:
                 ):
                     turn.read(event)
             finally:
-                usage = self._count(list(turn.usages))
+                step.tool_calls = turn.tool_calls
+                if turn.usages or turn.finished:
+                    self._count(step, turn.usages, model=turn.model or getattr(llm, "model", None))
             if turn.failed or not turn.finished:
                 raise _StageFailed(_WORK, "the turn ended with an error")
             outcome: StepOutcome = (
                 "round_limit" if turn.iterations >= limits.tool_rounds_per_step else "ended"
             )
             note = clip_note(turn.text)
-            await self._store.complete_step(
-                step_id,
-                outcome=outcome,
-                now=self._clock(),
-                note=note,
-                tool_calls=turn.tool_calls,
-                model=turn.model or getattr(llm, "model", None),
-                usage=usage.to_record(),
-                usage_estimated=usage.estimated,
-            )
+            await self._complete(step, outcome=outcome, note=note)
             await self._record_usage()
-            notes.append(StepNote(kind="work", title=step.title, note=note))
+            notes.append(StepNote(kind="work", title=planned.title, note=note))
             self._worked = position
         return notes
 
@@ -646,12 +763,13 @@ class _Run:
         self, facts: JobFacts, plan: Plan, limits: JobLimits, notes: list[StepNote]
     ) -> list[dict[str, Any]]:
         self._within_grace(facts, limits)
+        await self._in_standing()
         ended_early = (
             None
             if self._limit is None
             else ended_at_limit_text(step=self._worked, of=len(plan.steps), reason=self._limit)
         )
-        step_id = await self._store.open_step(kind=_COMPOSE, now=self._clock())
+        step = await self._open(_COMPOSE)
         file = await self._store.case_file(now=self._clock())
         llm = await self._store.resolve_llm()
         result = await self._core.run_synthesis(
@@ -663,7 +781,7 @@ class _Run:
             tool_choice=_forced(PROPOSAL_TOOL_NAME),
             llm=llm,
         )
-        usage = self._count([result.usage])
+        self._count(step, [result.usage], model=result.model or getattr(llm, "model", None))
         calls = [call for call in result.tool_calls if call.get("name") == PROPOSAL_TOOL_NAME]
         if not calls:
             raise _StageFailed(_COMPOSE, "the answer holds no package")
@@ -674,14 +792,7 @@ class _Run:
                 self._job.job_id,
                 len(reasons),
             )
-        await self._store.complete_step(
-            step_id,
-            outcome="ended",
-            now=self._clock(),
-            model=result.model or getattr(llm, "model", None),
-            usage=usage.to_record(),
-            usage_estimated=usage.estimated,
-        )
+        await self._complete(step, outcome="ended")
         await self._record_usage()
         return items
 
@@ -708,10 +819,17 @@ async def run_job(
 
     Returns:
         How the run ended. A job that reaches its time limit or its token
-        budget lands with what it has and says so; a stage that fails, and
-        a job past its grace period, end the job as failed; a job that had
-        ended elsewhere is left as it is. Nothing a stage raises leaves
-        this function, a cancellation apart.
+        budget lands with what it has and says so; a stage that fails, a
+        grace period that has passed, a closed case and a requester who
+        left end the job as failed; a job that had ended elsewhere is left
+        as it is.
+
+    Raises:
+        Exception: What the first read of the job, the landing or the write
+            of its failure raised, a refused landing apart. The job is then
+            still recorded as running, and the caller ends it. Nothing
+            another stage raises leaves this function, a cancellation
+            apart.
     """
     try:
         return await _Run(job, store=store, core=core, press=press, tools=tools, clock=clock).run()
@@ -730,6 +848,8 @@ __all__ = [
     "JobStore",
     "LandingRefused",
     "Press",
+    "Standing",
+    "end_reason",
     "plan_within",
     "run_job",
 ]

@@ -26,9 +26,9 @@ import pytest
 
 from services.agents.admission import AdmissionLimits, JobRef, WaitReason
 from services.agents.limits import MAX_RUNNING_JOBS_PER_PERSON
-from services.agents.runner import Runner
+from services.agents.runner import QUEUE_RETRY_SECONDS, Runner
 from services.agents.start import StartFiled, StartRefused
-from services.agents.wording import ASK_MISSING_TEXT
+from services.agents.wording import ASK_MISSING_TEXT, STEP_FAILED_REASON
 
 _T0 = datetime(2026, 12, 30, 9, 0, tzinfo=UTC)
 _ASK = "Prepare the general meeting of fund X"
@@ -66,6 +66,7 @@ class _Db:
     not_queued: set[UUID] = field(default_factory=set)
     begin_errors: list[Exception] = field(default_factory=list)
     reason_errors: list[Exception] = field(default_factory=list)
+    fail_errors: list[Exception] = field(default_factory=list)
     refusal: StartRefused | None = None
     hold_begin: asyncio.Event | None = None
     hold_file: asyncio.Event | None = None
@@ -73,6 +74,7 @@ class _Db:
     filed_reason: WaitReason | None = None
     filed: list[dict[str, object]] = field(default_factory=list)
     began: list[tuple[UUID, datetime]] = field(default_factory=list)
+    failed: list[tuple[UUID, str]] = field(default_factory=list)
     reasons: list[tuple[UUID, tuple[tuple[UUID, WaitReason], ...]]] = field(default_factory=list)
 
     async def file(
@@ -120,6 +122,13 @@ class _Db:
         self.began.append((job.job_id, now))
         self.log.append(f"begin:{job.job_id}")
         return True
+
+    async def fail(self, job: JobRef, *, reason: str, now: datetime) -> None:
+        await asyncio.sleep(0)
+        self.log.append(f"fail:{job.job_id}")
+        if self.fail_errors:
+            raise self.fail_errors.pop(0)
+        self.failed.append((job.job_id, reason))
 
     async def set_reasons(
         self, tenant_id: UUID, reasons: Sequence[tuple[UUID, WaitReason]]
@@ -462,6 +471,138 @@ async def test_a_run_that_raises_is_logged_by_kind_and_its_place_goes_to_the_nex
         assert _MARKER not in caplog.text
 
 
+# ---------------------------------------------------------------------------
+# A run that did not end its job (ADR-0152 §8.3)
+# ---------------------------------------------------------------------------
+
+
+async def test_a_job_whose_run_raised_is_ended_as_failed_before_the_next_one_starts() -> None:
+    async with _queue(_limits(machine=1)) as (runner, db, runs):
+        broken, waiting = _job(), _job()
+        runs.errors[broken.job_id] = RuntimeError("lost")
+        await runner.take(broken, None)
+        await runner.take(waiting, None)
+        runs.end(broken)
+        await _until(lambda: runs.started == _ids([broken, waiting]))
+        assert db.failed == [(broken.job_id, STEP_FAILED_REASON)]
+        assert db.log.index(f"fail:{broken.job_id}") < db.log.index(f"begin:{waiting.job_id}")
+
+        runs.end(waiting)
+        await runner.idle()
+        assert db.failed == [(broken.job_id, STEP_FAILED_REASON)]
+
+
+async def test_a_job_whose_end_is_not_taken_holds_up_nobody_and_is_ended_by_the_next_pass(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    db = _Db(fail_errors=[ConnectionError(f"lost while writing {_MARKER}")])
+    async with _queue(_limits(machine=1), db) as (runner, _, runs):
+        broken, waiting = _job(), _job()
+        runs.errors[broken.job_id] = RuntimeError("lost")
+        await runner.take(broken, None)
+        await runner.take(waiting, None)
+        with caplog.at_level(logging.INFO, logger="services.agents.runner"):
+            runs.end(broken)
+            await _until(lambda: runs.started == _ids([broken, waiting]))
+        assert db.failed == []
+        assert "ConnectionError" in caplog.text
+        assert _MARKER not in caplog.text
+
+        await runner.take(_job(), None)
+        assert db.failed == [(broken.job_id, STEP_FAILED_REASON)]
+
+
+# ---------------------------------------------------------------------------
+# The timer: a write the database did not take is tried again
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The timer rings at a next turn of the loop, so no test waits for a time."""
+    monkeypatch.setattr("services.agents.runner.QUEUE_RETRY_SECONDS", 0)
+
+
+async def test_a_start_the_database_does_not_take_is_tried_again_without_an_event(
+    at_once: None,
+) -> None:
+    db = _Db(begin_errors=[ConnectionError("lost"), ConnectionError("still lost")])
+    async with _queue(db=db) as (runner, _, runs):
+        job = _job()
+        await runner.take(job, None)
+        await _until(lambda: runs.started == [job.job_id])
+        assert db.begin_errors == []
+        assert runner.running == (job,)
+        assert runner.waiting == ()
+
+
+async def test_an_end_the_database_does_not_take_is_tried_again_without_an_event(
+    at_once: None,
+) -> None:
+    db = _Db(fail_errors=[ConnectionError("lost"), ConnectionError("still lost")])
+    async with _queue(db=db) as (runner, _, runs):
+        broken = _job()
+        runs.errors[broken.job_id] = RuntimeError("lost")
+        await runner.take(broken, None)
+        runs.end(broken)
+        await _until(lambda: db.failed == [(broken.job_id, STEP_FAILED_REASON)])
+        await _settled()
+        assert db.log.count(f"fail:{broken.job_id}") == 3
+
+
+async def test_the_timer_is_set_when_a_write_was_not_taken_and_taken_back_by_the_next_pass(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    timers: list[tuple[float, asyncio.TimerHandle]] = []
+    loop = asyncio.get_running_loop()
+    call_later = loop.call_later
+
+    def _noted(delay: float, callback: Callable[..., object], *args: object) -> asyncio.TimerHandle:
+        handle = call_later(delay, callback, *args)
+        timers.append((delay, handle))
+        return handle
+
+    monkeypatch.setattr(loop, "call_later", _noted)
+    db = _Db()
+    async with _queue(db=db) as (runner, _, _):
+        await runner.take(_job(), None)
+        assert timers == []
+
+        db.begin_errors.append(ConnectionError("lost"))
+        await runner.take(_job(), None)
+        assert [delay for delay, _ in timers] == [QUEUE_RETRY_SECONDS]
+        assert not timers[0][1].cancelled()
+
+        await runner.take(_job(), None)
+        assert len(timers) == 1
+        assert timers[0][1].cancelled()
+
+        db.begin_errors.append(ConnectionError("lost"))
+        await runner.take(_job(), None)
+        assert len(timers) == 2
+        await runner.close()
+        assert timers[1][1].cancelled()
+
+
+async def test_a_pass_that_fails_while_the_runner_is_closed_is_not_tried_again(
+    at_once: None,
+) -> None:
+    db = _Db(begin_errors=[ConnectionError("lost")], hold_begin=asyncio.Event())
+    async with _queue(db=db) as (runner, _, runs):
+        taking = asyncio.create_task(runner.take(_job(), None))
+        await _settled()
+        closing = asyncio.create_task(runner.close())
+        await _settled()
+        assert db.hold_begin is not None
+        db.hold_begin.set()
+        await taking
+        await closing
+        await _settled()
+        assert db.begin_errors == []
+        assert db.began == []
+        assert runs.started == []
+
+
 async def test_idle_returns_when_every_run_has_ended_and_so_has_what_it_started() -> None:
     async with _queue(_limits(machine=1)) as (runner, _, runs):
         first, second = _job(), _job()
@@ -559,6 +700,7 @@ async def test_closing_cancels_every_run_and_forgets_the_queue(
         assert db.began == began
         assert runs.started == [running.job_id]
         assert "cancelled" in caplog.text
+        assert db.failed == []
 
 
 async def test_idle_returns_after_the_runner_was_closed() -> None:
@@ -650,7 +792,7 @@ async def test_a_caller_cancelled_while_its_start_is_filed_leaves_a_job_that_is_
 
 
 async def test_a_run_cancelled_before_its_first_step_frees_its_place() -> None:
-    """Such a task never enters its coroutine; the place is freed all the same."""
+    """Such a task never enters its coroutine; its place is freed and its job ended all the same."""
     db = _Db(begin_errors=[ConnectionError("lost")])
     async with _queue(_limits(machine=1), db) as (runner, _, runs):
         first, second = _job(), _job()
@@ -668,6 +810,7 @@ async def test_a_run_cancelled_before_its_first_step_frees_its_place() -> None:
         await _until(lambda: runs.started == [second.job_id])
         assert runner.running == (second,)
         assert runner.waiting == ()
+        assert db.failed == [(first.job_id, STEP_FAILED_REASON)]
 
         runs.end(second)
         await asyncio.wait_for(runner.idle(), timeout=5)

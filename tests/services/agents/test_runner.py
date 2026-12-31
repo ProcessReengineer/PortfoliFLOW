@@ -5,8 +5,9 @@
 
 ``Runner`` is the rule: which filed job starts now, which waits and why,
 what the record is told, that a place is free again whenever a run has
-ended, and what a stop does to a run and to the queue. No database and no model is touched here; ``test_queue_store.py``
-proves the adapter, ``test_runner_gate.py`` the order of the turns.
+ended, and what a stop does to a run and to the queue. No database and no
+model is touched here; ``test_queue_store.py`` proves the adapter,
+``test_runner_gate.py`` the order of the turns.
 
 The person's limits are read from their module. The tenant's and the
 machine's are settings; the tests pass small ones of their own.

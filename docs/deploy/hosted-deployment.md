@@ -37,6 +37,8 @@ The rules the layout follows:
 - **Nothing but Caddy listens on a public address.** The web process and
   Postgres bind to `127.0.0.1`.
 - **One web process, one worker.** Multi-worker operation is not supported.
+  Start no second web process on the same database either: at its start it
+  would take the first one's running agents for left-overs and end them.
 
 | Path | Owner, mode | What |
 |---|---|---|
@@ -482,6 +484,15 @@ flight are cut off after 10 seconds. The monitor of section 11 alerts only
 after two bad checks five minutes apart, so it normally stays quiet through
 a stop. `readings_in_flight` on `/health` says whether a run is in flight
 before you stop.
+
+**What a stop does to agents at work** (ADR-0152). A stop ends every agent
+that is running, and so does every upgrade. Nothing resumes it: the next start
+records the job as interrupted, closes its proposal package and leaves a line
+on its case; what the agent had done so far stays on record. Agents that were
+waiting in the queue wait again after the start. The log says how many of
+each there were: `Agents: runner started; 1 interrupted by the restart, 2 back
+in the queue`. This release has no gesture that starts an agent, so both
+numbers are 0.
 
 The first upgrade to a release with this behaviour must install the web
 unit again, because its stop timeout changed from 90 to 150 seconds — until

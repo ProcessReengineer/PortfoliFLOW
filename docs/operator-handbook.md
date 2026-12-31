@@ -660,6 +660,28 @@ starting anything.
 
 ---
 
+## 6c. Agents: what runs, and what a restart does (ADR-0152)
+
+An agent is Shirley working on one ask in the background. The web process
+runs them; there is no second process and no timer to install. Nothing in the
+application starts an agent yet; the runner behind it is up all the same.
+
+- **How many run at once** is bounded by `AGENT_CONCURRENCY_LIMIT` for the
+  machine (`0` switches agents off) and `AGENT_JOBS_PER_TENANT` for a tenant;
+  `.env.example` explains both. A job past a limit waits in a queue.
+- **A restart ends the agents that run**, an upgrade included. They are not
+  resumed. The next start records them as interrupted, and puts the waiting
+  ones back in the queue, before it serves the first request.
+- **One web process per database.** At its start a second one would end the
+  first one's agents.
+- **What the log says at start-up:** one INFO line, `Agents: runner started;
+  <n> interrupted by the restart, <m> back in the queue`. If it adds `(not
+  every job could be looked at, see above)`, the lines before it say why, and
+  the next start looks again. `Agents: … the runner stays down` means that
+  `DATABASE_URL` or the privileged database URL is not set.
+
+---
+
 ## 7. Verification and troubleshooting
 
 | Symptom | Likely cause | Action |

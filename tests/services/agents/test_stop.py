@@ -34,6 +34,10 @@ def test_the_requester_and_an_owner_may_stop_a_job_and_nobody_else(
     person_id: object, is_owner: bool, allowed: bool
 ) -> None:
     assert (
-        may_stop(requested_by=_REQUESTER, person_id=person_id, is_owner=is_owner)  # type: ignore[arg-type]
+        may_stop(
+            requested_by=_REQUESTER,
+            person_id=person_id,  # type: ignore[arg-type]
+            is_owner=is_owner,
+        )
         is allowed
     )

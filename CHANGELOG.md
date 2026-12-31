@@ -37,6 +37,39 @@ calendar versioning (`YYYY.MM.N`). Planned work is in
   - **Admin › Providers & Credentials** has a card *Agents* with one switch
     per tenant. Agents are on unless it is switched off; nothing stored
     counts as on. The card says that nothing reads the switch yet.
+- **Agents, the loop** (ADR-0152, roadmap #089; still nothing a person can
+  start). The web process can now work a job from its start to its landing:
+  - A job passes four stages, each on record as it starts and as it ends: a
+    plan of at most six work steps and three press queries, the press, the
+    work steps — one turn each, with read tools only — and a call that
+    writes the proposal package. The package lands on the case for review;
+    nothing reaches the working file before a person accepts it.
+  - What a job asks the press is settled before it reads anything from
+    outside, and no request to the web carries text a model chose.
+  - A job that reaches its time limit or its token budget skips what is left,
+    hands in what it has and says at which step it ended. Five minutes past
+    the time limit it fails.
+  - A job can be stopped, queued or running, by the person who asked for it
+    and by an owner. A job that is stopped, fails or is interrupted keeps its
+    record, closes its package without items and leaves one line on its case.
+  - Jobs that may not run yet wait in a queue and say why. The queue and the
+    count of running jobs are memory of the web process.
+  - **A restart ends the jobs that run**, every upgrade included: the next
+    start-up records them as interrupted before it serves the first request,
+    and puts the queued ones back in the queue. One web process may run per
+    database; a second one would end the first one's jobs.
+- **Token usage is recorded** for a job, per step and in sum: as the endpoint
+  reports it, or estimated and marked as an estimate where it reports none.
+  The press stage's own model calls are not counted. A live turn does not ask
+  the endpoint for its usage.
+
+### Changed
+
+- **Closing a case** also resolves a proposal package that was requested and
+  has not arrived. A package that arrives at the same moment is waited for
+  and discarded with the close; one that arrives later is refused.
+- **Web research** logs the length of a query, no longer its text: a query
+  names holdings.
 
 ## [2026.12.0] — 2026-12-28
 

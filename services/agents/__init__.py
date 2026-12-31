@@ -20,8 +20,8 @@ gesture starts a job yet:
 * :mod:`services.agents.admission` answers from counts alone whether a
   start runs, waits and why, or is refused, and which queued job takes a
   freed place (ADR-0152 §4.4).
-* :mod:`services.agents.wording` holds the fixed texts of the refusal and
-  of the three reasons.
+* :mod:`services.agents.wording` holds the fixed texts: the refusals of a
+  start, why a job waits and why it ended.
 * :mod:`services.agents.switch` holds the rule of the tenant's switch
   (ADR-0152 §12).
 * :mod:`services.agents.plan` builds the plan call and reads its answer

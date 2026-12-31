@@ -1021,7 +1021,7 @@ async def test_a_stage_that_times_out_by_itself_is_a_failed_step() -> None:
 
 
 async def test_a_landing_that_times_out_is_not_taken_for_the_grace_period() -> None:
-    """A timeout that is not the watch's leaves the run as it came, as any error of a landing does."""
+    """A timeout that is not the watch's leaves the run as it came, like any error of a landing."""
 
     class _SlowLanding(_Store):
         async def land(self, **kwargs: Any) -> None:

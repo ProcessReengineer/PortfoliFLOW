@@ -46,8 +46,9 @@ database, a feed or a model.
   streaming, in a tool call, or waiting for its place. The record says so as
   well: the job's usage is written after every completion call of a turn,
   and a job that has ended refuses the write, which closes the turn. The sum
-  of a stopped job therefore counts every call that had reported, those of
-  the step under way included.
+  of a stopped job therefore counts every call whose usage was written before
+  the stop was, those of the step under way included; a call that reported in
+  between is not in it.
 
 A stage that fails ends the job as failed with one fixed reason; a job past
 its grace period, one whose case was closed and one whose requester left,

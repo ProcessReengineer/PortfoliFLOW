@@ -2,7 +2,7 @@
 
 **Status:** feature-complete since 2026-09-29 — refinement of the existing Areas;
 no new Areas and no wholly new functional areas.
-**Last updated:** 2026-12-28
+**Last updated:** 2026-12-31
 **Owner:** Soenke (ProcessReengineer)
 
 This is the steering document for PortfoliFLOW: what is being worked on, what
@@ -88,8 +88,9 @@ release.
   - Agents are visible and under control: which one works on what, since when
     and at which step, a look at what it has done so far, and a stop. A
     changed ask is a stop and a new start.
-- **Shipped so far (strand AG-1 — nothing a person can start yet):** the
-  decision of record (ADR-0152); the record of a job and its steps
+- **Shipped so far (strands AG-1 and AG-2 — nothing a person can start
+  yet).** The record and the rules (AG-1): the decision of record (ADR-0152);
+  the record of a job and its steps
   (`agent_jobs`, `agent_job_steps`, migration `b040`) with a repository that
   owns the state machine; a turn key that names a job, so a job's work steps
   neither wait for their owner's live turn nor hold it up; the machine's and
@@ -97,15 +98,18 @@ release.
   the limits of a person and of one job as named constants; admission from
   counts alone — run, queued with its reason, or refused; the tenant's
   switch `agents.enabled`, on unless set to `false`, on the Admin card and
-  marked dormant there. The strand's decisions:
+  marked dormant there. The loop (AG-2), a service of `services/agents/`
+  without a route: the start with its refusals; the queue of the web process;
+  one job's four stages up to the landing of its package on the case; the
+  limits; the usage per step and per job; the stop; the walk that ends what
+  a restart interrupted; the `job_ended` line. No live model has worked a job
+  yet. The decisions of both strands:
   `docs/concepts/agents-build-decisions.md`.
-- **Remaining, in order:** the loop (strand AG-2: plan, press, work steps
-  and compose; limits, usage, stop, restart and the `job_ended` line); the
-  surface (AG-3: the Section *Agents* under Assistants, the record view, the
-  case's line); start and landing (AG-4: the two gestures, *Run again*, and
-  last, starting by word). The `ask_shirley` job of ADR-0137, a record in
-  process memory, is the seed of the runner; the case already takes the
-  `job_requested` and `job_landed` lines.
+- **Remaining, in order:** the surface (AG-3: the Section *Agents* under
+  Assistants, the record view, the case's line, the stop); the start (AG-4:
+  the two gestures, *Run again*, and last, starting by word); a tool by which
+  Shirley tells what an agent is doing and what it found (AG-5, after a
+  decision of record of its own).
 - **ADR:** ADR-0152; ADR-0138 §8 (landing contract), ADR-0144, ADR-0022.
 - **Depends on:** #071 (shipped), #078 (shipped; the landing place).
 

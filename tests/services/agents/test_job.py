@@ -193,6 +193,7 @@ class _Store:
     calls: list[str] = field(default_factory=list)
     plan: dict[str, Any] | None = None
     usage: tuple[dict[str, int], bool] | None = None
+    sums: list[int] = field(default_factory=list)
     landed: list[dict[str, Any]] | None = None
     land_reason: str | None = None
     failed: str | None = None
@@ -279,6 +280,7 @@ class _Store:
     async def record_usage(self, *, usage: dict[str, int], estimated: bool) -> None:
         self._write("record_usage")
         self.usage = (usage, estimated)
+        self.sums.append(sum(usage[part] for part in ("prompt_tokens", "completion_tokens")))
 
     async def land(
         self, *, items: list[dict[str, Any]], now: datetime, reason: str | None = None
@@ -1047,6 +1049,113 @@ async def test_a_run_cancelled_from_outside_writes_nothing_more() -> None:
     assert store.landed is None
     assert "fail" not in store.calls
     assert "record_usage" not in store.calls
+
+
+# ---------------------------------------------------------------------------
+# Stopped while a step is under way (ADR-0152 §8.1, §5.3)
+# ---------------------------------------------------------------------------
+
+
+class _WatchedCore(_Core):
+    """A core that notes which events of a turn were taken and when the turn was closed."""
+
+    def __init__(self, store: _Store, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._store = store
+        self.taken: list[str] = []
+        self.closed_after: list[int] = []
+
+    async def stream_response(
+        self, conversation: Conversation, system_prompt: str = "", **kwargs: Any
+    ) -> AsyncIterator[Any]:
+        try:
+            async for event in super().stream_response(conversation, system_prompt, **kwargs):
+                self.taken.append(event.event_type)
+                yield event
+        finally:
+            self.closed_after.append(len(self._store.calls))
+
+
+_THREE_CALLS = [_usage(200, 20), _usage(300, 30), _usage(400, 40)]
+
+
+async def test_the_jobs_sum_is_written_after_every_call_of_a_turn() -> None:
+    """A job stopped in the middle of a step has every call on record that had reported."""
+    store = _Store()
+    core = _Core(
+        plan=_plan_answer(steps=_STEPS[:1], queries=[]), turns=[_turn("Read.", usages=_THREE_CALLS)]
+    )
+    await _run(store, core)
+    plan = 110
+    after = [plan, plan + 220, plan + 550, plan + 990]
+    assert store.sums == [*after, after[-1], after[-1] + 330]
+
+
+async def test_a_call_that_reports_on_a_job_that_has_ended_closes_the_turn() -> None:
+    store = _Store()
+    core = _WatchedCore(
+        store,
+        plan=_plan_answer(steps=_STEPS[:1], queries=[]),
+        turns=[_turn("Read.", usages=_THREE_CALLS)],
+    )
+    # The plan's sum is the first such write; the job is ended elsewhere
+    # before the turn's first call has reported.
+    write = store.record_usage
+
+    async def ended_meanwhile(**kwargs: Any) -> None:
+        if store.sums:
+            store.over_at = "record_usage"
+        await write(**kwargs)
+
+    store.record_usage = ended_meanwhile  # type: ignore[method-assign]
+    result = await _run(store, core)
+    assert result.outcome == "over"
+    assert core.taken == ["call_usage"]
+    assert core.closed_after == [len(store.calls)]
+    assert store.calls[-1] == "record_usage"
+    assert store.landed is None
+    assert store.failed is None
+
+
+async def test_a_sum_the_database_does_not_take_does_not_end_the_turn() -> None:
+    store = _Store()
+    core = _Core(
+        plan=_plan_answer(steps=_STEPS[:1], queries=[]), turns=[_turn("Read.", usages=_THREE_CALLS)]
+    )
+    write = store.record_usage
+    writes = 0
+
+    async def lost_once(**kwargs: Any) -> None:
+        nonlocal writes
+        writes += 1
+        if writes == 2:
+            raise ConnectionError("the database is away")
+        await write(**kwargs)
+
+    store.record_usage = lost_once  # type: ignore[method-assign]
+    result = await _run(store, core)
+    assert result.outcome == "landed"
+    assert store.usage == (
+        add_usage([_usage(100, 10), *_THREE_CALLS, _usage(300, 30)]).to_record(),
+        False,
+    )
+
+
+async def test_a_stopped_run_whose_stage_answers_with_its_own_error_does_not_fail_the_job() -> None:
+    """The stop is on record before the run is cancelled, so no later write is taken."""
+    store, core = _Store(), _ObjectingCore(PLAN_TOOL_NAME)
+    run = asyncio.ensure_future(_run(store, core, clock=_Hands()))
+    for _ in range(50):
+        if core.hanging:
+            break
+        await asyncio.sleep(0)
+    assert core.hanging
+    store.over_at = "complete_step"
+    run.cancel()
+    result = await run
+    assert result.outcome == "over"
+    assert store.failed is None
+    assert store.calls[-1] == "complete_step"
 
 
 # ---------------------------------------------------------------------------

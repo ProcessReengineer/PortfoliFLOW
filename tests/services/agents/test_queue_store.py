@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) 2025-2026 Sönke Pinkernelle
 
-"""The queue's store against the live compose Postgres (ADR-0152 §4.4, §7.3, §8.6).
+"""The queue's store against the live compose Postgres (ADR-0152 §4.4, §7.3, §8.1, §8.6).
 
 :class:`services.agents.store.DbQueueStore`: a start is filed in a
 transaction of its own, a queued job is recorded as running, waiting
 reasons are written per tenant — and a job that is no longer queued is an
-answer, not an error. :func:`services.agents.store.db_runner` is proven
-once, from the start to the landing, with a core that answers from a
-script and the press stage's way out patched.
+answer, not an error. A stop ends a job for the person who may stop it.
+:func:`services.agents.store.db_runner` is proven twice, from the start to
+the landing and to a stop while a step streams, with a core that answers
+from a script and the press stage's way out patched.
 
 Coverage
 --------
@@ -29,6 +30,17 @@ Coverage
   requested package is closed without items and its case gets one
   ``job_ended`` line.
 * QS-10: a job its run left recorded as running is ended as failed, once.
+* QS-11: a stopped job, running or queued, leaves its step record, a package
+  closed without items and one ``job_ended`` line; its row says who and when.
+* QS-12: an owner may stop a job of someone else; another member, an auditor
+  and an owner who was deactivated may not, and nothing is written.
+* QS-13: a job that landed is not stopped: its package and its case stay as
+  they are. So it is with a job that was stopped before, and with one the
+  tenant does not have.
+* QS-14: a landing that comes after the stop is refused and lands nothing.
+* QS-15: a stop on a closed case writes the job's row and nothing else.
+* QS-16: a job started through the runner and stopped while its step streams:
+  the turn is closed, and the job's sum counts the call that had reported.
 
 All moments a test passes are fixed; the limits are read from their module.
 """
@@ -53,11 +65,12 @@ from core.repositories import (
     tenant_context,
 )
 from services.agents.admission import AdmissionLimits, JobRef
+from services.agents.job import JobOver
 from services.agents.limits import MAX_UNFINISHED_JOBS_PER_PERSON
 from services.agents.plan import PLAN_TOOL_NAME
 from services.agents.press import PressFound
 from services.agents.start import StartFiled, StartRefused
-from services.agents.store import DbQueueStore, db_runner
+from services.agents.store import DbJobStore, DbQueueStore, db_runner
 from services.agents.wording import (
     CASE_CLOSED_REASON,
     REQUESTER_LEFT_REASON,
@@ -85,9 +98,13 @@ _LIMITS = AdmissionLimits.for_machine(
 )
 
 
-async def _seed_user(app_engine: AsyncEngine, tenant_id: UUID, email: str) -> UUID:
+async def _seed_user(
+    app_engine: AsyncEngine, tenant_id: UUID, email: str, *, role: str = "member"
+) -> UUID:
     async with tenant_context(app_engine, tenant_id) as session:
-        user = await UserRepository(session).create(email=email, password_hash="x" * 8)
+        user = await UserRepository(session).create(
+            email=email, password_hash="x" * 8, roles=(role,)
+        )
     return user.id
 
 
@@ -327,6 +344,188 @@ async def test_qs10_a_job_its_run_left_running_is_ended_as_failed_once(
 
 
 # ---------------------------------------------------------------------------
+# QS-11 to QS-15: the stop
+# ---------------------------------------------------------------------------
+
+
+async def _stop(app_engine: AsyncEngine, job: JobRef, by: UUID, *, now: datetime = _T4) -> str:
+    return await DbQueueStore(app_engine).stop(
+        tenant_id=job.tenant_id, job_id=job.job_id, stopped_by=by, now=now
+    )
+
+
+def _job_store(app_engine: AsyncEngine, job: JobRef) -> DbJobStore:
+    return DbJobStore(
+        app_engine, job, default_base_url=_DEFAULT_BASE_URL, database_url=_DATABASE_URL
+    )
+
+
+async def _on_record(app_engine: AsyncEngine, filed: StartFiled) -> dict[str, Any]:
+    """The job, its steps, its package and its case as they stand."""
+    async with tenant_context(app_engine, filed.job.tenant_id) as session:
+        return {
+            "job": await AgentJobRepository(session).get(filed.job.job_id),
+            "steps": await AgentJobRepository(session).list_steps(filed.job.job_id),
+            "package": await CaseProposalRepository(session).get(filed.proposal_id),
+            "case": await CaseRepository(session).get(filed.case_id),
+            "entries": await CaseRepository(session).list_entries(filed.case_id),
+        }
+
+
+def _assert_closed_and_told(record: dict[str, Any], filed: StartFiled, *, at: datetime) -> None:
+    """The package is closed without items and the case has one line that says so."""
+    package = record["package"]
+    assert package is not None
+    assert package.landed_at is None
+    assert package.items == []
+    assert package.resolved_at == at
+    lines = [e for e in record["entries"] if e.payload.get("event") == EVENT_JOB_ENDED]
+    assert len(lines) == 1
+    assert lines[0].payload["proposal_id"] == str(filed.proposal_id)
+    assert lines[0].payload["reason"] == "stopped"
+    assert lines[0].payload["text"] == JOB_ENDED_TEXTS["stopped"]
+
+
+async def test_qs11_a_stopped_job_leaves_its_steps_a_closed_package_and_one_line(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    tenant_id, user_id, case_id = await _tenant(app_engine, seed_tenant, "QS11")
+    filed = await _file(app_engine, tenant_id, user_id, case_id)
+    assert isinstance(filed, StartFiled)
+    assert await DbQueueStore(app_engine).begin(filed.job, now=_T2) is True
+    steps = _job_store(app_engine, filed.job)
+    ended = await steps.open_step(kind="plan", now=_T2)
+    await steps.complete_step(ended, outcome="ended", now=_T3, note="done")
+    await steps.open_step(kind="work", now=_T3, title="Gather the figures")
+
+    assert await _stop(app_engine, filed.job, user_id) == "stopped"
+
+    record = await _on_record(app_engine, filed)
+    row = record["job"]
+    assert row is not None
+    assert (row.state, row.reason) == ("stopped", None)
+    assert (row.stopped_by, row.stopped_at, row.ended_at) == (user_id, _T4, _T4)
+    assert [(step.kind, step.outcome, step.ended_at) for step in record["steps"]] == [
+        ("plan", "ended", _T3),
+        ("work", "stopped", _T4),
+    ]
+    assert record["steps"][0].note == "done"
+    _assert_closed_and_told(record, filed, at=_T4)
+
+
+async def test_qs11_a_queued_job_is_stopped_without_having_started(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    tenant_id, user_id, case_id = await _tenant(app_engine, seed_tenant, "QS11B")
+    filed = await _file(app_engine, tenant_id, user_id, case_id)
+    assert isinstance(filed, StartFiled)
+    await DbQueueStore(app_engine).set_reasons(tenant_id, [(filed.job.job_id, "machine")])
+
+    assert await _stop(app_engine, filed.job, user_id) == "stopped"
+
+    record = await _on_record(app_engine, filed)
+    row = record["job"]
+    assert row is not None
+    assert (row.state, row.reason, row.started_at) == ("stopped", None, None)
+    assert (row.stopped_by, row.stopped_at, row.ended_at) == (user_id, _T4, _T4)
+    assert record["steps"] == []
+    _assert_closed_and_told(record, filed, at=_T4)
+
+
+async def test_qs12_an_owner_may_stop_a_job_and_other_people_may_not(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    tenant_id, user_id, case_id = await _tenant(app_engine, seed_tenant, "QS12")
+    filed = await _file(app_engine, tenant_id, user_id, case_id)
+    assert isinstance(filed, StartFiled)
+    owner = await _seed_user(app_engine, tenant_id, "owner@qs12.example", role="owner")
+    member = await _seed_user(app_engine, tenant_id, "member@qs12.example")
+    auditor = await _seed_user(app_engine, tenant_id, "auditor@qs12.example", role="auditor")
+    left = await _seed_user(app_engine, tenant_id, "left@qs12.example", role="owner")
+    async with tenant_context(app_engine, tenant_id) as session:
+        await UserRepository(session).set_active(left, False)
+    before = await _on_record(app_engine, filed)
+
+    for person in (member, auditor, left, uuid4()):
+        assert await _stop(app_engine, filed.job, person) == "not_allowed"
+    assert await _on_record(app_engine, filed) == before
+
+    assert await _stop(app_engine, filed.job, owner) == "stopped"
+    record = await _on_record(app_engine, filed)
+    assert record["job"].stopped_by == owner
+    _assert_closed_and_told(record, filed, at=_T4)
+
+
+async def test_qs13_a_job_that_landed_is_not_stopped(app_engine: AsyncEngine, seed_tenant) -> None:
+    tenant_id, user_id, case_id = await _tenant(app_engine, seed_tenant, "QS13")
+    filed = await _file(app_engine, tenant_id, user_id, case_id)
+    assert isinstance(filed, StartFiled)
+    assert await DbQueueStore(app_engine).begin(filed.job, now=_T2) is True
+    items = [{"kind": "point", "status": "pending", "text": "Ask the GP for the agenda"}]
+    await _job_store(app_engine, filed.job).land(items=items, now=_T3)
+    before = await _on_record(app_engine, filed)
+    assert before["job"].state == "landed"
+
+    assert await _stop(app_engine, filed.job, user_id) == "ended"
+
+    assert await _on_record(app_engine, filed) == before
+
+
+async def test_qs13_a_second_stop_and_a_stop_of_an_unknown_job_write_nothing(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    tenant_id, user_id, case_id = await _tenant(app_engine, seed_tenant, "QS13B")
+    filed = await _file(app_engine, tenant_id, user_id, case_id)
+    assert isinstance(filed, StartFiled)
+    assert await _stop(app_engine, filed.job, user_id, now=_T3) == "stopped"
+    before = await _on_record(app_engine, filed)
+
+    assert await _stop(app_engine, filed.job, user_id) == "ended"
+    unknown = JobRef(job_id=uuid4(), tenant_id=tenant_id, requested_by=user_id)
+    assert await _stop(app_engine, unknown, user_id) == "unknown"
+
+    assert await _on_record(app_engine, filed) == before
+
+
+async def test_qs14_a_landing_that_comes_after_the_stop_lands_nothing(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    tenant_id, user_id, case_id = await _tenant(app_engine, seed_tenant, "QS14")
+    filed = await _file(app_engine, tenant_id, user_id, case_id)
+    assert isinstance(filed, StartFiled)
+    assert await DbQueueStore(app_engine).begin(filed.job, now=_T2) is True
+    assert await _stop(app_engine, filed.job, user_id, now=_T3) == "stopped"
+    before = await _on_record(app_engine, filed)
+
+    items = [{"kind": "point", "status": "pending", "text": "Ask the GP for the agenda"}]
+    with pytest.raises(JobOver):
+        await _job_store(app_engine, filed.job).land(items=items, now=_T4)
+
+    assert await _on_record(app_engine, filed) == before
+
+
+async def test_qs15_a_stop_on_a_closed_case_writes_nothing_to_the_case(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    tenant_id, user_id, case_id = await _tenant(app_engine, seed_tenant, "QS15")
+    filed = await _file(app_engine, tenant_id, user_id, case_id)
+    assert isinstance(filed, StartFiled)
+    async with tenant_context(app_engine, tenant_id, user_id=user_id) as session:
+        await CaseRepository(session).close(
+            case_id, closed_by=user_id, closing_note="done", now=_T2
+        )
+    before = await _on_record(app_engine, filed)
+
+    assert await _stop(app_engine, filed.job, user_id) == "stopped"
+
+    after = await _on_record(app_engine, filed)
+    assert after["job"].state == "stopped"
+    assert after["job"].ended_at == _T4
+    for part in ("package", "case", "entries"):
+        assert after[part] == before[part], part
+
+
+# ---------------------------------------------------------------------------
 # QS-05, QS-06: the reasons
 # ---------------------------------------------------------------------------
 
@@ -498,3 +697,80 @@ async def test_qs07_a_job_started_through_the_runner_lands_with_each_stage_on_re
     assert package is not None
     assert package.landed_at is not None
     assert [item["kind"] for item in package.items] == ["point"]
+
+
+# ---------------------------------------------------------------------------
+# QS-16: stopped while a step streams
+# ---------------------------------------------------------------------------
+
+
+class _StreamingCore(_Core):
+    """A core whose turn reports one call and then streams until it is closed."""
+
+    def __init__(self) -> None:
+        self.reported = asyncio.Event()
+        self.closed = False
+
+    async def stream_response(
+        self, conversation: Conversation, system_prompt: str = "", **_: Any
+    ) -> AsyncIterator[Any]:
+        try:
+            yield SimpleNamespace(
+                event_type="call_usage", payload={"usage": _WORK_USAGE, "model": "model/work"}
+            )
+            self.reported.set()
+            await asyncio.Event().wait()
+        finally:
+            self.closed = True
+
+
+async def test_qs16_a_job_stopped_while_its_step_streams_has_its_turn_closed(
+    app_engine: AsyncEngine, seed_tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant_id, user_id, case_id = await _tenant(app_engine, seed_tenant, "QS16")
+
+    async def _research_llm(resolver: Any, **_: Any) -> Any:
+        return SimpleNamespace(model="model/research")
+
+    monkeypatch.setattr("services.agents.store.CredentialResolver", _Resolver)
+    monkeypatch.setattr("services.agents.store.resolve_research_llm", _research_llm)
+    monkeypatch.setattr(
+        "services.agents.store._read_press_as_shipped", lambda query, llm: PressFound()
+    )
+    core = _StreamingCore()
+    runner = db_runner(
+        app_engine,
+        core=core,
+        tools=frozenset({"get_case"}),
+        limits=_LIMITS,
+        default_base_url=_DEFAULT_BASE_URL,
+        database_url=_DATABASE_URL,
+    )
+
+    try:
+        filed = await runner.start(
+            tenant_id=tenant_id, case_id=case_id, requested_by=user_id, ask=_ASK
+        )
+        assert isinstance(filed, StartFiled)
+        await asyncio.wait_for(core.reported.wait(), timeout=60)
+        assert (
+            await runner.stop(tenant_id=tenant_id, job_id=filed.job.job_id, stopped_by=user_id)
+            == "stopped"
+        )
+        await asyncio.wait_for(runner.idle(), timeout=60)
+    finally:
+        await runner.close()
+
+    record = await _on_record(app_engine, filed)
+    row = record["job"]
+    assert core.closed
+    assert runner.running == ()
+    assert row is not None
+    assert (row.state, row.reason, row.stopped_by) == ("stopped", None, user_id)
+    assert row.usage == add_usage([_PLAN_USAGE, _WORK_USAGE]).to_record()
+    assert [(step.kind, step.outcome) for step in record["steps"]] == [
+        ("plan", "ended"),
+        ("press", "ended"),
+        ("work", "stopped"),
+    ]
+    _assert_closed_and_told(record, filed, at=row.ended_at)

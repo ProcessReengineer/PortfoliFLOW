@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) 2025-2026 Sönke Pinkernelle
 
-"""The queue against a store in memory and runs the test ends (ADR-0152 §3.3, §4.4, §8.6, §14).
+"""The queue against a store in memory and runs the test ends (ADR-0152 §3.3, §4.4, §8.1, §8.6).
 
 ``Runner`` is the rule: which filed job starts now, which waits and why,
-what the record is told, and that a place is free again whenever a run has
-ended. No database and no model is touched here; ``test_queue_store.py``
+what the record is told, that a place is free again whenever a run has
+ended, and what a stop does to a run and to the queue. No database and no model is touched here; ``test_queue_store.py``
 proves the adapter, ``test_runner_gate.py`` the order of the turns.
 
 The person's limits are read from their module. The tenant's and the
@@ -28,6 +28,7 @@ from services.agents.admission import AdmissionLimits, JobRef, WaitReason
 from services.agents.limits import MAX_RUNNING_JOBS_PER_PERSON
 from services.agents.runner import QUEUE_RETRY_SECONDS, Runner
 from services.agents.start import StartFiled, StartRefused
+from services.agents.stop import StopOutcome
 from services.agents.wording import ASK_MISSING_TEXT, STEP_FAILED_REASON
 
 _T0 = datetime(2026, 12, 30, 9, 0, tzinfo=UTC)
@@ -75,6 +76,10 @@ class _Db:
     filed: list[dict[str, object]] = field(default_factory=list)
     began: list[tuple[UUID, datetime]] = field(default_factory=list)
     failed: list[tuple[UUID, str]] = field(default_factory=list)
+    stop_answer: StopOutcome = "stopped"
+    stop_errors: list[Exception] = field(default_factory=list)
+    hold_stop: asyncio.Event | None = None
+    stops: list[tuple[UUID, UUID, UUID, datetime]] = field(default_factory=list)
     reasons: list[tuple[UUID, tuple[tuple[UUID, WaitReason], ...]]] = field(default_factory=list)
 
     async def file(
@@ -130,6 +135,20 @@ class _Db:
             raise self.fail_errors.pop(0)
         self.failed.append((job.job_id, reason))
 
+    async def stop(
+        self, *, tenant_id: UUID, job_id: UUID, stopped_by: UUID, now: datetime
+    ) -> StopOutcome:
+        await asyncio.sleep(0)
+        if self.hold_stop is not None:
+            await self.hold_stop.wait()
+        if self.stop_errors:
+            raise self.stop_errors.pop(0)
+        self.log.append(f"stop:{job_id}")
+        self.stops.append((tenant_id, job_id, stopped_by, now))
+        if self.stop_answer == "stopped":
+            self.not_queued.add(job_id)
+        return self.stop_answer
+
     async def set_reasons(
         self, tenant_id: UUID, reasons: Sequence[tuple[UUID, WaitReason]]
     ) -> frozenset[UUID]:
@@ -153,6 +172,7 @@ class _Runs:
         self._db = db
         self._ends: dict[UUID, asyncio.Event] = {}
         self.started: list[UUID] = []
+        self.cancelled: list[UUID] = []
         self.errors: dict[UUID, Exception] = {}
 
     def _end(self, job_id: UUID) -> asyncio.Event:
@@ -161,7 +181,12 @@ class _Runs:
     async def __call__(self, job: JobRef) -> None:
         self.started.append(job.job_id)
         self._db.log.append(f"run:{job.job_id}")
-        await self._end(job.job_id).wait()
+        try:
+            await self._end(job.job_id).wait()
+        except asyncio.CancelledError:
+            self._db.log.append(f"cancelled:{job.job_id}")
+            self.cancelled.append(job.job_id)
+            raise
         if job.job_id in self.errors:
             raise self.errors[job.job_id]
 
@@ -194,6 +219,10 @@ async def _queue(
     try:
         yield runner, store, runs
     finally:
+        # A test that failed may have left a write waiting; the close lets it end.
+        for hold in (store.hold_begin, store.hold_file, store.hold_stop):
+            if hold is not None:
+                hold.set()
         await runner.close()
 
 
@@ -677,6 +706,237 @@ async def test_a_reason_the_database_does_not_take_is_written_by_the_next_pass()
 
         await runner.take(later, None)
         assert runner.waiting == ((waiting, "machine"), (later, "machine"))
+
+
+# ---------------------------------------------------------------------------
+# The stop (ADR-0152 §8.1)
+# ---------------------------------------------------------------------------
+
+
+async def _stop(runner: Runner, job: JobRef, by: UUID | None = None) -> StopOutcome:
+    return await runner.stop(
+        tenant_id=job.tenant_id, job_id=job.job_id, stopped_by=by or job.requested_by
+    )
+
+
+async def test_a_running_job_that_is_stopped_is_written_first_and_its_place_goes_to_the_next(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async with _queue(_limits(machine=1)) as (runner, db, runs):
+        running, waiting = _job(), _job()
+        owner = uuid4()
+        await runner.take(running, None)
+        await runner.take(waiting, None)
+        await _until(lambda: runs.started == [running.job_id])
+
+        with caplog.at_level(logging.INFO, logger="services.agents.runner"):
+            assert await _stop(runner, running, owner) == "stopped"
+            await _until(lambda: runs.started == _ids([running, waiting]))
+        assert [(tenant, job_id, by) for tenant, job_id, by, _ in db.stops] == [
+            (running.tenant_id, running.job_id, owner)
+        ]
+        assert db.stops[0][3] > _T0
+        assert runs.cancelled == [running.job_id]
+        assert db.log.index(f"stop:{running.job_id}") < db.log.index(f"cancelled:{running.job_id}")
+        assert runner.running == (waiting,)
+        assert runner.waiting == ()
+        assert str(running.job_id) in caplog.text
+
+
+async def test_a_waiting_job_that_is_stopped_is_out_of_the_queue_at_once() -> None:
+    async with _queue(_limits(machine=1)) as (runner, db, runs):
+        running, stopped, waiting = _job(), _job(), _job()
+        for job in (running, stopped, waiting):
+            await runner.take(job, None)
+        assert await _stop(runner, stopped) == "stopped"
+        assert runner.running == (running,)
+        assert runner.waiting == ((waiting, "machine"),)
+        assert runs.cancelled == []
+
+        runs.end(running)
+        await _until(lambda: runs.started == _ids([running, waiting]))
+        assert [job_id for job_id, _ in db.began] == _ids([running, waiting])
+
+
+@pytest.mark.parametrize("answer", ["ended", "unknown", "not_allowed"])
+async def test_a_stop_that_stopped_nothing_touches_neither_a_run_nor_the_queue(
+    answer: StopOutcome,
+) -> None:
+    async with _queue(_limits(machine=1), _Db(stop_answer=answer)) as (runner, _, runs):
+        running, waiting = _job(), _job()
+        await runner.take(running, None)
+        await runner.take(waiting, None)
+        await _until(lambda: runs.started == [running.job_id])
+        assert await _stop(runner, running) == answer
+        assert await _stop(runner, waiting) == answer
+        await _settled()
+        assert runs.cancelled == []
+        assert runner.running == (running,)
+        assert runner.waiting == ((waiting, "machine"),)
+
+
+async def test_a_stop_the_database_does_not_take_is_raised_and_the_job_goes_on() -> None:
+    async with _queue(db=_Db(stop_errors=[ConnectionError("lost")])) as (runner, _, runs):
+        job = _job()
+        await runner.take(job, None)
+        await _until(lambda: runs.started == [job.job_id])
+        with pytest.raises(ConnectionError):
+            await _stop(runner, job)
+        await _settled()
+        assert runs.cancelled == []
+        assert runner.running == (job,)
+
+        assert await _stop(runner, job) == "stopped"
+        await _until(lambda: runs.cancelled == [job.job_id])
+
+
+async def test_a_job_the_runner_does_not_hold_can_be_stopped(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The record is what is stopped; the queue may not know the job yet, or no longer."""
+    async with _queue() as (runner, db, _):
+        with caplog.at_level(logging.INFO, logger="services.agents.runner"):
+            assert await _stop(runner, _job()) == "stopped"
+        assert "dropped from the queue" not in caplog.text
+        assert len(db.stops) == 1
+        assert runner.running == ()
+        assert runner.waiting == ()
+
+
+async def test_a_job_stopped_while_it_is_being_started_has_its_run_cancelled() -> None:
+    """The start was committed first, then the stop: the run that follows is cancelled."""
+    db = _Db(hold_begin=asyncio.Event())
+    async with _queue(db=db) as (runner, _, runs):
+        job = _job()
+        taking = asyncio.create_task(runner.take(job, None))
+        await _settled()
+        stopping = asyncio.create_task(_stop(runner, job))
+        await _until(lambda: len(db.stops) == 1)
+        # The record took the start before the stop.
+        db.not_queued.clear()
+        assert db.hold_begin is not None
+        db.hold_begin.set()
+        await asyncio.wait_for(taking, timeout=5)
+        assert await asyncio.wait_for(stopping, timeout=5) == "stopped"
+        await asyncio.wait_for(runner.idle(), timeout=5)
+        assert [job_id for job_id, _ in db.began] == [job.job_id]
+        assert runs.started == [job.job_id]
+        assert runs.cancelled == [job.job_id]
+        assert runner.running == ()
+
+
+async def test_a_job_stopped_before_its_start_is_written_does_not_run() -> None:
+    db = _Db(hold_begin=asyncio.Event())
+    async with _queue(db=db) as (runner, _, runs):
+        job = _job()
+        taking = asyncio.create_task(runner.take(job, None))
+        await _settled()
+        stopping = asyncio.create_task(_stop(runner, job))
+        await _until(lambda: len(db.stops) == 1)
+        assert db.hold_begin is not None
+        db.hold_begin.set()
+        await asyncio.wait_for(taking, timeout=5)
+        assert await asyncio.wait_for(stopping, timeout=5) == "stopped"
+        await _settled()
+        assert db.began == []
+        assert runs.started == []
+        assert runner.running == ()
+        assert runner.waiting == ()
+
+
+async def test_a_job_stopped_while_a_pass_starts_others_does_not_disturb_the_pass(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    db = _Db(begin_errors=[ConnectionError("lost")])
+    async with _queue(db=db) as (runner, _, runs):
+        first, stopped, third = _job(), _job(), _job()
+        await runner.take(first, None)
+        db.begin_errors.append(ConnectionError("lost"))
+        await runner.take(stopped, None)
+        assert _ids([job for job, _ in runner.waiting]) == _ids([first, stopped])
+
+        # The next pass starts all three; the stop comes while the first one's
+        # write is under way.
+        db.hold_begin = asyncio.Event()
+        caplog.clear()
+        with caplog.at_level(logging.ERROR, logger="services.agents.runner"):
+            taking = asyncio.create_task(runner.take(third, None))
+            await _settled()
+            stopping = asyncio.create_task(_stop(runner, stopped))
+            await _until(lambda: len(db.stops) == 1)
+            db.hold_begin.set()
+            await asyncio.wait_for(taking, timeout=5)
+            assert await asyncio.wait_for(stopping, timeout=5) == "stopped"
+            await _until(lambda: runs.started == _ids([first, third]))
+        assert runner.running == (first, third)
+        assert runner.waiting == ()
+        assert caplog.text == ""
+
+
+async def test_a_caller_cancelled_while_its_stop_is_written_has_stopped_the_job() -> None:
+    db = _Db(hold_stop=asyncio.Event())
+    async with _queue(db=db) as (runner, _, runs):
+        job = _job()
+        await runner.take(job, None)
+        await _until(lambda: runs.started == [job.job_id])
+        caller = asyncio.create_task(_stop(runner, job))
+        await _settled()
+        caller.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+        assert runs.cancelled == []
+
+        assert db.hold_stop is not None
+        db.hold_stop.set()
+        await _until(lambda: runs.cancelled == [job.job_id])
+        await asyncio.wait_for(runner.idle(), timeout=5)
+        assert len(db.stops) == 1
+        assert runner.running == ()
+
+
+async def test_a_run_stopped_before_its_first_step_frees_its_place() -> None:
+    db = _Db(hold_begin=asyncio.Event(), hold_stop=asyncio.Event())
+    async with _queue(_limits(machine=1), db) as (runner, _, runs):
+        job = _job()
+        taking = asyncio.create_task(runner.take(job, None))
+        stopping = asyncio.create_task(_stop(runner, job))
+        await _settled()
+        # The pass creates the run's task and the stop is next on the loop, so
+        # the task is cancelled before it enters its coroutine.
+        assert db.hold_begin is not None
+        assert db.hold_stop is not None
+        db.hold_begin.set()
+        db.hold_stop.set()
+        await asyncio.wait_for(taking, timeout=5)
+        assert await asyncio.wait_for(stopping, timeout=5) == "stopped"
+        await asyncio.wait_for(runner.idle(), timeout=5)
+        assert [job_id for job_id, _ in db.began] == [job.job_id]
+        assert runs.started == []
+        assert runner.running == ()
+
+        later = _job()
+        await runner.take(later, None)
+        await _until(lambda: runs.started == [later.job_id])
+
+
+async def test_closing_lets_a_stop_under_way_end_first() -> None:
+    db = _Db(hold_stop=asyncio.Event())
+    async with _queue(db=db) as (runner, _, runs):
+        job = _job()
+        await runner.take(job, None)
+        await _until(lambda: runs.started == [job.job_id])
+        stopping = asyncio.create_task(_stop(runner, job))
+        await _settled()
+        closing = asyncio.create_task(runner.close())
+        await _settled()
+        assert not closing.done()
+
+        assert db.hold_stop is not None
+        db.hold_stop.set()
+        assert await asyncio.wait_for(stopping, timeout=5) == "stopped"
+        await asyncio.wait_for(closing, timeout=5)
+        assert len(db.stops) == 1
+        assert runner.running == ()
 
 
 # ---------------------------------------------------------------------------

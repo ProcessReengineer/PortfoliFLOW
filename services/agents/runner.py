@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) 2025-2026 Sönke Pinkernelle
 
-"""The queue: which filed job runs now, which waits and why (ADR-0152 §3.3, §4, §8.6).
+"""The queue: which filed job runs now, which waits and why (ADR-0152 §3.3, §4, §8.1, §8.6).
 
 ADR-0152 §4.4: "A job that may not run yet is queued, in arrival order, and
 says why: the person's three, the tenant's limit or the machine's." §8.6:
@@ -24,12 +24,18 @@ tally first, is then recorded as running, and is then driven by
 reason is written only where it differs from the one its record holds, one
 call per tenant. Passes run one after the other, and each runs in a task of
 the runner's own: a caller that is cancelled — a request whose client went
-away — ends neither a pass nor a start that is being filed.
+away — ends neither a pass nor a start that is being filed, nor a stop.
 
 A job comes to the queue in one of two ways: through :meth:`Runner.start`,
 which files a start and takes the job once the start's transaction has
 ended, or through :meth:`Runner.take`, which is handed a job that is on
 record as queued — the way of the start-up walk (ADR-0152 §8.5).
+
+:meth:`Runner.stop` ends a job for good (ADR-0152 §8.1), queued or running.
+The stop is written first; only then is the job's run cancelled, or the job
+dropped from the queue. The write decides whether there was anything to
+stop: a job that landed a moment before stays landed and its run is left
+alone. Nothing of a job is touched here before the write was taken.
 
 What the queue does when the record disagrees with it:
 
@@ -45,7 +51,8 @@ What the queue does when the record disagrees with it:
   job is still on record as running then, and the counts of the database go
   on counting it: the next pass ends it as failed before it starts anything,
   and a pass that cannot leaves it to the next one and to the timer. If the
-  program ends first, the next start-up's walk ends the job (§8.5).
+  program ends first, the next start-up's walk ends the job (§8.5). A job
+  that was stopped has ended by then; that write finds it so and leaves it.
 
 The runner never reads the tenant's switch: the switch governs starts, and
 an accepted job runs to its end.
@@ -71,6 +78,7 @@ from uuid import UUID
 
 from services.agents.admission import AdmissionLimits, JobRef, WaitReason, plan_queue
 from services.agents.start import StartFiled, StartRefused
+from services.agents.stop import StopOutcome
 from services.agents.wording import STEP_FAILED_REASON
 
 logger = logging.getLogger(__name__)
@@ -114,6 +122,16 @@ class QueueStore(Protocol):
         """End a job as failed that its run left on record as running.
 
         A job that has ended meanwhile is left as it is.
+        """
+        ...
+
+    async def stop(
+        self, *, tenant_id: UUID, job_id: UUID, stopped_by: UUID, now: datetime
+    ) -> StopOutcome:
+        """End a queued or running job as stopped, if the person may stop it.
+
+        The transaction has ended when this returns; only ``stopped`` has
+        written anything.
         """
         ...
 
@@ -251,6 +269,56 @@ class Runner:
         self._queue.append(job)
         self._stored[job.job_id] = reason
         await self._settle()
+
+    async def stop(self, *, tenant_id: UUID, job_id: UUID, stopped_by: UUID) -> StopOutcome:
+        """Stop a job, queued or running (ADR-0152 §8.1).
+
+        When this returns ``stopped`` the stop is on record, with who asked
+        for it and when, and the job's package is closed without items. A
+        running job's turn is being closed then, and its place goes to the
+        next in line; a queued job is out of the queue. Who may stop is
+        judged by the store with :func:`services.agents.stop.may_stop`. A
+        stop runs to its end even when its caller is cancelled.
+
+        A press query under way is not called back: its requests end in
+        their thread and what they bring is dropped.
+
+        Args:
+            tenant_id: The tenant of the person who asks.
+            job_id: The job.
+            stopped_by: The person who asks for the stop.
+
+        Returns:
+            What came of it. A write the database does not take is raised
+            to the caller, and the job goes on.
+        """
+        return await asyncio.shield(
+            self._spawn(self._stop(tenant_id=tenant_id, job_id=job_id, stopped_by=stopped_by))
+        )
+
+    async def _stop(self, *, tenant_id: UUID, job_id: UUID, stopped_by: UUID) -> StopOutcome:
+        """Write one stop, then end what still works on the job."""
+        outcome = await self._store.stop(
+            tenant_id=tenant_id, job_id=job_id, stopped_by=stopped_by, now=self._clock()
+        )
+        if outcome != "stopped":
+            return outcome
+        logger.info("agent job %s: it was stopped.", job_id)
+        if not self._cancel_run(job_id):
+            # Queued, or a pass is giving it its place just now: the queue is
+            # changed only between two passes.
+            async with self._pass_lock:
+                if not self._cancel_run(job_id) and job_id in self._stored:
+                    self._drop(job_id)
+        return outcome
+
+    def _cancel_run(self, job_id: UUID) -> bool:
+        """Cancel the run of a job; ``False`` if none is under way."""
+        task = self._tasks.get(job_id)
+        if task is None:
+            return False
+        task.cancel()
+        return True
 
     async def idle(self) -> None:
         """Return when no job runs and no pass or start is under way.

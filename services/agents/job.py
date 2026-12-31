@@ -41,8 +41,13 @@ database, a feed or a model.
   step and before compose, and once more when the case refuses the landing;
   :func:`end_reason` is the rule. A requester who leaves after the last
   check changes nothing: the package lands.
-
-What this module does not do yet: it reads no stop.
+* **A job that was stopped has its turn closed** (§8.1). The runner writes
+  the stop and then cancels the run, which reaches a turn wherever it is:
+  streaming, in a tool call, or waiting for its place. The record says so as
+  well: the job's usage is written after every completion call of a turn,
+  and a job that has ended refuses the write, which closes the turn. The sum
+  of a stopped job therefore counts every call that had reported, those of
+  the step under way included.
 
 A stage that fails ends the job as failed with one fixed reason; a job past
 its grace period, one whose case was closed and one whose requester left,
@@ -64,7 +69,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Final, Literal, Protocol, TypeVar
@@ -357,8 +363,8 @@ class AgentCore(Protocol):
         tool_names: frozenset[str] | None = None,
         turn_key: TurnKey | None = None,
         report_usage: bool = False,
-    ) -> AsyncIterator[Any]:
-        """Run one turn and yield its events."""
+    ) -> AsyncGenerator[Any, None]:
+        """Run one turn and yield its events; closing it gives its place back."""
         ...
 
 
@@ -414,12 +420,16 @@ class _Turn:
     finished: bool = False
     failed: bool = False
 
-    def read(self, event: Any) -> None:
-        """Take what the record needs from one event; a tool's result is never read."""
+    def read(self, event: Any) -> bool:
+        """Take what the record needs from one event; a tool's result is never read.
+
+        Returns:
+            Whether the event reported what a completion call consumed.
+        """
         kind = getattr(event, "event_type", None)
         payload = getattr(event, "payload", None)
         if not isinstance(payload, Mapping):
-            return
+            return False
         if kind == "tool_called":
             self.tool_calls.append(
                 {
@@ -428,12 +438,13 @@ class _Turn:
                 }
             )
         elif kind == "call_usage":
-            usage = payload.get("usage")
-            if isinstance(usage, CallUsage):
-                self.usages.append(usage)
             model = payload.get("model")
             if isinstance(model, str) and model:
                 self.model = model
+            usage = payload.get("usage")
+            if isinstance(usage, CallUsage):
+                self.usages.append(usage)
+                return True
         elif kind == "stream_finished":
             message = payload.get("message")
             content = getattr(message, "content", "")
@@ -443,6 +454,7 @@ class _Turn:
             self.finished = True
         elif kind == "error":
             self.failed = True
+        return False
 
 
 @dataclass
@@ -514,17 +526,18 @@ class _Run:
         )
         self._step = None
 
-    async def _record_usage(self) -> None:
-        total = add_usage(self._usages)
+    async def _record_usage(self, under_way: Sequence[CallUsage] = ()) -> None:
+        """Write the job's sum: its ended steps' calls and those of the turn under way."""
+        total = add_usage([*self._usages, *under_way])
         await self._store.record_usage(usage=total.to_record(), estimated=total.estimated)
 
     async def _try_to_record(self, what: str, write: Awaitable[None]) -> None:
-        """Await a write that must not keep a failing job from its end."""
+        """Await a write that ends neither a turn nor a failing job's way to its end."""
         try:
             await write
         except JobOver:
             raise
-        except Exception as exc:  # noqa: BLE001 — the job's end is still to be written
+        except Exception as exc:  # noqa: BLE001 — a later write carries the job on
             logger.warning(
                 "agent job %s: %s could not be recorded (%s).",
                 self._job.job_id,
@@ -733,16 +746,22 @@ class _Run:
             )
             turn = _Turn()
             try:
-                async for event in self._core.stream_response(
-                    conversation,
-                    system_prompt,
-                    tool_context=self._store.tool_context(),
-                    llm=llm,
-                    tool_names=self._tools,
-                    turn_key=key,
-                    report_usage=True,
-                ):
-                    turn.read(event)
+                async with aclosing(
+                    self._core.stream_response(
+                        conversation,
+                        system_prompt,
+                        tool_context=self._store.tool_context(),
+                        llm=llm,
+                        tool_names=self._tools,
+                        turn_key=key,
+                        report_usage=True,
+                    )
+                ) as events:
+                    async for event in events:
+                        if turn.read(event):
+                            await self._try_to_record(
+                                "its usage so far", self._record_usage(turn.usages)
+                            )
             finally:
                 step.tool_calls = turn.tool_calls
                 if turn.usages or turn.finished:

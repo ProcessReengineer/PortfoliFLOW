@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) 2025-2026 Sönke Pinkernelle
 
-"""Jobs' steps and live turns at a real turn gate (ADR-0152 §3.1, §4.5, §14 "the order").
+"""Jobs' steps and live turns at a real turn gate (ADR-0152 §3.1, §4.5, §8.1, §14 "the order").
 
 The runner drives :func:`services.agents.job.run_job` here, with a record in
 memory and a core whose turns pass a :class:`services.turn_gate.TurnGate` of
 the test's own the way ``AIServiceCore.stream_response`` passes the
 process's: queued under the turn's key, admitted, released when it ends.
 A turn lasts until the test ends it, so what overlaps is observed, not
-timed.
+timed. A stopped job's turn is closed: it gives its place back at once, and
+one that still waits for a place leaves the gate.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from services.agents.limits import MAX_RUNNING_JOBS_PER_PERSON
 from services.agents.plan import PLAN_TOOL_NAME
 from services.agents.press import PressFound
 from services.agents.runner import Runner
+from services.agents.stop import StopOutcome
 from services.ai_models import Conversation
 from services.ai_usage import CallUsage
 from services.cases.proposals import PROPOSAL_TOOL_NAME
@@ -120,6 +122,22 @@ class _Started:
         self, tenant_id: UUID, reasons: Sequence[tuple[UUID, WaitReason]]
     ) -> frozenset[UUID]:
         return frozenset()
+
+
+class _Stoppable(_Started):
+    """The queue's store of a job that is stopped: its end is on record before its run's."""
+
+    def __init__(self) -> None:
+        self.stopped: list[UUID] = []
+
+    async def stop(
+        self, *, tenant_id: UUID, job_id: UUID, stopped_by: UUID, now: datetime
+    ) -> StopOutcome:
+        self.stopped.append(job_id)
+        return "stopped"
+
+    async def fail(self, job: JobRef, *, reason: str, now: datetime) -> None:
+        assert job.job_id in self.stopped
 
 
 async def _no_press(query: str) -> PressFound:
@@ -223,7 +241,7 @@ def _person(job: JobRef) -> TurnKey:
 
 
 @asynccontextmanager
-async def _runner(core: _GatedCore) -> AsyncIterator[Runner]:
+async def _runner(core: _GatedCore, store: _Started | None = None) -> AsyncIterator[Runner]:
     clock = _Clock()
 
     async def run(job: JobRef) -> object:
@@ -231,7 +249,7 @@ async def _runner(core: _GatedCore) -> AsyncIterator[Runner]:
             job, store=_Record(), core=core, press=_no_press, tools=frozenset(), clock=clock
         )
 
-    runner = Runner(store=_Started(), run=run, limits=_LIMITS, clock=clock)
+    runner = Runner(store=store or _Started(), run=run, limits=_LIMITS, clock=clock)
     try:
         yield runner
     finally:
@@ -313,3 +331,55 @@ async def test_a_job_gives_its_place_in_the_gate_back_after_every_step() -> None
         core.end(_key(job))
         await runner.idle()
         assert core.entered == [_key(job), someone, _key(job)]
+
+
+# ---------------------------------------------------------------------------
+# The stop closes the turn (ADR-0152 §8.1)
+# ---------------------------------------------------------------------------
+
+
+async def _stop(runner: Runner, job: JobRef) -> StopOutcome:
+    return await runner.stop(
+        tenant_id=job.tenant_id, job_id=job.job_id, stopped_by=job.requested_by
+    )
+
+
+async def test_a_job_stopped_while_its_step_streams_gives_its_place_in_the_gate_back() -> None:
+    gate = TurnGate(MIN_TURN_CONCURRENCY_LIMIT)
+    core = _GatedCore(gate, steps=2)
+    async with _runner(core, _Stoppable()) as runner:
+        job = _job(uuid4(), uuid4())
+        someone = TurnKey(tenant_id=uuid4(), user_id=uuid4())
+        await runner.take(job, None)
+        await _until(lambda: core.inside == [_key(job)])
+        live = asyncio.create_task(_live_turn(core, someone))
+        await _settled()
+        assert core.entered == [_key(job)]
+
+        assert await _stop(runner, job) == "stopped"
+        await _until(lambda: core.inside == [someone])
+        core.end(someone)
+        await asyncio.wait_for(live, timeout=5)
+        await asyncio.wait_for(runner.idle(), timeout=5)
+        assert core.entered == [_key(job), someone]
+        assert gate.stats().keys == 0
+
+
+async def test_a_job_stopped_while_its_step_waits_for_a_place_leaves_the_gate() -> None:
+    gate = TurnGate(MIN_TURN_CONCURRENCY_LIMIT)
+    core = _GatedCore(gate)
+    async with _runner(core, _Stoppable()) as runner:
+        job = _job(uuid4(), uuid4())
+        someone = TurnKey(tenant_id=uuid4(), user_id=uuid4())
+        live = asyncio.create_task(_live_turn(core, someone))
+        await _until(lambda: core.inside == [someone])
+        await runner.take(job, None)
+        await _until(lambda: gate.stats().waiting == 1)
+
+        assert await _stop(runner, job) == "stopped"
+        await asyncio.wait_for(runner.idle(), timeout=5)
+        assert gate.stats().waiting == 0
+        assert core.entered == [someone]
+        core.end(someone)
+        await asyncio.wait_for(live, timeout=5)
+        assert gate.stats().keys == 0

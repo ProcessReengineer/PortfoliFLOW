@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) 2025-2026 Sönke Pinkernelle
 
-"""The agents' way to the database and to the press: the adapters (ADR-0152 §7.3, §2).
+"""The agents' way to the database and to the press: the adapters (ADR-0152 §2, §7.3, §8.1).
 
 :class:`DbStartStore` is the :class:`services.agents.start.StartStore` over
 the repositories. It is bound to one session inside a tenant's context
@@ -41,7 +41,10 @@ and writes waiting reasons, each inside the job's tenant's context. A job
 that is no longer queued is an answer, not an error. A queued job whose case
 was closed or whose requester left ends as failed when its place comes, and
 a job its run left recorded as running ends as failed as well, both with
-the same three writes (ADR-0152 §8.3). :func:`db_runner` builds the runner
+the same three writes (ADR-0152 §8.3). A stop is these three writes too, by
+the person who asks for it (§8.1): the job's row says who and when, and
+whether that person may is read in the same transaction and judged by
+:func:`services.agents.stop.may_stop`. :func:`db_runner` builds the runner
 of the web process over these adapters.
 
 A log line written here names a job and one of the fixed reasons, never the
@@ -96,6 +99,7 @@ from services.agents.job import (
 from services.agents.press import PRESS_ARTICLES_PER_QUERY, PressFound, PressItem
 from services.agents.runner import Runner
 from services.agents.start import FiledJob, StartCounts, StartFiled, StartRefused, start_job
+from services.agents.stop import StopOutcome, may_stop
 from services.agents.switch import agents_enabled_for_tenant
 from services.ai_service_core import ResolvedLLM
 from services.cases.file_text import file_user_ids, render_case_file_text
@@ -675,6 +679,42 @@ class DbQueueStore:
                 await _end_without_package(db, ended, reason="failed", now=now)
         except (AgentJobEnded, AgentJobNotFound):
             logger.info("agent job %s: it had ended; its record is left as it is.", job.job_id)
+
+    async def stop(
+        self, *, tenant_id: UUID, job_id: UUID, stopped_by: UUID, now: datetime
+    ) -> StopOutcome:
+        """End a queued or running job as stopped — one transaction (ADR-0152 §8.1, §8.3).
+
+        The job's row is written first, as by every writer that ends a job:
+        an open step ends with it, and a job that ended before — landed a
+        moment ago — refuses the write, so nothing of its package is
+        touched. Then the requested package is closed without items and the
+        case gets its ``job_ended`` line; on a closed case only the job's
+        row is written. A person the tenant does not have as an active
+        member may stop nothing.
+        """
+        try:
+            async with tenant_context(self._engine, tenant_id, user_id=stopped_by) as db:
+                jobs = AgentJobRepository(db)
+                row = await jobs.get(job_id)
+                if row is None:
+                    return "unknown"
+                person = await UserRepository(db).get_by_id(stopped_by)
+                if (
+                    person is None
+                    or not person.is_active
+                    or not may_stop(
+                        requested_by=row.requested_by,
+                        person_id=person.id,
+                        is_owner=person.has_role("owner"),
+                    )
+                ):
+                    return "not_allowed"
+                ended = await jobs.stop(job_id, stopped_by=stopped_by, now=now)
+                await _end_without_package(db, ended, reason="stopped", now=now)
+        except AgentJobEnded:
+            return "ended"
+        return "stopped"
 
     async def set_reasons(
         self, tenant_id: UUID, reasons: Sequence[tuple[UUID, WaitReason]]

@@ -9,8 +9,8 @@ package as its result. The record of a job lives in
 decides and drives a job.
 
 So far it holds the rules, the texts of a job's calls, the start of a job,
-the four stages of one job and the queue that says which job runs now. No
-route and no gesture calls it yet:
+the four stages of one job, the queue that says which job runs now and the
+stop. No route and no gesture calls it yet:
 
 * :mod:`services.agents.limits` names the limits of a person and of one job
   (ADR-0152 §3.3, §4.4, §5.1). The limits of the machine and of a tenant
@@ -46,7 +46,9 @@ route and no gesture calls it yet:
 * :mod:`services.agents.runner` holds the tally of the jobs that run on the
   machine and the queue of those that wait: a job starts when a place is
   free, in arrival order, and a waiting job's reason is kept true
-  (ADR-0152 §4.4, §8.6).
+  (ADR-0152 §4.4, §8.6). It is also what stops a job;
+  :mod:`services.agents.stop` says who may and what came of it
+  (ADR-0152 §8.1).
 
 Nothing is re-exported here: a caller imports from the module it needs, so
 pure code never loads more than it asked for.

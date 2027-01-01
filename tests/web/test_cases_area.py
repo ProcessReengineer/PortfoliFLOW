@@ -6811,7 +6811,7 @@ async def test_what_is_kept_from_a_reading_stays_inert(
 
 
 # ---------------------------------------------------------------------------
-# P-AG-3c — accept and discard take the package first (AG3c-01 … AG3c-03;
+# P-AG-3c — accept and discard take the package first (AG3c-01 … AG3c-04;
 # finding 2e-F-1 of the Agents track)
 # ---------------------------------------------------------------------------
 
@@ -6953,3 +6953,63 @@ async def test_an_acceptance_that_waits_for_its_package_holds_no_lock_on_the_cas
         ("pending", None),
         ("pending", None),
     ]
+
+
+@pytest.mark.parametrize("route", ["accept", "discard"])
+async def test_a_request_that_waited_for_the_close_of_its_case_is_told_the_case_is_closed(
+    web_client: AsyncClient,
+    seeded_user: tuple[UUID, str, str],
+    app_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
+    route: str,
+) -> None:
+    """AG3c-04: whether the case is open is read after the package is held.
+
+    Another transaction closes the case as the close route does — it holds
+    the package, discards its items and closes the case — and is still open
+    when the request begins. The request waits for the package and then
+    finds the case closed: it answers the calm closed error, as a request
+    that comes after the close does, and writes nothing.
+    """
+    pm1, email, password = seeded_user
+    case = await _seed_case(app_engine, opened_by=pm1, title="Fee question", opened_at=_T0)
+    proposal_id = await _seed_package(app_engine, pm1, case.id, list(_THREE_ITEMS))
+    await _login(web_client, email, password)
+    csrf = await _session_csrf(web_client, superuser_engine)
+    path = (
+        _accept_path(case.id, proposal_id)
+        if route == "accept"
+        else f"/api/cases/{case.id}/proposals/{proposal_id}/discard?rerender=1"
+    )
+    at = _T0 + timedelta(hours=5)
+
+    async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=pm1) as closing:
+        packages = CaseProposalRepository(closing)
+        held = await packages.claim(proposal_id)
+        assert held is not None
+        for index in range(len(held.items)):
+            await packages.resolve_item(
+                proposal_id, index=index, status="discarded", now=at, note="discarded at close"
+            )
+        await CaseRepository(closing).close(case.id, closed_by=pm1, closing_note="Settled.", now=at)
+        waiting = asyncio.create_task(
+            web_client.post(
+                path, data={"csrf_token": csrf, "accept": ["0", "1"]}, follow_redirects=False
+            )
+        )
+        await _until_a_statement_waits_for_a_lock(superuser_engine)
+    refused = await asyncio.wait_for(waiting, timeout=30)
+
+    assert refused.status_code == 200, refused.text
+    assert refused.headers["HX-Reswap"] == "none"
+    assert cs_text(refused.text, "note") == (
+        "This case is closed — closed cases are read-only and cannot be changed."
+    )
+    async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=pm1) as session:
+        assert await CaseThreadRepository(session).list_for_case(case.id) == []
+        assert await CaseFigureRepository(session).list_for_case(case.id) == []
+    package = await _package_now(app_engine, pm1, proposal_id)
+    assert [(item["status"], item.get("note")) for item in package.items] == [
+        ("discarded", "discarded at close")
+    ] * 3
+    assert package.resolved_at == at

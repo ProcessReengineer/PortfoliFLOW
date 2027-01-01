@@ -5870,7 +5870,9 @@ async def post_case_proposal_accept(
     the first write: an item another request resolved a moment before is
     seen as resolved and ignored, and the package is taken before the case's
     row, so an acceptance and the close of the case wait for each other
-    instead of meeting in a deadlock.
+    instead of meeting in a deadlock. Whether the case is open is read after
+    the package is held: an acceptance that waited for the close of its case
+    answers the calm closed error, as one that comes after the close does.
     """
     form = await _request_form(request)
     chosen = _accepted_indices(form)
@@ -5879,12 +5881,14 @@ async def post_case_proposal_accept(
     touched: set[str] = set()
     try:
         async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db:
+            # The package first, then the case: a close of the case that held
+            # the package is over when the case is read, and is seen.
+            proposal = await _claimed_proposal(db, case_id, proposal_id)
             case = await _writable_case(
                 request, db, case_id, session, section="proposals", action="proposal accept"
             )
             if isinstance(case, HTMLResponse):
                 return case
-            proposal = await _claimed_proposal(db, case_id, proposal_id)
             accepted: list[tuple[int, dict[str, Any], str]] = []
             for index in chosen:
                 if not 0 <= index < len(proposal.items):
@@ -5971,16 +5975,18 @@ async def post_case_proposal_discard(
     (``rerender=1``) and the bundle — the outline's *Proposals* entry follows.
 
     The package is held from its read on (:func:`_claimed_proposal`): an item
-    another request accepted a moment before stays accepted.
+    another request accepted a moment before stays accepted. Whether the case
+    is open is read after the package is held, as in the acceptance.
     """
     engine = _engine(request)
     async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db:
+        # The package first, then the case, as in the acceptance.
+        proposal = await _claimed_proposal(db, case_id, proposal_id)
         case = await _writable_case(
             request, db, case_id, session, section="proposals", action="proposal discard"
         )
         if isinstance(case, HTMLResponse):
             return case
-        proposal = await _claimed_proposal(db, case_id, proposal_id)
         now = _now()
         repo = CaseProposalRepository(db)
         discarded = 0

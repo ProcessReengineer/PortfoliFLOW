@@ -55,9 +55,10 @@ _UX_A6 = "docs/concepts/ux-strand-a6-decisions.md"
 
 #: Family of decision IDs → its pattern and the register that holds its rows.
 _REGISTERS: dict[str, tuple[str, str]] = {
-    # ``D-AG-<strand>-<n>``; the mockup's ``D-AG-M-n`` is another family and
-    # does not match, its strand part being a letter.
+    # ``D-AG-<strand>-<n>``; the mockup's ``D-AG-M-n`` is another family, its
+    # strand part being a letter, with rows of its own in the same register.
     "D-AG": (r"D-AG-\d+[a-z]?-\d+[a-z]?", _AGENTS),
+    "D-AG-M": (r"D-AG-M-\d+[a-z]?", _AGENTS),
     "D-CS-B": (r"D-CS-B-\d+[a-z]?", _CASES),
     "D-CS-M": (r"D-CS-M-\d+[a-z]?", _CASES),
     "D-4a to D-5c": (r"D-[45][a-c]-\d+[a-z]?", _CASES),

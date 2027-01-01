@@ -8,9 +8,11 @@
   (roadmap #089, strands AG-1 to AG-4) settled while building ADR-0152, as
   `D-AG-<strand>-<n>`. These are the small points a decision of record leaves
   to its build: names, shapes, bounds, where a rule lives.
-- **What it does not hold:** the decision of record itself, the alternatives
-  it rejected, or the decisions of the surface mockup (`D-AG-M-n`), which have
-  no citation in the tree yet.
+- **What it also holds:** the choices of the approved surface mockup
+  (M-AG-1 r1), as `D-AG-M-<n>`, each from the moment the tree cites it
+  (section 3). The mockup itself is not in the repository.
+- **What it does not hold:** the decision of record itself or the
+  alternatives it rejected.
 - **Governed by:** ADR-0152 (Agents — background jobs in steps, a budget per
   person, landing in a case as a proposal package). Where a row and the ADR
   differ, the ADR holds and the row is wrong.
@@ -139,3 +141,23 @@ restart). They were filed together with P-AG-2f. Row 20 onward, "the store" is
 | D-AG-2-69 | `web/agent_runner.py` is in pyright's include list, because it is the one place that hands the real `AIServiceCore` to the protocol a run is written against. | `pyproject.toml`, `web/agent_runner.py` |
 | D-AG-2-70 | `CaseProposalRepository.claim_open` returns a case's unresolved packages and holds them until the transaction ends; the close of a case reads them through it. A landing under way is waited for and its items are discarded; a later one is refused. | `core/repositories/case_working_file_repository.py`, `web/routes/cases.py`; tests: `tests/repositories/test_case_working_file_repository.py`, `tests/web/test_cases_area.py` |
 | D-AG-2-71 | The strand's documents were written once, with its last prompt, and not with each of the twelve before it. A rule of the plan, not of the code. | `docs/`, `CHANGELOG.md` |
+
+---
+
+## 3. `D-AG-M-<n>` — the surface mockup's choices, as the tree cites them
+
+The mockup M-AG-1 (revision r1, approved by the owner on 2026-12-29) numbers
+its choices `D-AG-M-1` to `D-AG-M-26`. A row is filed here when the tree first
+cites the choice, in the mockup's own words; a number without a row is a
+choice no file cites yet. Where the build departs from a choice, the row of
+the strand that built it says so.
+
+| ID | The mockup's choice | Where |
+|---|---|---|
+| D-AG-M-1 | The Section is one table in two groups: "At work" — running, then queued, in the order they were asked — and "Ended", newest first. No primary action in the Section head: a job starts on a case. | `web/templates/_partials/agents_section.html`; tests: `tests/web/test_agents_section.py` |
+| D-AG-M-2 | Bounds: jobs at work are always listed in full (a person holds at most six). The Ended group shows 20 rows, then "Show older", the Library's idiom. Filters: State · Case · "Asked by me". No search, and no word on how long a record stays — retention is undecided (§11). | `services/agents/surface.py`, `web/routes/agents.py`; tests: `tests/web/test_agents_section.py` |
+| D-AG-M-3 | Columns: Ask · Case · Asked by · Since · State · Step, then the one act. "Since" is the time of asking — "14:06" today, "27 Dec 15:20" before, in UTC as the review block and the Record stamp — with the elapsed time or the end beneath. | `web/templates/_partials/agents_section.html`, `services/agents/surface.py`; tests: `tests/services/agents/test_surface.py` |
+| D-AG-M-4 | The Step cell says where the job is in words: "Planning" · "Reading the press" · "Step 3 of 6" · "Composing the proposals"; queued: "1st in the queue" over its reason; ended: "5 of 5 steps" · "Ended at step 4 of 6" · "Stopped at step 2 of 5" · "Failed at step 3 of 6" · "Interrupted at step 1 of 4", each with its cause beneath. Never a time, never a percentage (§2). | `services/agents/surface.py`; tests: `tests/services/agents/test_surface.py` |
+| D-AG-M-5 | The six states are `pf-state`, a dot and the word: queued (hollow), running (info), landed (positive), stopped (quiet), failed (error), interrupted (hollow, warn). | `web/static/css/components/agents.css`, `web/templates/_partials/agents_row.html` |
+| D-AG-M-21 | Roles. Owner: everything, Stop on every job at work. Member: starts and Run again; Stop on jobs they asked for. Auditor: reads the Section, the records, the case's line and the package; no Stop, no Run again, no start gesture, no "Asked by me". What a role may not do is not rendered. Rows a member might not see are marked O-7 and nothing is asserted about them. | `web/routes/agents.py`, `web/templates/_partials/agents_section.html`; tests: `tests/web/test_agents_section.py` |
+| D-AG-M-25 | The Assistants subtitle gains a clause: "… the Reading Desk for documents from fund managers, and the agents that work on a longer ask in the background." | `web/templates/_partials/areas/_assistants_body.html`; tests: `tests/web/test_assistants_embedding.py` |

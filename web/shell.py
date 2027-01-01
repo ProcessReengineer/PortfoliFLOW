@@ -212,6 +212,7 @@ _SECTIONS_BY_AREA: dict[str, tuple[SectionMeta, ...]] = {
     "assistants": (
         SectionMeta(slug="shirley", title="Shirley"),
         SectionMeta(slug="reading-desk", title="Reading Desk"),
+        SectionMeta(slug="agents", title="Agents"),
     ),
 }
 

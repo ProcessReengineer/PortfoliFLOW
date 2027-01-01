@@ -30,6 +30,11 @@ The rules:
   before, in UTC, as the review block of a case writes a moment — with the
   time since then beneath it for a job at work and the end for an ended one.
 
+The three reads behind a list — the queued, the running and the ended jobs —
+are three statements, and a job can move on between two of them. It is then
+found twice, and :func:`settle_groups` lists it once, where the later read
+found it.
+
 A number in a sentence is read from the record or from the limit it states.
 Nothing here is a time estimate or a percentage (ADR-0152 §2: the person
 sees "step 3 of 6", not a time).
@@ -42,10 +47,10 @@ a reason are passed through as they stand; what renders them escapes them
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Final, Protocol
+from typing import TYPE_CHECKING, Final, Protocol, TypeVar
 from uuid import UUID
 
 from services.agents.admission import WAIT_REASONS, AdmissionLimits
@@ -90,6 +95,18 @@ _ENDED_WHILE: Final[Mapping[str, str]] = {
 }
 
 
+class _Identified(Protocol):
+    """Anything with an id: a job, for :func:`settle_groups`."""
+
+    @property
+    def id(self) -> Hashable:
+        """What tells one job from another."""
+        ...
+
+
+_Job = TypeVar("_Job", bound=_Identified)
+
+
 class StepStanding(Protocol):
     """What these rules read of a step row: its kind and its title.
 
@@ -108,7 +125,12 @@ class StepStanding(Protocol):
 
 
 class CaseNamed(Protocol):
-    """What these rules read of a job's case: its number and its title."""
+    """What these rules read of a job's case: its id, its number and its title."""
+
+    @property
+    def case_id(self) -> UUID:
+        """The case."""
+        ...
 
     @property
     def case_number(self) -> int:
@@ -172,6 +194,11 @@ class JobRow:
     step: StepCell
     may_stop: bool
 
+    @property
+    def case_badge(self) -> str | None:
+        """The case's badge, "CASE-0042"; ``None`` if the case was not read."""
+        return None if self.case_number is None else case_badge(self.case_number)
+
 
 @dataclass(frozen=True)
 class JobList:
@@ -193,6 +220,36 @@ class JobList:
     ended: tuple[JobRow, ...] = ()
     has_older: bool = False
     cases: tuple[CaseNamed, ...] = ()
+
+
+def case_badge(case_number: int) -> str:
+    """Return a case's badge as the case pages write it: "CASE-0042"."""
+    return f"CASE-{case_number:04d}"
+
+
+def settle_groups(
+    queued: Sequence[_Job], running: Sequence[_Job], ended: Sequence[_Job]
+) -> tuple[list[_Job], list[_Job]]:
+    """Return the queued and the running jobs without those a later read found.
+
+    The three groups are read one after the other, in this order, and a job
+    only ever moves forward: from queued to running, from either to ended.
+    One that moved between two reads is in both; it is listed in the later
+    group, which is where it stands.
+
+    Args:
+        queued: The queued jobs, read first.
+        running: The running jobs, read second.
+        ended: The ended jobs, read last.
+
+    Returns:
+        The queued jobs that are neither running nor ended, and the running
+        jobs that have not ended, each in the order given.
+    """
+    ended_ids = {job.id for job in ended}
+    still_running = [job for job in running if job.id not in ended_ids]
+    moved_on = ended_ids | {job.id for job in still_running}
+    return [job for job in queued if job.id not in moved_on], still_running
 
 
 def ordinal(position: int) -> str:
@@ -412,6 +469,7 @@ __all__ = [
     "JobRow",
     "StepCell",
     "StepStanding",
+    "case_badge",
     "clock_or_day",
     "elapsed_text",
     "ended_cell",
@@ -422,5 +480,6 @@ __all__ = [
     "planned_steps",
     "queued_cell",
     "running_cell",
+    "settle_groups",
     "worked_steps",
 ]

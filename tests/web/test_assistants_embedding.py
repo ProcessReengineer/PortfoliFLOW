@@ -238,7 +238,8 @@ async def test_assistants_reading_desk_section_carries_its_name(
     assert '<h2 class="pf-view__title" id="reading-desk-title">Reading Desk</h2>' in body
     assert 'data-pf-section-link="reading-desk"' in body
     assert re.search(
-        r"Shirley \(the chat assistant\) and\s+the Reading Desk for documents from fund managers\.",
+        r"Shirley \(the chat assistant\) and\s+the Reading Desk for documents from fund managers, "
+        r"and the\s+agents that work on a longer ask in the background\.",
         body,
     )
     assert "Loading Reading Desk" in body

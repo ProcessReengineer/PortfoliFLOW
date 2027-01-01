@@ -790,6 +790,36 @@ def test_the_reading_desk_stylesheet_is_scoped_residue() -> None:
         assert selector.startswith(".pf-reading-desk"), selector
 
 
+def test_the_agents_stylesheet_is_scoped_residue() -> None:
+    """The Agents sheet is scoped rules over shared families, and nothing else.
+
+    As for the Reading Desk's sheet: every rule is one line, `selector {
+    declarations }`, and every selector is scoped to the root `.pf-agents`;
+    the groups' comments name the record question (`Q-UX-S-AG-n`) that
+    retires them. The sheet holds the 34 rules of the approved mockup
+    (M-AG-1 r1) in its nine groups, and `base.html` links it after the
+    component sheet.
+    """
+    source = (_CSS_DIR / "components" / "agents.css").read_text(encoding="utf-8")
+    stripped = re.sub(r"/\*.*?\*/", "", source, flags=re.S)
+    lines = [line for line in stripped.splitlines() if line.strip()]
+    spread = [line for line in lines if not _ONE_LINE_RULE.fullmatch(line)]
+    assert not spread, f"not one rule per line: {spread}"
+    assert len(lines) == 34
+    selectors = [
+        part.strip()
+        for group in re.findall(r"(?m)^([^{};]+?)\s*\{", stripped)
+        for part in group.split(",")
+    ]
+    assert selectors
+    for selector in selectors:
+        assert selector.startswith(".pf-agents "), selector
+    questions = re.findall(r"(?m)^/\* (Q-UX-S-AG-\d+)\b", source)
+    assert questions == [f"Q-UX-S-AG-{number}" for number in range(1, 10)]
+    base = _BASE_HTML.read_text(encoding="utf-8")
+    assert base.index("components/pf_components.css") < base.index("components/agents.css")
+
+
 def test_the_reading_desk_swaps_only_html_refusals() -> None:
     """A 400 / 409 is swapped only where a refusal lands, and only when it is HTML.
 

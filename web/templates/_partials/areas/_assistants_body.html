@@ -4,7 +4,8 @@
         <h1 class="pf-area__title">Assistants</h1>
         <p class="pf-area__subtitle">
             AI-powered automation — Shirley (the chat assistant) and
-            the Reading Desk for documents from fund managers.
+            the Reading Desk for documents from fund managers, and the
+            agents that work on a longer ask in the background.
         </p>
     </header>
 
@@ -22,6 +23,13 @@
 
     {% with section_slug="reading-desk",
             section_body_template="_partials/scraper_section_lazy.html" %}
+        {% include "areas/_section.html" %}
+    {% endwith %}
+
+    {# The Agents Section (ADR-0152 §10.1): the tenant's jobs, listed for
+       every role. The subtitle's last clause is D-AG-M-25. #}
+    {% with section_slug="agents",
+            section_body_template="_partials/agents_section_lazy.html" %}
         {% include "areas/_section.html" %}
     {% endwith %}
 </div>

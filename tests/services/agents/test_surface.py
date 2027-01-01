@@ -18,6 +18,8 @@ Coverage
 * SF-04: since and what stands beneath it.
 * SF-05: people, the case and who may stop.
 * SF-06: an ask, a title and a reason pass through as they stand.
+* SF-07: a job that moved on between two of the list's three reads is
+  listed once, where the later read found it; a case's badge.
 """
 
 from __future__ import annotations
@@ -41,6 +43,7 @@ from services.agents.surface import (
     PLAN_PENDING_TEXT,
     STATE_WORDS,
     StepCell,
+    case_badge,
     clock_or_day,
     elapsed_text,
     ended_cell,
@@ -51,6 +54,7 @@ from services.agents.surface import (
     planned_steps,
     queued_cell,
     running_cell,
+    settle_groups,
 )
 from services.agents.wording import (
     CASE_CLOSED_REASON,
@@ -450,3 +454,54 @@ def test_sf06_an_ask_a_title_and_a_reason_are_not_rewritten() -> None:
     assert row.step.sub == marked
     failed = _row(_job("failed", reason=marked, plan=_PLAN), _marks("plan", "work"))
     assert failed.step.sub == marked
+
+
+# ---------------------------------------------------------------------------
+# SF-07: a job is listed once; a case's badge
+# ---------------------------------------------------------------------------
+
+
+def test_sf07_jobs_that_stood_still_keep_their_groups_and_their_order() -> None:
+    queued = [_job("queued"), _job("queued")]
+    running = [_job("running"), _job("running")]
+    ended = [_job("landed"), _job("failed")]
+    assert settle_groups(queued, running, ended) == (queued, running)
+    assert settle_groups([], [], []) == ([], [])
+
+
+def test_sf07_a_job_that_started_between_two_reads_is_listed_as_running() -> None:
+    waited = _job("queued")
+    started = replace(waited, state="running")
+    other = _job("queued")
+    assert settle_groups([waited, other], [started], []) == ([other], [started])
+
+
+def test_sf07_a_job_that_ended_between_two_reads_is_listed_as_ended() -> None:
+    worked = _job("running")
+    other = _job("running")
+    landed = replace(worked, state="landed")
+    assert settle_groups([], [worked, other], [landed]) == ([], [other])
+
+
+def test_sf07_a_queued_job_that_was_stopped_between_two_reads_is_listed_as_ended() -> None:
+    waited = _job("queued")
+    stopped = replace(waited, state="stopped")
+    assert settle_groups([waited], [], [stopped]) == ([], [])
+
+
+def test_sf07_a_job_found_by_all_three_reads_is_listed_as_ended() -> None:
+    job = _job("queued")
+    assert settle_groups(
+        [job], [replace(job, state="running")], [replace(job, state="failed")]
+    ) == ([], [])
+
+
+def test_sf07_a_cases_badge_has_four_digits_at_least() -> None:
+    assert [case_badge(number) for number in (1, 42, 9999, 12345)] == [
+        "CASE-0001",
+        "CASE-0042",
+        "CASE-9999",
+        "CASE-12345",
+    ]
+    assert _row(_job("running")).case_badge == "CASE-0042"
+    assert _row(_job("running"), cases={}).case_badge is None

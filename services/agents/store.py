@@ -57,7 +57,8 @@ the same three writes, inside their tenant's context on the application's
 engine.
 
 :func:`read_job_list` is what the Agents Section lists (ADR-0152 §10.1). It
-reads inside the caller's session and writes nothing: the jobs, then one
+reads inside the caller's session and writes nothing: the jobs in their
+three groups, each job once though it may move on between two reads, then one
 read each for where their steps stand, for their cases and for their
 packages' item counts, and the names of the people in them. What a row
 says of all that is :mod:`services.agents.surface`'s to decide.
@@ -127,6 +128,7 @@ from services.agents.surface import (
     JobList,
     JobRow,
     job_row,
+    settle_groups,
 )
 from services.agents.switch import agents_enabled_for_tenant
 from services.ai_service_core import ResolvedLLM
@@ -934,6 +936,8 @@ async def read_job_list(
             requested_by=asked_by,
             limit=max(ended_shown, 0) + 1,
         )
+    # A job that moved on between two of the three reads is listed once.
+    queued, running = settle_groups(queued, running, ended)
     has_older = len(ended) > max(ended_shown, 0)
     ended = ended[: max(ended_shown, 0)]
 

@@ -1,0 +1,50 @@
+/* Agents — scoped residue (ui-standards §4, §8 rule 2).
+ *
+ * No family of its own: every rule sits under .pf-agents, is a shared family
+ * in a state the record does not name, and names the record question that
+ * retires it. One rule per line. The root class also wraps the fragments the
+ * surface places on the case page. The rules are those of the approved mockup
+ * (M-AG-1 r1), filed whole; a view that is not built yet uses none of its own. */
+/* Q-UX-S-AG-1 (the question of Q-UX-S-A6-1, -CS-1 and -RD-1): pf-state for a job's six states. */
+.pf-agents .pf-state--queued, .pf-agents .pf-state--interrupted { color: var(--ui-text-secondary); }
+.pf-agents .pf-state--queued::before { background: none; box-shadow: inset 0 0 0 1.5px var(--ui-text-tertiary); }
+.pf-agents .pf-state--running { --dot: var(--ui-semantic-info); }
+.pf-agents .pf-state--landed { --dot: var(--ui-semantic-positive); }
+.pf-agents .pf-state--stopped { color: var(--ui-text-tertiary); }
+.pf-agents .pf-state--failed { --dot: var(--ui-semantic-error); }
+.pf-agents .pf-state--interrupted::before { background: none; box-shadow: inset 0 0 0 1.5px var(--ui-semantic-warn); }
+/* Q-UX-S-AG-2 (the question of Q-UX-S-RD-5): pf-meter as a job's usage against its own limit — a neutral fill, warn near the limit, no mark. */
+.pf-agents .pf-meter { margin: 6px 0 2px; }
+.pf-agents .pf-meter .pf-meter__fill { background: var(--ui-text-secondary); }
+.pf-agents .pf-meter--approaching .pf-meter__fill { background: var(--ui-semantic-warn); }
+.pf-agents .pf-meter--breach .pf-meter__fill { background: var(--ui-semantic-negative); }
+.pf-agents .pf-act b { font-weight: var(--ui-font-weight-medium); font-size: var(--ui-font-scale-lg); }
+/* Q-UX-S-AG-3: pf-thread as one stage or step of a job — a kind tag beside the title, its tools table and its note inside. */
+.pf-agents .pf-thread + .pf-thread { margin-top: var(--ui-space-2); }
+.pf-agents .pf-thread__q .pf-kind { margin-left: var(--ui-space-2); }
+.pf-agents .pf-thread__meta { white-space: normal; text-align: right; }
+.pf-agents .pf-thread .pf-table td + td { color: var(--ui-text-secondary); overflow-wrap: anywhere; }
+.pf-agents .pf-thread .pf-table td:first-child { white-space: nowrap; }
+/* Q-UX-S-AG-4 (Cases scopes the same pf-prose): what an agent wrote, as plain text — line breaks kept, a long address wraps (ADR-0152 §6.6). */
+.pf-agents .pf-prose { margin: 0; max-width: 78ch; color: var(--ui-text-primary); font-size: var(--ui-font-scale-sm); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Q-UX-S-AG-5: pf-setup as a job's plan — the plan's steps counted by the checklist's own marks; no head, the block titles it. */
+.pf-agents .pf-setup { max-width: 78ch; }
+.pf-agents .pf-step:first-child { border-top: 0; }
+.pf-agents .pf-step.is-skipped .pf-step__name { color: var(--ui-text-tertiary); font-weight: var(--ui-font-weight-regular); }
+.pf-agents .pf-step .pf-spin { display: inline-block; margin-left: var(--ui-space-2); vertical-align: middle; }
+/* Q-UX-S-AG-6: pf-inbox as a job's line on its case and in the dock — a spinner in the icon column, one act in the third. */
+.pf-agents .pf-inbox + .pf-inbox { margin-top: var(--ui-space-2); }
+.pf-agents .pf-inbox .pf-spin { margin-top: 4px; }
+.pf-agents .pf-inbox__sub .pf-src { margin-right: var(--ui-space-1); }
+/* Q-UX-S-AG-7 (the question of Q-UX-S-RD-8): the filter bar's baseline and the chip that holds a checkbox. */
+.pf-agents .pf-filters { align-items: flex-end; }
+.pf-agents .pf-chip input { accent-color: var(--ui-text-primary); margin: 0; }
+/* Q-UX-S-AG-8 (the question of Q-UX-S-RD-6): stack gaps and the reading measure of the record's blocks; two acts in a table cell. */
+.pf-agents .pf-blk { margin-top: var(--ui-space-6); }
+.pf-agents .pf-blk ul { max-width: 78ch; margin: 0; padding-left: 18px; color: var(--ui-text-primary); font-size: var(--ui-font-scale-sm); }
+.pf-agents .pf-panel { border-radius: var(--ui-radius-md); }
+.pf-agents .pf-panel .pf-facts:last-child { margin-bottom: 0; }
+.pf-agents .pf-panel + .pf-note, .pf-agents .pf-note + .pf-panel, .pf-agents .pf-note + .pf-scroll-x, .pf-agents .pf-note + .pf-filters { margin-top: var(--ui-space-4); }
+.pf-agents .pf-table td[data-pf-ag="who"], .pf-agents .pf-table td[data-pf-ag="when"] { white-space: nowrap; }
+/* Q-UX-S-AG-9 (finding M-F-1): a pf-sr inside pf-scroll-x escapes the scroll box and widens the page at 125 %; the box becomes its containing block. */
+.pf-agents .pf-scroll-x { position: relative; }

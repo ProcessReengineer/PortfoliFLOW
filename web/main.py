@@ -99,6 +99,7 @@ from services.tenant_resolution import (
 from services.turn_gate import configure_turn_gate
 from web.agent_runner import start_agent_runner, stop_agent_runner
 from web.icons import pf_icon
+from web.routes.agents import router as agents_router
 from web.routes.areas import router as areas_router
 from web.routes.benchmarks_attribution import (
     router as benchmarks_attribution_router,
@@ -633,6 +634,7 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
     app.include_router(tenant_users_router, tags=["tenant-users"])
     app.include_router(scraper_router, tags=["scraper"])
     app.include_router(reading_desk_router, tags=["reading-desk"])
+    app.include_router(agents_router, tags=["agents"])
     app.include_router(shell_router, tags=["shell"])
     app.include_router(cmd_search_router, tags=["cmd-search"])
     app.include_router(super_admin_router)

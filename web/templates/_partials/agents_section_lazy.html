@@ -1,0 +1,17 @@
+{# Agents section lazy-load shell (ADR-0152 §10.1).
+
+   Mirrors scraper_section_lazy.html: on first visibility, HTMX fetches
+   /api/agents/section and replaces this wrapper with the Section's list.
+   ``hx-swap="outerHTML"`` is load-bearing — the lazy container must not
+   survive the swap. A hidden Section never intersects, so the list costs
+   nothing until the Section is opened. #}
+
+<div class="pf-section__lazy"
+     hx-get="/api/agents/section"
+     hx-trigger="intersect once"
+     hx-target="this"
+     hx-swap="outerHTML">
+    <p class="pf-section__lazy-skeleton" aria-live="polite">
+        Loading Agents&hellip;
+    </p>
+</div>

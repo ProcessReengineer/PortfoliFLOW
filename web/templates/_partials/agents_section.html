@@ -1,0 +1,67 @@
+{# The Agents Section's list (ADR-0152 §10.1; M-AG-1 r1, views A1 and A2:
+   lines 8554-8712 and 9065-9073). Loaded by agents_section_lazy.html, and
+   re-rendered whole by its own filter form and by "Show older"; the stamp
+   in the Section's head is written out of band with it.
+
+   One table in two groups (D-AG-M-1): the jobs at work in the order they
+   were asked, then the ended ones, newest first, a page at a time (D-AG-M-2).
+   The columns are D-AG-M-3's, the Step cell's words D-AG-M-4's, the states
+   D-AG-M-5's. What a role may not use is not rendered (D-AG-M-21).
+
+   Everything a person or a model wrote — the ask, a step's title, a reason,
+   a case's title, a name — is escaped by autoescape and nothing else
+   (ADR-0152 §6.6).
+
+   Context (web/routes/agents.py::agents_section): jobs (a
+   services.agents.surface.JobList), filters (state, case, mine as the
+   controls hold them), case_options, can_start, older_href, as_of. #}
+<div class="pf-agents" data-pf-ag="root">
+{% if not jobs.any_job %}
+    <div class="pf-empty" data-pf-ag="empty">
+        <p class="pf-empty__lead">No agent has worked here yet.</p>
+        {% if can_start %}<p>An agent is Shirley working on a longer ask in the background. Start one on a case — with <b>Start agent…</b> on the case page, or in the dock while Shirley is consulting for a case. Its proposals land in that case for review. <a href="/cases">Go to Cases</a></p>
+        {% else %}<p>What agents prepare for the team's cases is listed here, step by step.</p>{% endif %}
+    </div>
+{% else %}
+<form class="pf-filters" data-pf-ag="filters"
+      hx-get="/api/agents/section"
+      hx-target="closest [data-pf-ag='root']"
+      hx-swap="outerHTML"
+      hx-trigger="change">
+    <label class="pf-filters__field"><span class="pf-label">State</span>
+        <select class="pf-select" name="state">
+            <option value=""{% if not filters.state %} selected{% endif %}>All states</option>
+            <option value="at-work"{% if filters.state == "at-work" %} selected{% endif %}>At work — queued or running</option>
+            <option value="landed"{% if filters.state == "landed" %} selected{% endif %}>Landed</option>
+            <option value="stopped"{% if filters.state == "stopped" %} selected{% endif %}>Stopped</option>
+            <option value="failed"{% if filters.state == "failed" %} selected{% endif %}>Failed</option>
+            <option value="interrupted"{% if filters.state == "interrupted" %} selected{% endif %}>Interrupted</option>
+        </select></label>
+    <label class="pf-filters__field"><span class="pf-label">Case</span>
+        <select class="pf-select" name="case">
+            <option value=""{% if not filters.case %} selected{% endif %}>All cases</option>
+            {% for case in case_options %}<option value="{{ case.value }}"{% if filters.case == case.value %} selected{% endif %}>{{ case.badge }} · {{ case.title }}</option>{% endfor %}
+        </select></label>
+    {% if can_start %}<label class="pf-chip"><input type="checkbox" name="mine" value="1"{% if filters.mine %} checked{% endif %}> Asked by me</label>{% endif %}
+</form>
+
+<div class="pf-scroll-x"><table class="pf-table" data-pf-ag="table">
+    <thead><tr><th>Ask</th><th>Case</th><th>Asked by</th><th>Since</th><th>State</th><th>Step</th><th><span class="pf-sr">Actions</span></th></tr></thead>
+    <tbody>
+        {% if jobs.running or jobs.queued %}
+            <tr class="pf-table__group"><td colspan="7">At work <span class="pf-table__group-note">— {{ jobs.running|length }} running · {{ jobs.queued|length }} queued, in the order they were asked</span></td></tr>
+            {% for row in jobs.running %}{% include "_partials/agents_row.html" %}{% endfor %}
+            {% for row in jobs.queued %}{% include "_partials/agents_row.html" %}{% endfor %}
+        {% endif %}
+        {% if jobs.ended %}
+            <tr class="pf-table__group"><td colspan="7">Ended <span class="pf-table__group-note">— newest first</span></td></tr>
+            {% for row in jobs.ended %}{% include "_partials/agents_row.html" %}{% endfor %}
+            {% if older_href %}
+                <tr class="pf-table__older" data-pf-ag="older"><td colspan="7"><button type="button" class="pf-btn pf-btn--quiet" hx-get="{{ older_href }}" hx-target="closest [data-pf-ag='root']" hx-swap="outerHTML">Show older</button></td></tr>
+            {% endif %}
+        {% endif %}
+    </tbody>
+</table></div>
+{% endif %}
+</div>
+<span class="pf-view__asof" id="agents-asof" hx-swap-oob="outerHTML">As of {{ as_of }} UTC</span>

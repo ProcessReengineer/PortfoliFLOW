@@ -35,6 +35,9 @@ Coverage
   is an active member of the tenant.
 * JS-14: a step completed as failed keeps its model and its usage when the
   job fails after it.
+* JS-15: what an open step has left so far — its tools, its usage and its
+  model — and the job's sum are one write; a stopped job keeps them on the
+  step's row; a write the step does not take leaves the sum unwritten.
 
 All moments are fixed; the limits are read from their module.
 """
@@ -50,6 +53,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from core.exceptions import AgentJobStateInvalid
 from core.repositories import (
     AgentJobRepository,
     CaseConversationRepository,
@@ -384,6 +388,8 @@ async def test_js07_a_job_that_has_ended_refuses_every_call(
     with pytest.raises(JobOver):
         await store.complete_step(step_id, outcome="ended", now=_T4)
     with pytest.raises(JobOver):
+        await store.record_step(step_id, tool_calls=[], job_usage={"total_tokens": 1})
+    with pytest.raises(JobOver):
         await store.store_plan({"steps": []})
     with pytest.raises(JobOver):
         await store.record_usage(usage={"total_tokens": 1}, estimated=False)
@@ -398,6 +404,7 @@ async def test_js07_a_job_that_has_ended_refuses_every_call(
     assert row is not None
     assert row.state == "stopped"
     assert row.plan is None
+    assert row.usage == {}
     assert [(step.kind, step.outcome) for step in steps] == [("plan", "stopped")]
 
 
@@ -529,6 +536,90 @@ async def test_js14_a_failed_step_keeps_its_model_and_usage_when_the_job_fails_a
     assert steps[0].ended_at == _T3
     assert steps[0].model == "model/work"
     assert steps[0].usage == usage
+
+
+# ---------------------------------------------------------------------------
+# JS-15: what an open step has left so far (ADR-0152 §11)
+# ---------------------------------------------------------------------------
+
+_CALLS = [{"name": "get_case", "arguments": {"case_number": 31}}]
+_STEP_USAGE = {"prompt_tokens": 200, "completion_tokens": 20, "total_tokens": 220}
+_JOB_USAGE = {"prompt_tokens": 300, "completion_tokens": 30, "total_tokens": 330}
+
+
+async def _job_and_steps(app_engine: AsyncEngine, job: JobRef) -> tuple[Any, list[Any]]:
+    async with tenant_context(app_engine, job.tenant_id) as session:
+        row = await AgentJobRepository(session).get(job.job_id)
+        steps = await AgentJobRepository(session).list_steps(job.job_id)
+    assert row is not None
+    return row, steps
+
+
+async def test_js15_an_open_steps_record_and_the_jobs_sum_are_written_together(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    job, _, _ = await _running_job(app_engine, seed_tenant, "JS15")
+    store = _store(app_engine, job)
+    step_id = await store.open_step(kind="work", now=_T3, title="Gather the figures")
+
+    await store.record_step(
+        step_id,
+        tool_calls=[],
+        model="model/work",
+        usage=_STEP_USAGE,
+        usage_estimated=True,
+        job_usage=_JOB_USAGE,
+        job_usage_estimated=True,
+    )
+
+    row, [step] = await _job_and_steps(app_engine, job)
+    assert (row.state, row.usage, row.usage_estimated) == ("running", _JOB_USAGE, True)
+    assert step.is_open
+    assert (step.tool_calls, step.model) == ([], "model/work")
+    assert (step.usage, step.usage_estimated) == (_STEP_USAGE, True)
+
+    # A tool was called: the step's row is written, the job's sum is not.
+    await store.record_step(step_id, tool_calls=_CALLS, usage=_STEP_USAGE, usage_estimated=True)
+
+    row, [step] = await _job_and_steps(app_engine, job)
+    assert (row.usage, row.usage_estimated) == (_JOB_USAGE, True)
+    assert step.is_open
+    assert (step.tool_calls, step.model) == (_CALLS, "model/work")
+
+
+async def test_js15_a_stopped_job_keeps_what_its_open_step_had_on_record(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    job, _, _ = await _running_job(app_engine, seed_tenant, "JS15S")
+    store = _store(app_engine, job)
+    step_id = await store.open_step(kind="work", now=_T3, title="Gather the figures")
+    await store.record_step(
+        step_id, tool_calls=_CALLS, model="model/work", usage=_STEP_USAGE, job_usage=_JOB_USAGE
+    )
+    async with tenant_context(app_engine, job.tenant_id, user_id=job.requested_by) as session:
+        await AgentJobRepository(session).stop(job.job_id, stopped_by=job.requested_by, now=_T4)
+
+    row, [step] = await _job_and_steps(app_engine, job)
+    assert (row.state, row.usage) == ("stopped", _JOB_USAGE)
+    assert (step.outcome, step.ended_at) == ("stopped", _T4)
+    assert (step.tool_calls, step.model, step.usage) == (_CALLS, "model/work", _STEP_USAGE)
+
+
+async def test_js15_a_record_the_step_does_not_take_leaves_the_jobs_sum_unwritten(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    """One transaction: the sum is not written when the step's row is refused."""
+    job, _, _ = await _running_job(app_engine, seed_tenant, "JS15T")
+    store = _store(app_engine, job)
+    step_id = await store.open_step(kind="work", now=_T3)
+    await store.complete_step(step_id, outcome="ended", now=_T4, usage=_STEP_USAGE)
+
+    with pytest.raises(AgentJobStateInvalid):
+        await store.record_step(step_id, tool_calls=_CALLS, job_usage=_JOB_USAGE)
+
+    row, [step] = await _job_and_steps(app_engine, job)
+    assert (row.state, row.usage) == ("running", {})
+    assert (step.tool_calls, step.usage) == ([], _STEP_USAGE)
 
 
 # ---------------------------------------------------------------------------

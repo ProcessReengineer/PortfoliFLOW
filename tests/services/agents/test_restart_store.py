@@ -11,8 +11,9 @@ Coverage
 --------
 * RW-01: a tenant's running and queued jobs are returned, each with what the
   queue needs of it; another tenant's are not.
-* RW-02: an interrupted job leaves its step record, a package closed without
-  items and one ``job_ended`` line; a second time nothing is written.
+* RW-02: an interrupted job leaves its step record — the open step's tools,
+  usage and model as they were written — a package closed without items and
+  one ``job_ended`` line; a second time nothing is written.
 * RW-03: on a closed case only the job's row is written.
 * RW-04: a queued job is not interrupted.
 """
@@ -77,7 +78,12 @@ async def test_rw02_an_interrupted_job_leaves_its_steps_a_closed_package_and_one
     steps = DbJobStore(app_engine, filed.job, default_base_url="", database_url="")
     ended = await steps.open_step(kind="plan", now=STARTED_AT)
     await steps.complete_step(ended, outcome="ended", now=_LATER, note="done")
-    await steps.open_step(kind="work", now=_LATER, title="Gather the figures")
+    at_work = await steps.open_step(kind="work", now=_LATER, title="Gather the figures")
+    calls = [{"name": "get_case", "arguments": {"case_number": 31}}]
+    usage = {"prompt_tokens": 200, "completion_tokens": 20, "total_tokens": 220}
+    await steps.record_step(
+        at_work, tool_calls=calls, model="model/work", usage=usage, job_usage=usage
+    )
     store = _store(app_engine, superuser_engine)
 
     assert await store.interrupt(filed.job, reason=RESTARTED_REASON, now=_RESTART) is True
@@ -90,6 +96,11 @@ async def test_rw02_an_interrupted_job_leaves_its_steps_a_closed_package_and_one
         ("work", "interrupted", _RESTART),
     ]
     assert record.steps[0].note == "done"
+    # What the step's calls had left before the restart stays on its row (ADR-0152 §11).
+    interrupted = record.steps[1]
+    assert (interrupted.tool_calls, interrupted.model) == (calls, "model/work")
+    assert (interrupted.usage, interrupted.note) == (usage, None)
+    assert record.job.usage == usage
 
     again = await store.interrupt(
         filed.job, reason=RESTARTED_REASON, now=_RESTART + timedelta(minutes=1)

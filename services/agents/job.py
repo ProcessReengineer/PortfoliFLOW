@@ -15,6 +15,11 @@ database, a feed or a model.
 * **Each stage is on record as it starts and as it ends** (§2, §11): a step
   row is opened before the stage does anything and completed when it has
   ended. The plan is stored before the press is read.
+* **A work step's row is written while the step works** (§11): its tools so
+  far when a tool is called, and its tools, its usage and its model when a
+  completion call reports what it consumed. A step that is stopped, fails
+  or is interrupted therefore keeps on its row what had been written before
+  its end was.
 * **The plan call reads the ask and the working file** and is handed
   exactly the plan tool, forced (§2.1, §6.3). **The press stage runs the
   planned queries as written**; no model chooses one (§2.2).
@@ -44,11 +49,12 @@ database, a feed or a model.
 * **A job that was stopped has its turn closed** (§8.1). The runner writes
   the stop and then cancels the run, which reaches a turn wherever it is:
   streaming, in a tool call, or waiting for its place. The record says so as
-  well: the job's usage is written after every completion call of a turn,
-  and a job that has ended refuses the write, which closes the turn. The sum
-  of a stopped job therefore counts every call whose usage was written before
-  the stop was, those of the step under way included; a call that reported in
-  between is not in it.
+  well: the step's row and the job's usage are written after every
+  completion call of a turn, in one transaction, and a job that has ended
+  refuses the write, which closes the turn. The sum of a stopped job
+  therefore counts every call whose usage was written before the stop was,
+  those of the step under way included, and the row of the stopped step
+  counts the same calls; a call that reported in between is in neither.
 
 A stage that fails ends the job as failed with one fixed reason; a job past
 its grace period, one whose case was closed and one whose requester left,
@@ -116,6 +122,10 @@ JobOutcome = Literal["landed", "failed", "over"]
 ended elsewhere and the run wrote nothing more."""
 
 StepOutcome = Literal["ended", "round_limit"]
+
+_Read = Literal["tool", "usage"]
+"""What an event of a turn gave the record: a tool that was called, or what a
+completion call consumed."""
 
 _PLAN: Final = "plan"
 _PRESS: Final = "press"
@@ -293,6 +303,25 @@ class JobStore(Protocol):
         """Complete the row of a step that ends now."""
         ...
 
+    async def record_step(
+        self,
+        step_id: UUID,
+        *,
+        tool_calls: list[dict[str, Any]],
+        model: str | None = None,
+        usage: dict[str, int] | None = None,
+        usage_estimated: bool = False,
+        job_usage: dict[str, int] | None = None,
+        job_usage_estimated: bool = False,
+    ) -> None:
+        """Write what the open step has left so far.
+
+        With ``job_usage`` the job's usage is replaced by that sum in the
+        same transaction, so a step's row and its job never count different
+        calls.
+        """
+        ...
+
     async def store_plan(self, plan: dict[str, Any]) -> None:
         """Store the job's plan."""
         ...
@@ -421,16 +450,18 @@ class _Turn:
     finished: bool = False
     failed: bool = False
 
-    def read(self, event: Any) -> bool:
+    def read(self, event: Any) -> _Read | None:
         """Take what the record needs from one event; a tool's result is never read.
 
         Returns:
-            Whether the event reported what a completion call consumed.
+            ``"tool"`` when the event named a tool that was called,
+            ``"usage"`` when it reported what a completion call consumed,
+            ``None`` for every other event.
         """
         kind = getattr(event, "event_type", None)
         payload = getattr(event, "payload", None)
         if not isinstance(payload, Mapping):
-            return False
+            return None
         if kind == "tool_called":
             self.tool_calls.append(
                 {
@@ -438,14 +469,15 @@ class _Turn:
                     "arguments": _arguments(payload.get("arguments")),
                 }
             )
-        elif kind == "call_usage":
+            return "tool"
+        if kind == "call_usage":
             model = payload.get("model")
             if isinstance(model, str) and model:
                 self.model = model
             usage = payload.get("usage")
             if isinstance(usage, CallUsage):
                 self.usages.append(usage)
-                return True
+                return "usage"
         elif kind == "stream_finished":
             message = payload.get("message")
             content = getattr(message, "content", "")
@@ -455,7 +487,7 @@ class _Turn:
             self.finished = True
         elif kind == "error":
             self.failed = True
-        return False
+        return None
 
 
 @dataclass
@@ -527,10 +559,29 @@ class _Run:
         )
         self._step = None
 
-    async def _record_usage(self, under_way: Sequence[CallUsage] = ()) -> None:
-        """Write the job's sum: its ended steps' calls and those of the turn under way."""
-        total = add_usage([*self._usages, *under_way])
+    async def _record_usage(self) -> None:
+        """Write the job's sum: the calls of its steps so far."""
+        total = add_usage(self._usages)
         await self._store.record_usage(usage=total.to_record(), estimated=total.estimated)
+
+    async def _record_step(self, step: _OpenStep, turn: _Turn, *, with_sum: bool) -> None:
+        """Write the open step's tools, usage and model so far (ADR-0152 §11).
+
+        After a call that reported what it consumed the job's sum goes with
+        it, in the store's one transaction: its ended steps' calls and
+        those of the turn under way.
+        """
+        so_far = add_usage(turn.usages)
+        total = add_usage([*self._usages, *turn.usages])
+        await self._store.record_step(
+            step.step_id,
+            tool_calls=list(turn.tool_calls),
+            model=turn.model,
+            usage=so_far.to_record() if turn.usages else None,
+            usage_estimated=bool(turn.usages) and so_far.estimated,
+            job_usage=total.to_record() if with_sum else None,
+            job_usage_estimated=with_sum and total.estimated,
+        )
 
     async def _try_to_record(self, what: str, write: Awaitable[None]) -> None:
         """Await a write that ends neither a turn nor a failing job's way to its end."""
@@ -759,9 +810,16 @@ class _Run:
                     )
                 ) as events:
                     async for event in events:
-                        if turn.read(event):
+                        seen = turn.read(event)
+                        if seen == "tool":
                             await self._try_to_record(
-                                "its usage so far", self._record_usage(turn.usages)
+                                "its tools so far",
+                                self._record_step(step, turn, with_sum=False),
+                            )
+                        elif seen == "usage":
+                            await self._try_to_record(
+                                "its usage so far",
+                                self._record_step(step, turn, with_sum=True),
                             )
             finally:
                 step.tool_calls = turn.tool_calls

@@ -22,7 +22,10 @@ Shape mirrors the other tenant-scoped repositories: a tenant-scoped
   ("an ended job's rows are not changed", ADR-0152 §11).
 * **Steps.** A step row is written when the step starts
   (:meth:`AgentJobRepository.open_step`) and completed when it ends
-  (:meth:`AgentJobRepository.complete_step`). A job has at most one open
+  (:meth:`AgentJobRepository.complete_step`). While it is open, its tools,
+  its usage and its model are written as they come
+  (:meth:`AgentJobRepository.record_step`), so a step that is closed from
+  outside keeps what its calls had left. A job has at most one open
   step. A job that is stopped, fails or is interrupted closes its open step
   in the same write, with the job's end as the step's outcome; a job cannot
   land while a step is open.
@@ -735,6 +738,77 @@ class AgentJobRepository(BaseRepository):
             "ended_at": now,
             "note": note,
             "tool_calls": calls,
+            "usage": consumed,
+            "usage_estimated": bool(usage_estimated),
+        }
+        if model is not None:
+            values["model"] = model
+        row = (
+            await self._session.execute(
+                update(AgentJobStep)
+                .where(AgentJobStep.id == step_id)
+                .values(**values)
+                .returning(*_STEP_COLUMNS)
+            )
+        ).one()
+        return AgentJobStepDTO(**row._mapping)
+
+    async def record_step(
+        self,
+        step_id: UUID,
+        *,
+        tool_calls: list,
+        model: str | None = None,
+        usage: dict | None = None,
+        usage_estimated: bool = False,
+    ) -> AgentJobStepDTO:
+        """Write what an open step of a running job has left so far (ADR-0152 §11).
+
+        The row then holds the tools called, the usage and the model while
+        the step works, and keeps them when the job is stopped, fails or is
+        interrupted under it: those writes close the row and change nothing
+        else on it.
+
+        Args:
+            step_id: The step.
+            tool_calls: The tools called so far with their arguments, in order.
+            model: The model that answered (ADR-0146); ``None`` keeps what
+                the row holds.
+            usage: What the step has consumed so far, stored as given.
+            usage_estimated: Whether any part of the usage is an estimate.
+
+        Raises:
+            AgentJobInvalid: On tool calls of another shape, or a usage that
+                is not an object.
+            AgentJobNotFound: If the active tenant has no step by this id.
+            AgentJobEnded: If the step's job has ended.
+            AgentJobStateInvalid: If the step's job is not running, or the
+                step has ended already.
+        """
+        _validate_tool_calls(tool_calls)
+        consumed = {} if usage is None else usage
+        if not isinstance(consumed, dict):
+            raise _invalid("A step's usage must be an object.", "usage")
+        found = (
+            await self._session.execute(
+                select(AgentJobStep.job_id).where(AgentJobStep.id == step_id)
+            )
+        ).one_or_none()
+        if found is None:
+            raise AgentJobNotFound(f"Cannot record a step: no step {step_id} in this tenant.")
+        # The job first, then the step: every writer locks in this order.
+        await self._lock_in(found.job_id, frozenset({"running"}), action="record a step")
+        step = (
+            await self._session.execute(
+                select(AgentJobStep.ended_at).where(AgentJobStep.id == step_id).with_for_update()
+            )
+        ).one()
+        if step.ended_at is not None:
+            raise AgentJobStateInvalid(
+                f"Cannot record a step: step {step_id} has ended.", field="steps"
+            )
+        values: dict[str, Any] = {
+            "tool_calls": tool_calls,
             "usage": consumed,
             "usage_estimated": bool(usage_estimated),
         }

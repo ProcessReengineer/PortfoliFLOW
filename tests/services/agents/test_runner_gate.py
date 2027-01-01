@@ -93,6 +93,9 @@ class _Record:
     async def complete_step(self, step_id: UUID, **_: Any) -> None:
         return None
 
+    async def record_step(self, step_id: UUID, **_: Any) -> None:
+        return None
+
     async def store_plan(self, plan: dict[str, Any]) -> None:
         return None
 

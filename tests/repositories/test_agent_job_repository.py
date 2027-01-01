@@ -23,6 +23,9 @@ Coverage
 * AJ-08: the queue in arrival order; the list and its filters.
 * AJ-09: cross-tenant invisibility of every read and every write.
 * AJ-10: nothing of a job enters ``audit_log``.
+* AJ-11: an open step's record is written while it works; a job that is
+  stopped, fails or is interrupted keeps it on the closed row; what the
+  write refuses.
 
 All moments are fixed; none derives from the day the suite runs.
 """
@@ -70,6 +73,7 @@ _T3 = _T0 + timedelta(minutes=3)
 
 _ASK = "Prepare the general meeting of fund X"
 _LIMITS = {"work_steps": 6, "press_queries": 3, "minutes": 20, "tokens": 800_000}
+_CALLS = [{"name": "get_case", "arguments": {"case_number": 42}}]
 
 Action = Callable[[AgentJobRepository, UUID, UUID], Awaitable[object]]
 
@@ -441,6 +445,26 @@ async def test_aj04_a_step_of_an_ended_job_cannot_be_completed(
     assert (closed.outcome, closed.ended_at, closed.note) == ("stopped", _T2, None)
 
 
+async def test_aj04_a_step_of_an_ended_job_takes_no_record(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    tenant_id, user_id, case_id = await _setting(app_engine, seed_tenant, "AJ-04R")
+    job = await _job_in(app_engine, tenant_id, user_id, case_id, "running")
+    async with tenant_context(app_engine, tenant_id, user_id=user_id) as session:
+        repo = AgentJobRepository(session)
+        step = await repo.open_step(job.id, kind="work", now=_T1)
+        await repo.stop(job.id, stopped_by=user_id, now=_T2)
+    [closed] = await _steps(app_engine, tenant_id, job.id)
+
+    async with tenant_context(app_engine, tenant_id, user_id=user_id) as session:
+        with pytest.raises(AgentJobEnded):
+            await AgentJobRepository(session).record_step(
+                step.id, tool_calls=_CALLS, usage={"total_tokens": 9}
+            )
+    assert await _steps(app_engine, tenant_id, job.id) == [closed]
+    assert (closed.tool_calls, closed.usage) == ([], {})
+
+
 # ---------------------------------------------------------------------------
 # AJ-05: steps
 # ---------------------------------------------------------------------------
@@ -582,6 +606,118 @@ async def test_aj06_a_job_cannot_land_over_an_open_step(
 
 
 # ---------------------------------------------------------------------------
+# AJ-11: an open step's record is written while it works (ADR-0152 §11)
+# ---------------------------------------------------------------------------
+
+
+async def test_aj11_an_open_steps_record_is_written_while_it_works(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    tenant_id, user_id, case_id = await _setting(app_engine, seed_tenant, "AJ-11")
+    job = await _job_in(app_engine, tenant_id, user_id, case_id, "running")
+
+    async with tenant_context(app_engine, tenant_id, user_id=user_id) as session:
+        repo = AgentJobRepository(session)
+        step = await repo.open_step(job.id, kind="work", now=_T1, title="Fees")
+
+        first = await repo.record_step(
+            step.id, tool_calls=[], model="vendor/model-a", usage={"total_tokens": 220}
+        )
+        assert first.is_open
+        assert (first.tool_calls, first.model) == ([], "vendor/model-a")
+        assert (first.usage, first.usage_estimated) == ({"total_tokens": 220}, False)
+
+        # A tool was called: no model is named, and the row keeps the one it holds.
+        second = await repo.record_step(
+            step.id, tool_calls=_CALLS, usage={"total_tokens": 550}, usage_estimated=True
+        )
+        assert second.is_open
+        assert (second.tool_calls, second.model) == (_CALLS, "vendor/model-a")
+        assert (second.usage, second.usage_estimated) == ({"total_tokens": 550}, True)
+        assert (second.title, second.started_at, second.note) == ("Fees", _T1, None)
+        assert await repo.list_steps(job.id) == [second]
+
+        # Before any call has reported the row holds the tools and no usage.
+        third = await repo.record_step(step.id, tool_calls=_CALLS)
+        assert (third.usage, third.usage_estimated, third.model) == ({}, False, "vendor/model-a")
+
+        done = await repo.complete_step(
+            step.id,
+            outcome="ended",
+            now=_T2,
+            note="Read.",
+            tool_calls=_CALLS,
+            model="vendor/model-b",
+            usage={"total_tokens": 990},
+        )
+        assert (done.tool_calls, done.model, done.usage) == (
+            _CALLS,
+            "vendor/model-b",
+            {"total_tokens": 990},
+        )
+
+
+@pytest.mark.parametrize("state", ["stopped", "failed", "interrupted"])
+async def test_aj11_an_end_keeps_what_the_open_step_had_on_record(
+    app_engine: AsyncEngine, seed_tenant, state: str
+) -> None:
+    tenant_id, user_id, case_id = await _setting(app_engine, seed_tenant, f"AJ-11-{state}")
+    job = await _job_in(app_engine, tenant_id, user_id, case_id, "running")
+
+    async with tenant_context(app_engine, tenant_id, user_id=user_id) as session:
+        repo = AgentJobRepository(session)
+        step = await repo.open_step(job.id, kind="work", now=_T1, title="Fees")
+        await repo.record_step(
+            step.id,
+            tool_calls=_CALLS,
+            model="vendor/model-a",
+            usage={"total_tokens": 550},
+            usage_estimated=True,
+        )
+        await _WRITES[_ENDINGS[state]](repo, job.id, user_id)
+
+    [closed] = await _steps(app_engine, tenant_id, job.id)
+    assert (closed.outcome, closed.ended_at, closed.note) == (state, _T3, None)
+    assert (closed.tool_calls, closed.model) == (_CALLS, "vendor/model-a")
+    assert (closed.usage, closed.usage_estimated) == ({"total_tokens": 550}, True)
+
+
+async def test_aj11_record_refusals(app_engine: AsyncEngine, seed_tenant) -> None:
+    tenant_id, user_id, case_id = await _setting(app_engine, seed_tenant, "AJ-11R")
+    job = await _job_in(app_engine, tenant_id, user_id, case_id, "running")
+
+    async with tenant_context(app_engine, tenant_id, user_id=user_id) as session:
+        repo = AgentJobRepository(session)
+        with pytest.raises(AgentJobNotFound):
+            await repo.record_step(uuid4(), tool_calls=[])
+
+        step = await repo.open_step(job.id, kind="work", now=_T1)
+        # No raw tool result, while the step works as when it ends.
+        for bad in (
+            "get_case",
+            [{"name": "get_case"}],
+            [{"name": "get_case", "arguments": {}, "result": "CASE-0042 ..."}],
+            [{"name": "", "arguments": {}}],
+            [{"name": "get_case", "arguments": "42"}],
+        ):
+            with pytest.raises(AgentJobInvalid) as excinfo:
+                await repo.record_step(step.id, tool_calls=bad)
+            assert excinfo.value.field == "tool_calls"
+        with pytest.raises(AgentJobInvalid) as excinfo:
+            await repo.record_step(step.id, tool_calls=[], usage=[1])
+        assert excinfo.value.field == "usage"
+        [still_open] = await repo.list_steps(job.id)
+        assert still_open == step
+
+        # A step that has ended takes no record.
+        done = await repo.complete_step(step.id, outcome="ended", now=_T2, tool_calls=_CALLS)
+        with pytest.raises(AgentJobStateInvalid) as excinfo:
+            await repo.record_step(step.id, tool_calls=[])
+        assert excinfo.value.field == "steps"
+        assert await repo.list_steps(job.id) == [done]
+
+
+# ---------------------------------------------------------------------------
 # AJ-07: the counts
 # ---------------------------------------------------------------------------
 
@@ -695,6 +831,8 @@ async def test_aj09_another_tenant_sees_and_writes_nothing(
                     await _WRITES[name](repo, job.id, user_b)
         with pytest.raises(AgentJobNotFound):
             await repo.complete_step(step.id, outcome="ended", now=_T2)
+        with pytest.raises(AgentJobNotFound):
+            await repo.record_step(step.id, tool_calls=_CALLS)
         # A package of another tenant is no package here.
         with pytest.raises(AgentJobInvalid) as excinfo:
             await repo.create(

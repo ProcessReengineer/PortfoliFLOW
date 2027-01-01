@@ -178,6 +178,18 @@ class _Step:
     usage_estimated: bool = False
 
 
+@dataclass(frozen=True)
+class _SoFar:
+    """One write of an open step's record, as the store was handed it."""
+
+    tool_calls: list[dict[str, Any]]
+    model: str | None
+    usage: dict[str, int] | None
+    usage_estimated: bool
+    job_usage: dict[str, int] | None
+    job_usage_estimated: bool
+
+
 @dataclass
 class _Store:
     """A job's record in memory. It refuses a second open step, as the repository does."""
@@ -194,6 +206,7 @@ class _Store:
     plan: dict[str, Any] | None = None
     usage: tuple[dict[str, int], bool] | None = None
     sums: list[int] = field(default_factory=list)
+    so_far: list[_SoFar] = field(default_factory=list)
     landed: list[dict[str, Any]] | None = None
     land_reason: str | None = None
     failed: str | None = None
@@ -273,14 +286,41 @@ class _Store:
         step.tool_calls, step.model = tool_calls, model
         step.usage, step.usage_estimated = usage, usage_estimated
 
+    async def record_step(
+        self,
+        step_id: UUID,
+        *,
+        tool_calls: list[dict[str, Any]],
+        model: str | None = None,
+        usage: dict[str, int] | None = None,
+        usage_estimated: bool = False,
+        job_usage: dict[str, int] | None = None,
+        job_usage_estimated: bool = False,
+    ) -> None:
+        """Take the step's record so far and, with it, the job's sum — or neither."""
+        self._write("record_step")
+        step = self.steps[step_id]
+        assert step.ended is None
+        step.tool_calls, step.usage, step.usage_estimated = tool_calls, usage, usage_estimated
+        if model is not None:
+            step.model = model
+        if job_usage is not None:
+            self._sum(job_usage, job_usage_estimated)
+        self.so_far.append(
+            _SoFar(tool_calls, model, usage, usage_estimated, job_usage, job_usage_estimated)
+        )
+
     async def store_plan(self, plan: dict[str, Any]) -> None:
         self._write("store_plan")
         self.plan = plan
 
-    async def record_usage(self, *, usage: dict[str, int], estimated: bool) -> None:
-        self._write("record_usage")
+    def _sum(self, usage: dict[str, int], estimated: bool) -> None:
         self.usage = (usage, estimated)
         self.sums.append(sum(usage[part] for part in ("prompt_tokens", "completion_tokens")))
+
+    async def record_usage(self, *, usage: dict[str, int], estimated: bool) -> None:
+        self._write("record_usage")
+        self._sum(usage, estimated)
 
     async def land(
         self, *, items: list[dict[str, Any]], now: datetime, reason: str | None = None
@@ -1079,65 +1119,167 @@ class _WatchedCore(_Core):
 _THREE_CALLS = [_usage(200, 20), _usage(300, 30), _usage(400, 40)]
 
 
+_ONE_STEP = _plan_answer(steps=_STEPS[:1], queries=[])
+_GET_CASE = {"name": "get_case", "arguments": {"case_number": 31}}
+_GET_READING = {"name": "get_reading", "arguments": {"reading_number": 7}}
+
+
+def _two_rounds() -> list[SimpleNamespace]:
+    """A turn as the core yields it: a call reports, then its tools are called."""
+    return [
+        _event("call_usage", usage=_usage(200, 20), model="model/work"),
+        _event("tool_called", name="get_case", arguments='{"case_number": 31}', tool_call_id="a"),
+        _event("tool_completed", name="get_case", result="RAW RESULT", tool_call_id="a"),
+        _event("call_usage", usage=_usage(300, 30, estimated=True), model="model/work"),
+        _event(
+            "tool_called", name="get_reading", arguments='{"reading_number": 7}', tool_call_id="b"
+        ),
+        _event("tool_completed", name="get_reading", result="RAW RESULT", tool_call_id="b"),
+        _event("call_usage", usage=_usage(400, 40), model="model/work"),
+        _event("stream_finished", message=SimpleNamespace(content="Read."), iterations=3),
+    ]
+
+
 async def test_the_jobs_sum_is_written_after_every_call_of_a_turn() -> None:
     """A job stopped in the middle of a step has every call on record that had reported."""
     store = _Store()
-    core = _Core(
-        plan=_plan_answer(steps=_STEPS[:1], queries=[]), turns=[_turn("Read.", usages=_THREE_CALLS)]
-    )
+    core = _Core(plan=_ONE_STEP, turns=[_turn("Read.", usages=_THREE_CALLS)])
     await _run(store, core)
     plan = 110
     after = [plan, plan + 220, plan + 550, plan + 990]
     assert store.sums == [*after, after[-1], after[-1] + 330]
+    # The plan's sum and each ended step's are writes of their own; a call of
+    # a turn writes its step's row and the job's sum in one (ADR-0152 §11).
+    assert store.calls.count("record_step") == len(_THREE_CALLS)
+    assert store.calls.count("record_usage") == 3
+
+
+async def test_a_work_steps_row_is_written_while_the_step_works() -> None:
+    """Its tools when one is called; its tools, usage and model when a call reports."""
+    store = _Store()
+    await _run(store, _Core(plan=_ONE_STEP, turns=[_two_rounds()]))
+    plan = _usage(100, 10)
+    first, second, third = _usage(200, 20), _usage(300, 30, estimated=True), _usage(400, 40)
+    assert store.so_far == [
+        _SoFar(
+            [], "model/work", first.to_record(), False, add_usage([plan, first]).to_record(), False
+        ),
+        _SoFar([_GET_CASE], "model/work", first.to_record(), False, None, False),
+        _SoFar(
+            [_GET_CASE],
+            "model/work",
+            add_usage([first, second]).to_record(),
+            True,
+            add_usage([plan, first, second]).to_record(),
+            True,
+        ),
+        _SoFar(
+            [_GET_CASE, _GET_READING],
+            "model/work",
+            add_usage([first, second]).to_record(),
+            True,
+            None,
+            False,
+        ),
+        _SoFar(
+            [_GET_CASE, _GET_READING],
+            "model/work",
+            add_usage([first, second, third]).to_record(),
+            True,
+            add_usage([plan, first, second, third]).to_record(),
+            True,
+        ),
+    ]
+    work = next(step for step in store.ordered() if step.kind == "work")
+    assert (work.outcome, work.tool_calls) == ("ended", [_GET_CASE, _GET_READING])
+    assert work.usage == add_usage([first, second, third]).to_record()
+
+
+async def test_a_tool_called_before_any_call_has_reported_is_written_without_usage() -> None:
+    store = _Store()
+    turn = _turn("Read.", calls=[("get_case", {"case_number": 31})])
+    await _run(store, _Core(plan=_ONE_STEP, turns=[turn]))
+    assert store.so_far[0] == _SoFar([_GET_CASE], None, None, False, None, False)
+
+
+async def test_no_raw_tool_result_is_written_while_the_step_works() -> None:
+    store = _Store()
+    await _run(store, _Core(plan=_ONE_STEP, turns=[_two_rounds()]))
+    assert "RAW RESULT" not in repr(store.so_far)
+
+
+async def test_a_step_whose_job_ends_under_it_keeps_what_was_written_before() -> None:
+    """The write after the second call is refused; the row holds the first call and its tool."""
+    store = _Store()
+    core = _WatchedCore(store, plan=_ONE_STEP, turns=[_two_rounds()])
+    write = store.record_step
+
+    async def ended_after_two(step_id: UUID, **kwargs: Any) -> None:
+        if len(store.so_far) == 2:
+            store.over_at = "record_step"
+        await write(step_id, **kwargs)
+
+    store.record_step = ended_after_two  # type: ignore[method-assign]
+    result = await _run(store, core)
+    assert result.outcome == "over"
+    assert core.taken == ["call_usage", "tool_called", "tool_completed", "call_usage"]
+    work = next(step for step in store.ordered() if step.kind == "work")
+    assert work.ended is None
+    assert (work.tool_calls, work.model) == ([_GET_CASE], "model/work")
+    assert (work.usage, work.usage_estimated) == (_usage(200, 20).to_record(), False)
+    assert store.usage == (add_usage([_usage(100, 10), _usage(200, 20)]).to_record(), False)
 
 
 async def test_a_call_that_reports_on_a_job_that_has_ended_closes_the_turn() -> None:
-    store = _Store()
-    core = _WatchedCore(
-        store,
-        plan=_plan_answer(steps=_STEPS[:1], queries=[]),
-        turns=[_turn("Read.", usages=_THREE_CALLS)],
-    )
-    # The plan's sum is the first such write; the job is ended elsewhere
-    # before the turn's first call has reported.
-    write = store.record_usage
-
-    async def ended_meanwhile(**kwargs: Any) -> None:
-        if store.sums:
-            store.over_at = "record_usage"
-        await write(**kwargs)
-
-    store.record_usage = ended_meanwhile  # type: ignore[method-assign]
+    """The job is ended elsewhere before the turn's first call has reported."""
+    store = _Store(over_at="record_step")
+    core = _WatchedCore(store, plan=_ONE_STEP, turns=[_turn("Read.", usages=_THREE_CALLS)])
     result = await _run(store, core)
     assert result.outcome == "over"
     assert core.taken == ["call_usage"]
     assert core.closed_after == [len(store.calls)]
-    assert store.calls[-1] == "record_usage"
+    assert store.calls[-1] == "record_step"
     assert store.landed is None
     assert store.failed is None
 
 
-async def test_a_sum_the_database_does_not_take_does_not_end_the_turn() -> None:
+async def test_a_tool_called_on_a_job_that_has_ended_closes_the_turn() -> None:
+    store = _Store(over_at="record_step")
+    turn = _turn("Read.", calls=[("get_case", {"case_number": 31})])
+    core = _WatchedCore(store, plan=_ONE_STEP, turns=[turn])
+    result = await _run(store, core)
+    assert result.outcome == "over"
+    assert core.taken == ["tool_called"]
+    assert core.closed_after == [len(store.calls)]
+    assert store.landed is None
+    assert store.failed is None
+
+
+@pytest.mark.parametrize("lost", [1, 2, 3])
+async def test_a_write_the_database_does_not_take_does_not_end_the_turn(lost: int) -> None:
+    """Tried once each: the next write carries the step's record and the job's sum on."""
     store = _Store()
-    core = _Core(
-        plan=_plan_answer(steps=_STEPS[:1], queries=[]), turns=[_turn("Read.", usages=_THREE_CALLS)]
-    )
-    write = store.record_usage
+    core = _Core(plan=_ONE_STEP, turns=[_two_rounds()])
+    write = store.record_step
     writes = 0
 
-    async def lost_once(**kwargs: Any) -> None:
+    async def lost_once(step_id: UUID, **kwargs: Any) -> None:
         nonlocal writes
         writes += 1
-        if writes == 2:
+        if writes == lost:
             raise ConnectionError("the database is away")
-        await write(**kwargs)
+        await write(step_id, **kwargs)
 
-    store.record_usage = lost_once  # type: ignore[method-assign]
+    store.record_step = lost_once  # type: ignore[method-assign]
     result = await _run(store, core)
     assert result.outcome == "landed"
+    calls = [_usage(200, 20), _usage(300, 30, estimated=True), _usage(400, 40)]
+    work = next(step for step in store.ordered() if step.kind == "work")
+    assert work.tool_calls == [_GET_CASE, _GET_READING]
+    assert (work.usage, work.usage_estimated) == (add_usage(calls).to_record(), True)
     assert store.usage == (
-        add_usage([_usage(100, 10), *_THREE_CALLS, _usage(300, 30)]).to_record(),
-        False,
+        add_usage([_usage(100, 10), *calls, _usage(300, 30)]).to_record(),
+        True,
     )
 
 
@@ -1360,7 +1502,7 @@ async def test_a_job_that_ended_elsewhere_is_found_by_the_check_before_a_step() 
 
 
 @pytest.mark.parametrize(
-    "write", ["open_step", "store_plan", "complete_step", "record_usage", "land"]
+    "write", ["open_step", "store_plan", "complete_step", "record_step", "record_usage", "land"]
 )
 async def test_a_job_that_ended_elsewhere_stops_the_run_and_nothing_more_is_written(
     write: str,

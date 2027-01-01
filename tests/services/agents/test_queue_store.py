@@ -40,7 +40,9 @@ Coverage
 * QS-14: a landing that comes after the stop is refused and lands nothing.
 * QS-15: a stop on a closed case writes the job's row and nothing else.
 * QS-16: a job started through the runner and stopped while its step streams:
-  the turn is closed, and the job's sum counts the call that had reported.
+  the turn is closed, the job's sum counts the call that had reported, and
+  the stopped step's row keeps that call's usage and model and the tool
+  that was called.
 
 All moments a test passes are fixed; the limits are read from their module.
 """
@@ -705,7 +707,7 @@ async def test_qs07_a_job_started_through_the_runner_lands_with_each_stage_on_re
 
 
 class _StreamingCore(_Core):
-    """A core whose turn reports one call and then streams until it is closed."""
+    """A core whose turn reports one call, calls one tool and then streams until it is closed."""
 
     def __init__(self) -> None:
         self.reported = asyncio.Event()
@@ -717,6 +719,10 @@ class _StreamingCore(_Core):
         try:
             yield SimpleNamespace(
                 event_type="call_usage", payload={"usage": _WORK_USAGE, "model": "model/work"}
+            )
+            yield SimpleNamespace(
+                event_type="tool_called",
+                payload={"name": "get_case", "arguments": '{"case_number": 31}'},
             )
             self.reported.set()
             await asyncio.Event().wait()
@@ -773,4 +779,9 @@ async def test_qs16_a_job_stopped_while_its_step_streams_has_its_turn_closed(
         ("press", "ended"),
         ("work", "stopped"),
     ]
+    # What the step's calls had left before the stop stays on its row (ADR-0152 §11).
+    stopped = record["steps"][-1]
+    assert stopped.tool_calls == [{"name": "get_case", "arguments": {"case_number": 31}}]
+    assert (stopped.model, stopped.usage) == ("model/work", _WORK_USAGE.to_record())
+    assert (stopped.usage_estimated, stopped.note) == (False, None)
     _assert_closed_and_told(record, filed, at=row.ended_at)

@@ -19,10 +19,12 @@ database.
 Unlike a start it owns its transactions: every call opens the tenant's
 context, does its reads or its write and commits, so no transaction stays
 open across a model call. A write to a job that has ended raises
-:class:`services.agents.job.JobOver`. Landing is one call with three
-writes — the job's end, the package and the ``job_landed`` line — and they
-stand or fall together. So is failing: the job's end, its requested package
-closed without items and the ``job_ended`` line (ADR-0152 §8.3, §8.4). In
+:class:`services.agents.job.JobOver`. What an open step has left so far and
+the job's sum are one call and one transaction (ADR-0152 §11). Landing is
+one call with three writes — the job's end, the package and the
+``job_landed`` line — and they stand or fall together. So is failing: the
+job's end, its requested package closed without items and the ``job_ended``
+line (ADR-0152 §8.3, §8.4). In
 both the job's row is written first, so whatever ends a job decides under
 the row's lock whether the job is still its to end; a failure that meets a
 landed job is refused and closes nothing. On a closed case a failing job
@@ -450,6 +452,36 @@ class DbJobStore:
                 outcome=outcome,
                 now=now,
                 note=note,
+                tool_calls=tool_calls,
+                model=model,
+                usage=usage,
+                usage_estimated=usage_estimated,
+            )
+
+    async def record_step(
+        self,
+        step_id: UUID,
+        *,
+        tool_calls: list[dict[str, Any]],
+        model: str | None = None,
+        usage: dict[str, int] | None = None,
+        usage_estimated: bool = False,
+        job_usage: dict[str, int] | None = None,
+        job_usage_estimated: bool = False,
+    ) -> None:
+        """Write what the open step has left so far; with ``job_usage``, the job's sum too.
+
+        One transaction: the job's sum first, then the step's row, so the
+        two never count different calls.
+        """
+        async with self._session() as db:
+            jobs = AgentJobRepository(db)
+            if job_usage is not None:
+                await jobs.record_usage(
+                    self._job.job_id, usage=job_usage, estimated=job_usage_estimated
+                )
+            await jobs.record_step(
+                step_id,
                 tool_calls=tool_calls,
                 model=model,
                 usage=usage,

@@ -5684,9 +5684,16 @@ _PROPOSAL_THREAD_GONE_TEXT = "{headline} — thread gone, so it was discarded."
 _PROPOSAL_EMPTY_TEXT = "An accepted item needs its text — fill it in, or uncheck it."
 
 
-async def _case_proposal(db: AsyncSession, case_id: UUID, proposal_id: UUID) -> CaseProposalDTO:
-    """The proposal ``proposal_id`` of ``case_id``; another case's or an unknown id is a 404."""
-    proposal = await CaseProposalRepository(db).get(proposal_id)
+async def _claimed_proposal(db: AsyncSession, case_id: UUID, proposal_id: UUID) -> CaseProposalDTO:
+    """The proposal ``proposal_id`` of ``case_id``, held until the transaction ends.
+
+    Another case's or an unknown id is a 404. Accepting and discarding read
+    their package through this before their first write
+    (:meth:`CaseProposalRepository.claim`): what is pending is judged on a
+    read no other transaction can change, and the package is taken before
+    the case's row, as a landing and the close of the case take them.
+    """
+    proposal = await CaseProposalRepository(db).claim(proposal_id)
     if proposal is None or proposal.case_id != case_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Proposal not found.")
     return proposal
@@ -5858,6 +5865,12 @@ async def post_case_proposal_accept(
     case's or an unknown package is a 404. Answers the review block
     (``rerender=1``), the blocks the writes touched out of band and the
     bundle.
+
+    The package is held from its read on (:func:`_claimed_proposal`), before
+    the first write: an item another request resolved a moment before is
+    seen as resolved and ignored, and the package is taken before the case's
+    row, so an acceptance and the close of the case wait for each other
+    instead of meeting in a deadlock.
     """
     form = await _request_form(request)
     chosen = _accepted_indices(form)
@@ -5871,7 +5884,7 @@ async def post_case_proposal_accept(
             )
             if isinstance(case, HTMLResponse):
                 return case
-            proposal = await _case_proposal(db, case_id, proposal_id)
+            proposal = await _claimed_proposal(db, case_id, proposal_id)
             accepted: list[tuple[int, dict[str, Any], str]] = []
             for index in chosen:
                 if not 0 <= index < len(proposal.items):
@@ -5956,6 +5969,9 @@ async def post_case_proposal_discard(
     in it, ADR-0138 §8). A closed case answers the calm closed error; another
     case's or an unknown package is a 404. Answers the review block
     (``rerender=1``) and the bundle — the outline's *Proposals* entry follows.
+
+    The package is held from its read on (:func:`_claimed_proposal`): an item
+    another request accepted a moment before stays accepted.
     """
     engine = _engine(request)
     async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db:
@@ -5964,7 +5980,7 @@ async def post_case_proposal_discard(
         )
         if isinstance(case, HTMLResponse):
             return case
-        proposal = await _case_proposal(db, case_id, proposal_id)
+        proposal = await _claimed_proposal(db, case_id, proposal_id)
         now = _now()
         repo = CaseProposalRepository(db)
         discarded = 0

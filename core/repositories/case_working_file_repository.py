@@ -1641,6 +1641,12 @@ class CaseProposalRepository(_WorkingFileRepository):
         ``note``, when given, is stored in the item as ``note`` — why it was
         resolved without the PM's review (*discarded at close*).
 
+        The item list is read here and written back whole. A caller that
+        judges an item before it resolves it, or writes anything else in the
+        same transaction, holds the package first (:meth:`claim`,
+        :meth:`claim_open`), so that no other transaction resolves an item
+        between that read and this write.
+
         Raises:
             CaseWorkingFileInvalid: On a status other than ``accepted`` /
                 ``discarded``, an index out of range, an item that is not
@@ -1686,6 +1692,24 @@ class CaseProposalRepository(_WorkingFileRepository):
             _PROPOSAL_COLUMNS, *clauses, order_by=(CaseProposal.requested_at.desc(),)
         )
         return [CaseProposalDTO(**row._mapping) for row in rows]
+
+    async def claim(self, proposal_id: UUID) -> CaseProposalDTO | None:
+        """Return one proposal and hold it until the transaction ends, or ``None``.
+
+        For a writer that resolves items of one package: accepting and
+        discarding. A package another transaction is writing just now — a
+        landing, a close, another acceptance — is waited for and returned
+        as that transaction left it, so what is pending is judged on this
+        read. It is held before the first write, and so before the case's
+        row is: every writer of a package takes the package first and the
+        case after it.
+        """
+        row = (
+            await self._session.execute(
+                select(*_PROPOSAL_COLUMNS).where(CaseProposal.id == proposal_id).with_for_update()
+            )
+        ).one_or_none()
+        return CaseProposalDTO(**row._mapping) if row is not None else None
 
     async def claim_open(self, case_id: UUID) -> list[CaseProposalDTO]:
         """Return a case's unresolved proposals and hold them until the transaction ends.

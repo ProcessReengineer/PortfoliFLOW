@@ -6808,3 +6808,148 @@ async def test_what_is_kept_from_a_reading_stays_inert(
     listed = await web_client.get("/api/cases/list", params={"q": "alert(1)"})
     assert _row_badges(listed.text) == [f"CASE-{case.case_number:04d}"]
     assert planted not in listed.text
+
+
+# ---------------------------------------------------------------------------
+# P-AG-3c — accept and discard take the package first (AG3c-01 … AG3c-03;
+# finding 2e-F-1 of the Agents track)
+# ---------------------------------------------------------------------------
+
+
+async def test_accept_waits_for_its_package_and_ignores_an_item_resolved_meanwhile(
+    web_client: AsyncClient,
+    seeded_user: tuple[UUID, str, str],
+    app_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
+) -> None:
+    """AG3c-01: what is pending is judged on a read no other transaction can change.
+
+    Another transaction discards the first item and is still open when the
+    acceptance of the first two begins. The acceptance waits for the package,
+    finds the first item resolved and ignores it, and accepts the second.
+    """
+    pm1, email, password = seeded_user
+    case = await _seed_case(app_engine, opened_by=pm1, title="Fee question", opened_at=_T0)
+    proposal_id = await _seed_package(app_engine, pm1, case.id, list(_THREE_ITEMS))
+    await _login(web_client, email, password)
+    csrf = await _session_csrf(web_client, superuser_engine)
+
+    async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=pm1) as session:
+        await CaseProposalRepository(session).resolve_item(
+            proposal_id, index=0, status="discarded", now=_T0 + timedelta(hours=3)
+        )
+        accepting = asyncio.create_task(
+            web_client.post(
+                _accept_path(case.id, proposal_id),
+                data={"csrf_token": csrf, "accept": ["0", "1"]},
+                follow_redirects=False,
+            )
+        )
+        await _until_a_statement_waits_for_a_lock(superuser_engine)
+    accepted = await asyncio.wait_for(accepting, timeout=30)
+
+    assert accepted.status_code == 200, accepted.text
+    async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=pm1) as session:
+        assert await CaseThreadRepository(session).list_for_case(case.id) == []
+        (figure,) = await CaseFigureRepository(session).list_for_case(case.id)
+    package = await _package_now(app_engine, pm1, proposal_id)
+    assert [(item["status"], item.get("created_id")) for item in package.items] == [
+        ("discarded", None),
+        ("accepted", str(figure.id)),
+        ("pending", None),
+    ]
+    assert package.resolved_at is None
+
+
+async def test_discard_waits_for_its_package_and_keeps_an_item_accepted_meanwhile(
+    web_client: AsyncClient,
+    seeded_user: tuple[UUID, str, str],
+    app_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
+) -> None:
+    """AG3c-02: a discard does not write back items it read before another write.
+
+    Another transaction accepts the first item and is still open when the
+    discard begins. The discard waits for the package and discards the two
+    items that are still pending; the first stays accepted.
+    """
+    pm1, email, password = seeded_user
+    case = await _seed_case(app_engine, opened_by=pm1, title="Fee question", opened_at=_T0)
+    proposal_id = await _seed_package(app_engine, pm1, case.id, list(_THREE_ITEMS))
+    await _login(web_client, email, password)
+    csrf = await _session_csrf(web_client, superuser_engine)
+    created = uuid4()
+
+    async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=pm1) as session:
+        await CaseProposalRepository(session).resolve_item(
+            proposal_id,
+            index=0,
+            status="accepted",
+            now=_T0 + timedelta(hours=3),
+            created_id=created,
+        )
+        discarding = asyncio.create_task(
+            _post_form(
+                web_client,
+                f"/api/cases/{case.id}/proposals/{proposal_id}/discard?rerender=1",
+                csrf,
+            )
+        )
+        await _until_a_statement_waits_for_a_lock(superuser_engine)
+    discarded = await asyncio.wait_for(discarding, timeout=30)
+
+    assert discarded.status_code == 200, discarded.text
+    package = await _package_now(app_engine, pm1, proposal_id)
+    assert [(item["status"], item.get("created_id")) for item in package.items] == [
+        ("accepted", str(created)),
+        ("discarded", None),
+        ("discarded", None),
+    ]
+    assert package.resolved_at is not None
+
+
+async def test_an_acceptance_that_waits_for_its_package_holds_no_lock_on_the_case(
+    web_client: AsyncClient,
+    seeded_user: tuple[UUID, str, str],
+    app_engine: AsyncEngine,
+    superuser_engine: AsyncEngine,
+) -> None:
+    """AG3c-03: package first, then case — the order of a landing and of the close.
+
+    Accepting used to write the file, which stamps the case's row, and to
+    take the package after it; the close takes the two the other way round,
+    and they could meet in a deadlock. Here another transaction holds the
+    package, as a close does. While the acceptance waits for it, a third
+    transaction can lock the case's row: the acceptance has not touched it.
+    """
+    pm1, email, password = seeded_user
+    case = await _seed_case(app_engine, opened_by=pm1, title="Fee question", opened_at=_T0)
+    proposal_id = await _seed_package(app_engine, pm1, case.id, list(_THREE_ITEMS))
+    await _login(web_client, email, password)
+    csrf = await _session_csrf(web_client, superuser_engine)
+
+    async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=pm1) as holder:
+        assert await CaseProposalRepository(holder).claim(proposal_id) is not None
+        accepting = asyncio.create_task(
+            web_client.post(
+                _accept_path(case.id, proposal_id),
+                data={"csrf_token": csrf, "accept": ["0"]},
+                follow_redirects=False,
+            )
+        )
+        await _until_a_statement_waits_for_a_lock(superuser_engine)
+        async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=pm1) as third:
+            await third.execute(
+                text("SELECT id FROM cases WHERE id = :id FOR UPDATE NOWAIT"), {"id": case.id}
+            )
+    accepted = await asyncio.wait_for(accepting, timeout=30)
+
+    assert accepted.status_code == 200, accepted.text
+    async with tenant_context(app_engine, SENTINEL_TENANT_ID, user_id=pm1) as session:
+        (thread,) = await CaseThreadRepository(session).list_for_case(case.id)
+    package = await _package_now(app_engine, pm1, proposal_id)
+    assert [(item["status"], item.get("created_id")) for item in package.items] == [
+        ("accepted", str(thread.id)),
+        ("pending", None),
+        ("pending", None),
+    ]

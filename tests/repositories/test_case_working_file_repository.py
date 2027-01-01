@@ -28,7 +28,9 @@ Coverage
 * CW-07: investment links — idempotent link, unlink, the open-or-waiting
   case-id read.
 * CW-08: proposals — request, land, item-by-item resolution; the unresolved
-  ones are what a close holds and resolves; a requested
+  ones are what a close holds and resolves; one package is what an
+  acceptance or a discard holds, and a second transaction waits for it and
+  reads it as the first left it; a requested
   package is closed without items, once, and a landed one is not; a closed
   one does not land, and a closed case is named before it.
 * CW-09: the shared guards — every writer refuses a closed case and bumps
@@ -40,12 +42,13 @@ Coverage
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import text
@@ -590,6 +593,8 @@ async def test_cw08_proposals(app_engine: AsyncEngine, seed_tenant) -> None:
         assert landed.landed_at == _T1 and landed.resolved_at is None
         assert [p.id for p in await repo.list_for_case(case.id, open_only=True)] == [requested.id]
         assert await repo.claim_open(case.id) == [landed]
+        assert await repo.claim(requested.id) == landed
+        assert await repo.claim(uuid4()) is None
 
         created = UUID("00000000-0000-0000-0000-0000000000aa")
         first = await repo.resolve_item(
@@ -612,6 +617,46 @@ async def test_cw08_proposals(app_engine: AsyncEngine, seed_tenant) -> None:
         assert await repo.list_for_case(case.id, open_only=True) == []
         assert await repo.claim_open(case.id) == []
         assert [p.id for p in await repo.list_for_case(case.id)] == [requested.id]
+
+
+async def test_cw08_a_claimed_package_is_waited_for_and_read_as_it_was_left(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    """Whoever resolves items of a package holds it first; a second writer waits."""
+    tenant_id = await seed_tenant("CW-08d")
+    user_id = await _seed_user(app_engine, tenant_id, "pm@cw08d.example")
+    case = await _open_case(app_engine, tenant_id, user_id)
+    async with tenant_context(app_engine, tenant_id) as session:
+        repo = CaseProposalRepository(session)
+        requested = await repo.request(
+            case.id, requested_by=user_id, request_text="summarise into the file", now=_T1
+        )
+        await repo.land(
+            requested.id,
+            items=[
+                {"kind": "figure", "status": "pending", "label": "Fee"},
+                {"kind": "thread", "status": "pending"},
+            ],
+            now=_T1,
+        )
+
+    async def claim_in_a_second_transaction() -> Any:
+        async with tenant_context(app_engine, tenant_id) as second:
+            return await CaseProposalRepository(second).claim(requested.id)
+
+    async with tenant_context(app_engine, tenant_id) as first:
+        held = await CaseProposalRepository(first).claim(requested.id)
+        assert held is not None and held.resolved_at is None
+        waiting = asyncio.create_task(claim_in_a_second_transaction())
+        done, _ = await asyncio.wait({waiting}, timeout=0.5)
+        assert not done
+        await CaseProposalRepository(first).resolve_item(
+            requested.id, index=0, status="accepted", now=_T2
+        )
+    claimed = await asyncio.wait_for(waiting, timeout=30)
+
+    assert claimed is not None
+    assert [item["status"] for item in claimed.items] == ["accepted", "pending"]
 
 
 async def test_cw08_a_requested_package_is_closed_without_items(

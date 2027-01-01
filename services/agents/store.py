@@ -56,6 +56,12 @@ are. The jobs a restart left behind are read, and ended as interrupted with
 the same three writes, inside their tenant's context on the application's
 engine.
 
+:func:`read_job_list` is what the Agents Section lists (ADR-0152 §10.1). It
+reads inside the caller's session and writes nothing: the jobs, then one
+read each for where their steps stand, for their cases and for their
+packages' item counts, and the names of the people in them. What a row
+says of all that is :mod:`services.agents.surface`'s to decide.
+
 A log line written here names a job and one of the fixed reasons, never the
 ask.
 """
@@ -91,7 +97,11 @@ from core.repositories import (
     tenant_context,
 )
 from core.repositories._case_common import _MUTABLE_STATES
-from core.repositories.agent_job_repository import AgentJobDTO
+from core.repositories.agent_job_repository import (
+    ENDED_STATES,
+    AgentJobDTO,
+    AgentJobStepMark,
+)
 from core.repositories.case_repository import CaseDTO
 from services.agents.admission import WAIT_REASONS, AdmissionLimits, JobRef, WaitReason
 from services.agents.job import (
@@ -110,6 +120,14 @@ from services.agents.restart import LeftOnRecord, WaitingJob
 from services.agents.runner import Runner
 from services.agents.start import FiledJob, StartCounts, StartFiled, StartRefused, start_job
 from services.agents.stop import StopOutcome, may_stop
+from services.agents.surface import (
+    AT_WORK_FILTER,
+    ENDED_PAGE,
+    ENDED_STATE_FILTERS,
+    JobList,
+    JobRow,
+    job_row,
+)
 from services.agents.switch import agents_enabled_for_tenant
 from services.ai_service_core import ResolvedLLM
 from services.cases.file_text import file_user_ids, render_case_file_text
@@ -853,6 +871,106 @@ class DbRestartStore:
         return True
 
 
+async def read_job_list(
+    db: AsyncSession,
+    *,
+    reader_id: UUID,
+    reader_is_owner: bool,
+    limits: AdmissionLimits,
+    now: datetime,
+    state: str | None = None,
+    case_id: UUID | None = None,
+    mine: bool = False,
+    ended_shown: int = ENDED_PAGE,
+) -> JobList:
+    """Read what the Agents Section lists (ADR-0152 §10.1, §10.5).
+
+    Every job of the tenant is listed for every reader: a filter narrows the
+    list and is never a boundary. A queued job's place is counted among all
+    of the tenant's queued jobs, whatever the filters keep.
+
+    Args:
+        db: A session inside the tenant's context. Nothing is written.
+        reader_id: The person who reads the list.
+        reader_is_owner: Whether that person is an owner of the tenant.
+        limits: The limits a queued job's reason is written with.
+        now: The moment of the read.
+        state: ``None`` for every state, ``"at-work"`` for the queued and
+            the running jobs, or one of the four final states. Any other
+            value is read as ``None``.
+        case_id: Keep only the jobs of this case.
+        mine: Keep only the jobs the reader asked for.
+        ended_shown: How many ended jobs to return at most.
+
+    Returns:
+        The list. Without any job in the tenant it is empty and says so.
+    """
+    jobs = AgentJobRepository(db)
+    case_marks = await jobs.list_job_cases()
+    if not case_marks:
+        return JobList(any_job=False)
+    if state != AT_WORK_FILTER and state not in ENDED_STATE_FILTERS:
+        state = None
+    asked_by = reader_id if mine else None
+
+    def kept(job: AgentJobDTO) -> bool:
+        return (case_id is None or job.case_id == case_id) and (
+            asked_by is None or job.requested_by == asked_by
+        )
+
+    running: list[AgentJobDTO] = []
+    queued: list[AgentJobDTO] = []
+    places: dict[UUID, int] = {}
+    if state in (None, AT_WORK_FILTER):
+        waiting = await jobs.list_queued()
+        places = {job.id: place for place, job in enumerate(waiting, start=1)}
+        queued = [job for job in waiting if kept(job)]
+        running = [job for job in await jobs.list_running() if kept(job)]
+    ended: list[AgentJobDTO] = []
+    if state != AT_WORK_FILTER:
+        ended = await jobs.list_jobs(
+            states=ENDED_STATES if state is None else frozenset({state}),
+            case_id=case_id,
+            requested_by=asked_by,
+            limit=max(ended_shown, 0) + 1,
+        )
+    has_older = len(ended) > max(ended_shown, 0)
+    ended = ended[: max(ended_shown, 0)]
+
+    listed = [*running, *queued, *ended]
+    steps: dict[UUID, list[AgentJobStepMark]] = {job.id: [] for job in listed}
+    for mark in await jobs.list_step_marks(steps):
+        steps[mark.job_id].append(mark)
+    held = await jobs.package_item_counts(job.id for job in ended if job.state == "landed")
+    people = {job.requested_by for job in listed}
+    people.update(job.stopped_by for job in listed if job.stopped_by is not None)
+    names = await _names(db, people)
+    cases = {mark.case_id: mark for mark in case_marks}
+
+    def row(job: AgentJobDTO) -> JobRow:
+        return job_row(
+            job,
+            steps[job.id],
+            now=now,
+            reader_id=reader_id,
+            reader_is_owner=reader_is_owner,
+            limits=limits,
+            names=names,
+            cases=cases,
+            place=places.get(job.id),
+            items=held.get(job.id, 0),
+        )
+
+    return JobList(
+        any_job=True,
+        running=tuple(row(job) for job in running),
+        queued=tuple(row(job) for job in queued),
+        ended=tuple(row(job) for job in ended),
+        has_older=has_older,
+        cases=tuple(case_marks),
+    )
+
+
 def _now() -> datetime:
     """Return the moment of a write."""
     return datetime.now(UTC)
@@ -911,5 +1029,6 @@ __all__ = [
     "FeedPress",
     "db_runner",
     "press_found",
+    "read_job_list",
     "read_press",
 ]

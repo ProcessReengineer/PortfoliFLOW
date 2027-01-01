@@ -50,6 +50,9 @@ gesture starts a job yet:
   (ADR-0152 §4.4, §8.6). It is also what stops a job;
   :mod:`services.agents.stop` says who may and what came of it
   (ADR-0152 §8.1).
+* :mod:`services.agents.surface` turns a job's record into the words the
+  Agents Section lists it with (ADR-0152 §10.1): the stage, the place in the
+  queue, where a job ended. The adapter module reads what a list needs.
 * :mod:`services.agents.restart` walks the tenants once at start-up: a job a
   restart left as running ends as interrupted, a queued one waits again
   (ADR-0152 §8.5). ``web/agent_runner.py`` calls it and holds the runner.

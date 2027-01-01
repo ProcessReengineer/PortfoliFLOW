@@ -37,6 +37,13 @@ Shape mirrors the other tenant-scoped repositories: a tenant-scoped
   running) — what admission needs of the database (ADR-0152 §3.3, §4.3,
   §4.4). The machine's count is not here: it crosses tenants and lives in
   the runner's memory.
+* **What a list of jobs reads.** A row of such a list needs more than its
+  job: where the job's steps stand, its case's number and title, and how
+  many items its package holds. Three reads answer that for all rows at
+  once (:meth:`AgentJobRepository.list_step_marks`,
+  :meth:`AgentJobRepository.list_job_cases`,
+  :meth:`AgentJobRepository.package_item_counts`), each with one statement
+  and none of them with a note, a tool call or an item's content.
 
 A job's ask, plan and notes name holdings, so no error message raised here
 repeats a value it was given: the message names the field and the rule.
@@ -47,6 +54,7 @@ This module is FastAPI-free and knows nothing of ``services/agents/``:
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -61,7 +69,7 @@ from core.exceptions import (
     AgentJobStateInvalid,
 )
 from core.models.agent_job import AgentJob, AgentJobStep
-from core.models.case import CaseProposal
+from core.models.case import Case, CaseProposal
 from core.repositories.base import BaseRepository
 
 #: The states of a job (ADR-0152 §11), in the order a job can pass them.
@@ -101,6 +109,16 @@ _TOOL_CALL_KEYS: frozenset[str] = frozenset({"name", "arguments"})
 
 _JOB_COLUMNS = tuple(AgentJob.__table__.columns)
 _STEP_COLUMNS = tuple(AgentJobStep.__table__.columns)
+
+#: What a list of jobs reads of a step: where it stands, never what it holds.
+_STEP_MARK_COLUMNS = (
+    AgentJobStep.job_id,
+    AgentJobStep.position,
+    AgentJobStep.kind,
+    AgentJobStep.title,
+    AgentJobStep.outcome,
+    AgentJobStep.ended_at,
+)
 
 #: Arrival order (ADR-0152 §4.4): the moment of asking, then the row's own.
 _ARRIVAL = (AgentJob.requested_at.asc(), AgentJob.created_at.asc(), AgentJob.id.asc())
@@ -161,6 +179,36 @@ class AgentJobStepDTO:
     def is_open(self) -> bool:
         """Whether the step has started and not ended."""
         return self.ended_at is None
+
+
+@dataclass(frozen=True)
+class AgentJobStepMark:
+    """Where one step of a job stands — what a list of jobs reads of it.
+
+    The slim view of an ``agent_job_steps`` row: no instruction, no tool
+    call, no note and no usage.
+    """
+
+    job_id: UUID
+    position: int
+    kind: str
+    title: str | None
+    outcome: str | None
+    ended_at: datetime | None
+
+    @property
+    def is_open(self) -> bool:
+        """Whether the step has started and not ended."""
+        return self.ended_at is None
+
+
+@dataclass(frozen=True)
+class AgentJobCaseMark:
+    """A case that has a job: its id, its number and its title."""
+
+    case_id: UUID
+    case_number: int
+    title: str
 
 
 @dataclass(frozen=True)
@@ -466,6 +514,70 @@ class AgentJobRepository(BaseRepository):
             tenant_running=tenant_running,
             tenant_unfinished=tenant_unfinished,
         )
+
+    # ------------------------------------------------------------------
+    # What a list of jobs reads beside the jobs
+    # ------------------------------------------------------------------
+
+    async def list_step_marks(self, job_ids: Iterable[UUID]) -> list[AgentJobStepMark]:
+        """Return the steps of several jobs as marks, job by job and in order.
+
+        One statement for all of them, served by the unique index on
+        ``(job_id, position)``. A mark says where a step stands — its kind,
+        its title and how it ended; it holds no note and no tool call, so a
+        list reads no more of a step than it shows.
+
+        Args:
+            job_ids: The jobs. A job of another tenant, or none by that id,
+                has no marks.
+
+        Returns:
+            The marks, a job's together and by position; empty without jobs.
+        """
+        wanted = list(dict.fromkeys(job_ids))
+        if not wanted:
+            return []
+        result = await self._session.execute(
+            select(*_STEP_MARK_COLUMNS)
+            .where(AgentJobStep.job_id.in_(wanted))
+            .order_by(AgentJobStep.job_id.asc(), AgentJobStep.position.asc())
+        )
+        return [AgentJobStepMark(**row._mapping) for row in result.all()]
+
+    async def list_job_cases(self) -> list[AgentJobCaseMark]:
+        """Return the cases the tenant's jobs belong to, the highest number first.
+
+        One statement. It is what a list of jobs names its cases by and what
+        its case filter offers: a case without a job is not in it.
+        """
+        result = await self._session.execute(
+            select(Case.id.label("case_id"), Case.case_number, Case.title)
+            .where(Case.id.in_(select(AgentJob.case_id)))
+            .order_by(Case.case_number.desc())
+        )
+        return [AgentJobCaseMark(**row._mapping) for row in result.all()]
+
+    async def package_item_counts(self, job_ids: Iterable[UUID]) -> dict[UUID, int]:
+        """Return how many items the package of each job holds, by job id.
+
+        One statement; the items themselves are not read. An item stays in
+        its package when it is accepted or discarded, so the count of a
+        landed package is the count it landed with. A package that has not
+        landed, or was closed without items, holds none.
+
+        Args:
+            job_ids: The jobs. A job of another tenant, or none by that id,
+                is not in the answer.
+        """
+        wanted = list(dict.fromkeys(job_ids))
+        if not wanted:
+            return {}
+        result = await self._session.execute(
+            select(AgentJob.id, func.jsonb_array_length(CaseProposal.items).label("held"))
+            .join(CaseProposal, CaseProposal.id == AgentJob.proposal_id)
+            .where(AgentJob.id.in_(wanted))
+        )
+        return {row.id: row.held for row in result.all()}
 
     # ------------------------------------------------------------------
     # Jobs: the state machine

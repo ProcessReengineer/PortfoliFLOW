@@ -3,6 +3,9 @@
 
 """The fixed texts of admission, of a job that reached a limit and of one that failed.
 
+The texts of the Section that lists the jobs are in
+:mod:`services.agents.surface`; it reads the sentences and the reasons here.
+
 ADR-0152 §4.4: a queued job "says why", and "the seventh start is refused
 with a fixed text". The sentences are those of the approved surface mockup
 (M-AG-1 r1, "Copy: AG-1"). A number in a sentence is read from the limit it
@@ -131,7 +134,9 @@ def wait_reason_text(
             someone else; ``None`` when the reader is the requester.
 
     Returns:
-        The sentence shown beside the place in the queue.
+        The sentence shown beside the place in the queue. A job that waits
+        for the machine while the machine's number is zero is told that
+        agents are switched off there: no place is taken, there is none.
     """
     if reason == "person":
         at_work = _agents_are(limits.person_running)
@@ -140,6 +145,8 @@ def wait_reason_text(
         return f"{requester_name}'s {at_work} at work."
     if reason == "tenant":
         return f"This tenant's {_agents_are(limits.tenant_running)} at work."
+    if limits.machine_running == 0:
+        return AGENTS_OFF_ON_MACHINE_TEXT
     return "Every agent place on this machine is taken."
 
 
@@ -157,6 +164,33 @@ def limit_reason_text(reason: LimitReason) -> str:
     if reason == "time":
         return "its time limit was reached"
     return "its token budget was used up"
+
+
+_SHORT_LIMIT_REASONS: Final[dict[LimitReason, str]] = {
+    "time": "time limit reached",
+    "tokens": "token budget used up",
+}
+
+
+def short_limit_reason(stored: str | None) -> str | None:
+    """Return the short form of a limit reason, for a line with little room.
+
+    A job that landed at a limit stores the clause of
+    :func:`limit_reason_text`; a list names the same limit in three words.
+    The short form is found by that stored clause, so the two cannot name
+    different limits.
+
+    Args:
+        stored: The reason a landed job holds, or ``None``.
+
+    Returns:
+        "time limit reached" or "token budget used up"; ``None`` for no
+        reason and for a text that is not a limit's clause.
+    """
+    for reason in LIMIT_REASONS:
+        if stored == limit_reason_text(reason):
+            return _SHORT_LIMIT_REASONS[reason]
+    return None
 
 
 def ended_at_limit_text(*, step: int, of: int, reason: LimitReason) -> str:
@@ -190,5 +224,6 @@ __all__ = [
     "ended_at_limit_text",
     "limit_reason_text",
     "refusal_text",
+    "short_limit_reason",
     "wait_reason_text",
 ]

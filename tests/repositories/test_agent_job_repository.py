@@ -26,6 +26,9 @@ Coverage
 * AJ-11: an open step's record is written while it works; a job that is
   stopped, fails or is interrupted keeps it on the closed row; what the
   write refuses.
+* AJ-12: what a list of jobs reads beside the jobs — the steps of several
+  jobs as marks, the cases that have a job, how many items each package
+  holds; each for the active tenant only.
 
 All moments are fixed; none derives from the day the suite runs.
 """
@@ -47,10 +50,12 @@ from core.exceptions import (
     AgentJobStateInvalid,
 )
 from core.repositories import (
+    AgentJobCaseMark,
     AgentJobCounts,
     AgentJobDTO,
     AgentJobRepository,
     AgentJobStepDTO,
+    AgentJobStepMark,
     CaseProposalRepository,
     CaseRepository,
     UserRepository,
@@ -876,3 +881,115 @@ async def test_aj10_no_audit_image_of_a_job(
             )
         ).scalar_one()
     assert count == 0
+
+
+# ---------------------------------------------------------------------------
+# AJ-12: what a list of jobs reads beside the jobs
+# ---------------------------------------------------------------------------
+
+
+async def test_aj12_the_steps_of_several_jobs_as_marks(
+    app_engine: AsyncEngine, seed_tenant
+) -> None:
+    tenant_id, user_id, case_id = await _setting(app_engine, seed_tenant, "AJ-12")
+    first = await _job_in(app_engine, tenant_id, user_id, case_id, "running")
+    second = await _job_in(app_engine, tenant_id, user_id, case_id, "running")
+    idle = await _job_in(app_engine, tenant_id, user_id, case_id, "running")
+    async with tenant_context(app_engine, tenant_id, user_id=user_id) as session:
+        repo = AgentJobRepository(session)
+        plan = await repo.open_step(first.id, kind="plan", now=_T1)
+        await repo.complete_step(
+            plan.id, outcome="ended", now=_T2, note="Planned.", tool_calls=_CALLS
+        )
+        await repo.open_step(
+            first.id, kind="work", now=_T2, title="Read the reports", instruction="Read."
+        )
+        await repo.open_step(second.id, kind="plan", now=_T1)
+
+    async with tenant_context(app_engine, tenant_id) as session:
+        repo = AgentJobRepository(session)
+        marks = await repo.list_step_marks([second.id, first.id, idle.id, first.id, uuid4()])
+        assert await repo.list_step_marks([]) == []
+
+    assert [mark for mark in marks if mark.job_id == first.id] == [
+        AgentJobStepMark(
+            job_id=first.id, position=1, kind="plan", title=None, outcome="ended", ended_at=_T2
+        ),
+        AgentJobStepMark(
+            job_id=first.id,
+            position=2,
+            kind="work",
+            title="Read the reports",
+            outcome=None,
+            ended_at=None,
+        ),
+    ]
+    assert [
+        (mark.position, mark.kind, mark.is_open) for mark in marks if mark.job_id == second.id
+    ] == [(1, "plan", True)]
+    assert len(marks) == 3
+    # A job's marks stand together: the read is ordered by job, then by position.
+    assert [mark.job_id for mark in marks] == sorted(mark.job_id for mark in marks)
+
+
+async def test_aj12_the_cases_that_have_a_job(app_engine: AsyncEngine, seed_tenant) -> None:
+    tenant_id, user_id, case_id = await _setting(app_engine, seed_tenant, "AJ-12b")
+    second_case = await _seed_case(app_engine, tenant_id, user_id)
+    without_a_job = await _seed_case(app_engine, tenant_id, user_id)
+    async with tenant_context(app_engine, tenant_id) as session:
+        assert await AgentJobRepository(session).list_job_cases() == []
+
+    await _new_job(app_engine, tenant_id, user_id, case_id)
+    await _new_job(app_engine, tenant_id, user_id, second_case)
+    await _job_in(app_engine, tenant_id, user_id, second_case, "landed")
+
+    async with tenant_context(app_engine, tenant_id) as session:
+        cases = await AgentJobRepository(session).list_job_cases()
+        numbers = {case.id: case.case_number for case in await CaseRepository(session).list_cases()}
+    # The highest number first; a case is named once however many jobs it has.
+    assert cases == [
+        AgentJobCaseMark(case_id=second_case, case_number=numbers[second_case], title="Case"),
+        AgentJobCaseMark(case_id=case_id, case_number=numbers[case_id], title="Case"),
+    ]
+    assert numbers[second_case] > numbers[case_id]
+    assert without_a_job not in {case.case_id for case in cases}
+
+
+async def test_aj12_how_many_items_each_package_holds(app_engine: AsyncEngine, seed_tenant) -> None:
+    tenant_id, user_id, case_id = await _setting(app_engine, seed_tenant, "AJ-12c")
+    landed = await _new_job(app_engine, tenant_id, user_id, case_id)
+    requested = await _new_job(app_engine, tenant_id, user_id, case_id)
+    items = [
+        {"kind": "point", "status": "pending", "fields": {"text": "Ask the GP"}},
+        {"kind": "point", "status": "pending", "fields": {"text": "Check the fee"}},
+    ]
+    async with tenant_context(app_engine, tenant_id, user_id=user_id) as session:
+        proposals = CaseProposalRepository(session)
+        await proposals.land(landed.proposal_id, items=items, now=_T2)
+        # A resolved item stays in its package: the count is the one it landed with.
+        await proposals.resolve_item(landed.proposal_id, index=0, status="discarded", now=_T3)
+
+    async with tenant_context(app_engine, tenant_id) as session:
+        repo = AgentJobRepository(session)
+        held = await repo.package_item_counts([landed.id, requested.id, landed.id, uuid4()])
+        assert await repo.package_item_counts([]) == {}
+    assert held == {landed.id: 2, requested.id: 0}
+
+
+async def test_aj12_another_tenant_reads_none_of_it(app_engine: AsyncEngine, seed_tenant) -> None:
+    tenant_a, user_a, case_a = await _setting(app_engine, seed_tenant, "AJ-12d")
+    tenant_b = await seed_tenant("AJ-12d B")
+    job = await _job_in(app_engine, tenant_a, user_a, case_a, "running")
+    async with tenant_context(app_engine, tenant_a, user_id=user_a) as session:
+        await AgentJobRepository(session).open_step(job.id, kind="plan", now=_T1)
+
+    async with tenant_context(app_engine, tenant_b) as session:
+        repo = AgentJobRepository(session)
+        assert await repo.list_step_marks([job.id]) == []
+        assert await repo.list_job_cases() == []
+        assert await repo.package_item_counts([job.id]) == {}
+    async with tenant_context(app_engine, tenant_a) as session:
+        repo = AgentJobRepository(session)
+        assert len(await repo.list_step_marks([job.id])) == 1
+        assert [case.case_id for case in await repo.list_job_cases()] == [case_a]
+        assert await repo.package_item_counts([job.id]) == {job.id: 0}

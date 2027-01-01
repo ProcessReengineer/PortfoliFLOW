@@ -23,6 +23,7 @@ from services.agents.wording import (
     ended_at_limit_text,
     limit_reason_text,
     refusal_text,
+    short_limit_reason,
     wait_reason_text,
 )
 
@@ -130,3 +131,28 @@ def test_the_reasons_of_a_job_that_lost_its_case_or_its_requester_complete_a_sen
 def test_the_reason_of_a_job_a_restart_interrupted_completes_a_sentence() -> None:
     """ADR-0152 §8.5, in the approved mockup's words."""
     assert RESTARTED_REASON == "the program restarted"
+
+
+def test_a_job_that_waits_for_a_machine_at_zero_is_told_agents_are_off_there() -> None:
+    """No place is taken where there is none (the owner's ruling of 2027-01-01)."""
+    off = AdmissionLimits(
+        person_running=3, person_unfinished=6, tenant_running=3, machine_running=0
+    )
+    assert wait_reason_text("machine", off) == "Agents are switched off on this machine."
+    assert wait_reason_text("person", off) == "Your three agents are at work."
+    assert wait_reason_text("tenant", off) == "This tenant's three agents are at work."
+
+
+def test_a_limit_has_a_short_reason_found_by_the_clause_a_job_stores() -> None:
+    """The list names a limit in three words; the clause on record is the key."""
+    assert short_limit_reason(limit_reason_text("time")) == "time limit reached"
+    assert short_limit_reason(limit_reason_text("tokens")) == "token budget used up"
+    assert {short_limit_reason(limit_reason_text(reason)) for reason in LIMIT_REASONS} == {
+        "time limit reached",
+        "token budget used up",
+    }
+
+
+def test_a_reason_that_is_no_limits_clause_has_no_short_form() -> None:
+    for stored in (None, "", CASE_CLOSED_REASON, RESTARTED_REASON, "time limit reached"):
+        assert short_limit_reason(stored) is None

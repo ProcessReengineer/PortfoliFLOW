@@ -20,10 +20,12 @@ from core.repositories._session import (
     tenant_context,
 )
 from core.repositories.agent_job_repository import (
+    AgentJobCaseMark,
     AgentJobCounts,
     AgentJobDTO,
     AgentJobRepository,
     AgentJobStepDTO,
+    AgentJobStepMark,
 )
 from core.repositories.anlv_category_repository import (
     AnlVCategoryDTO,
@@ -216,10 +218,12 @@ from core.repositories.watchpoint_repository import (
 __all__ = [
     "PAYLOAD_COLUMNS",
     "RATES_FRAME_COLUMNS",
+    "AgentJobCaseMark",
     "AgentJobCounts",
     "AgentJobDTO",
     "AgentJobRepository",
     "AgentJobStepDTO",
+    "AgentJobStepMark",
     "AnlVCategoryDTO",
     "AnlVCategoryRepository",
     "AssetClassBenchmarkMappingDTO",

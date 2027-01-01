@@ -8,10 +8,13 @@
 ``closing_instruction`` ends there as it always did: the fixed sentence as
 its last chunk, and the text of its last completion as its answer. A turn
 that passes one — an agent's work step — makes one closing completion call:
-the instruction goes out as a user message, the request carries no
-``tools``, the text that comes back is the turn's answer, its usage is
+the instruction goes out as a user message, the request carries the same
+``tools`` as every call before it and ``tool_choice`` ``"none"`` — an
+endpoint may refuse a history with tool calls in a request that defines no
+tools — the text that comes back is the turn's answer, its usage is
 reported like any call's, and the turn still says how many rounds it used.
-A turn that ends below the cap never makes that call.
+A turn that ends below the cap never makes that call, and no other call of
+any turn carries a ``tool_choice``.
 
 HTTP-layer tests on pytest-httpx, like their neighbours. No database.
 """
@@ -93,7 +96,7 @@ async def _turn(core: AIServiceCore, **kwargs: Any) -> list[StreamEvent]:
 async def test_a_turn_at_the_cap_that_asks_for_no_closing_call_ends_as_it_did(
     httpx_mock: Any,
 ) -> None:
-    """As many calls as rounds, each offered the tool; the fixed sentence; no answer text."""
+    """As many calls as rounds, each free to call the tool; the fixed sentence; no answer text."""
     for _ in range(_MAX_TOOL_ITERATIONS):
         _add_stream(httpx_mock, SINGLE_TOOL_CALL_RESPONSE)
 
@@ -102,6 +105,7 @@ async def test_a_turn_at_the_cap_that_asks_for_no_closing_call_ends_as_it_did(
     bodies = _bodies(httpx_mock)
     assert len(bodies) == _MAX_TOOL_ITERATIONS
     assert all("tools" in body for body in bodies)
+    assert all("tool_choice" not in body for body in bodies)
     assert _CAP_SENTENCE in _text(events)
     finished = events[-1]
     assert finished.event_type == "stream_finished"
@@ -109,10 +113,10 @@ async def test_a_turn_at_the_cap_that_asks_for_no_closing_call_ends_as_it_did(
     assert finished.payload["message"].content == ""
 
 
-async def test_a_closing_instruction_buys_one_call_without_tools_at_the_cap(
+async def test_a_closing_instruction_buys_one_call_that_may_call_no_tool_at_the_cap(
     httpx_mock: Any,
 ) -> None:
-    """The instruction goes out last, no tool is offered, and the text is the answer."""
+    """The instruction goes out last, the tools are defined and forbidden, the text is the answer."""
     round_usage = {"prompt_tokens": 300, "completion_tokens": 12, "total_tokens": 312}
     closing_usage = {"prompt_tokens": 900, "completion_tokens": 40, "total_tokens": 940}
     for _ in range(_MAX_TOOL_ITERATIONS):
@@ -124,9 +128,10 @@ async def test_a_closing_instruction_buys_one_call_without_tools_at_the_cap(
     bodies = _bodies(httpx_mock)
     assert len(bodies) == _MAX_TOOL_ITERATIONS + 1
     assert all("tools" in body for body in bodies[:-1])
+    assert all("tool_choice" not in body for body in bodies[:-1])
     closing = bodies[-1]
-    assert "tools" not in closing
-    assert "tool_choice" not in closing
+    assert closing["tools"] == bodies[0]["tools"]
+    assert closing["tool_choice"] == "none"
     assert closing["messages"][-1] == {"role": "user", "content": _INSTRUCTION}
     assert closing["messages"][-2]["role"] == "tool"
     assert all(_INSTRUCTION not in json.dumps(body) for body in bodies[:-1])
@@ -146,7 +151,7 @@ async def test_a_closing_instruction_buys_one_call_without_tools_at_the_cap(
 
 
 async def test_a_closing_call_that_names_a_tool_runs_none(httpx_mock: Any) -> None:
-    """What a call without tools names is neither run nor kept; the turn ends."""
+    """What a call that may call no tool names all the same is neither run nor kept."""
     for _ in range(_MAX_TOOL_ITERATIONS + 1):
         _add_stream(httpx_mock, SINGLE_TOOL_CALL_RESPONSE)
 
@@ -169,6 +174,7 @@ async def test_a_turn_below_the_cap_never_makes_the_closing_call(httpx_mock: Any
     bodies = _bodies(httpx_mock)
     assert len(bodies) == 2
     assert all("tools" in body for body in bodies)
+    assert all("tool_choice" not in body for body in bodies)
     assert all(_INSTRUCTION not in json.dumps(body) for body in bodies)
     finished = events[-1]
     assert finished.event_type == "stream_finished"

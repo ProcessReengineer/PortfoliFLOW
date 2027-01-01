@@ -28,8 +28,8 @@ database, a feed or a model.
   allowlist it was given and nothing else, and its usage is reported per
   call (§5.3). The system prompt is Shirley's own with the work step's
   addendum; the case brief of a typed turn is not part of it. A step that
-  has used all its tool rounds writes its note in one closing call without
-  tools, and still ends as ``round_limit``.
+  has used all its tool rounds writes its note in one closing call that
+  may call no tool, and still ends as ``round_limit``.
 * **Landing is the last write** (§9): the package, the ``job_landed`` line
   and the job's end, in one transaction of the store.
 * **Usage is added up per step and per job** (§5.3); the press stage's own

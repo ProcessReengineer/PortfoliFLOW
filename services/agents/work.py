@@ -14,8 +14,9 @@ texts of such a turn; the runner builds the conversation and runs it.
   told beyond it is this text, in code.
 * :func:`work_step_text` is the one user message of the step's conversation.
 * :data:`ROUND_CAP_INSTRUCTION` is what a step is told when it has used all
-  its tool rounds: one closing call without tools writes its note, so that a
-  step that "ends with what it has" (ADR-0152 §2.3) says what that is.
+  its tool rounds: one closing call that may call no tool writes its note,
+  so that a step that "ends with what it has" (ADR-0152 §2.3) says what
+  that is.
 
 Standard library and the package's own pure modules only.
 """
@@ -56,7 +57,7 @@ WORK_STEP_ADDENDUM: Final = (
 )
 
 #: What a work step is told in its closing call, once it has used all its
-#: tool rounds (ADR-0152 §2.3). The call is offered no tool.
+#: tool rounds (ADR-0152 §2.3). The call may call no tool.
 ROUND_CAP_INSTRUCTION: Final = (
     "You have used all tool rounds of this step: call no further tool, and write "
     "down what you have found so far — the figures with where each comes from, and "

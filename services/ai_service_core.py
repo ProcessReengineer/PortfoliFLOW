@@ -522,8 +522,8 @@ class AIServiceCore:
           with the assembled :class:`Message` and return.
         * Honour the iteration cap (:data:`_MAX_TOOL_ITERATIONS`): after
           the last tool round the turn ends with a fixed sentence — or,
-          with ``closing_instruction``, with one more completion that is
-          offered no tool.
+          with ``closing_instruction``, with one more completion that may
+          call no tool.
 
         Errors are surfaced as ``error`` events; the generator returns
         without yielding ``stream_finished`` when an error path is
@@ -570,7 +570,7 @@ class AIServiceCore:
                 An agent's work step does.
             closing_instruction: What a turn that has used all its tool
                 rounds is told in one closing completion call (ADR-0152
-                §2.3). The call is offered no tool; its text is the turn's
+                §2.3). The call may call no tool; its text is the turn's
                 answer, and its usage is reported like any call's. ``None``
                 (the default) ends such a turn as before, with the fixed
                 sentence and the text of its last completion: the live
@@ -675,10 +675,12 @@ class AIServiceCore:
 
         ``closing_instruction`` gives a turn that has used all its tool
         rounds one closing completion (ADR-0152 §2.3): the instruction is
-        appended as a user message, the request carries no ``tools``, and
-        what comes back is the turn's answer whatever the call names. The
-        turn still reports the rounds it used. Without it the turn ends at
-        the cap as it always did.
+        appended as a user message, the request carries the turn's ``tools``
+        with ``tool_choice`` ``"none"``, and what comes back is the turn's
+        answer whatever the call names. The tools stay in the request
+        because its history holds tool calls: an endpoint may refuse such a
+        history in a request that defines none. The turn still reports the
+        rounds it used. Without it the turn ends at the cap as it always did.
         """
         # The turn's state is a local of the turn (ADR-0144 §5): it is
         # bound only for the duration of each tool dispatch below, never
@@ -698,7 +700,7 @@ class AIServiceCore:
             iteration = 0
             accumulated = ""
             # Set once the tool rounds are used up and the turn was given a
-            # closing instruction: the pass that follows is offered no tool
+            # closing instruction: the pass that follows may call no tool
             # and is the turn's last.
             closing = False
 
@@ -709,7 +711,6 @@ class AIServiceCore:
                 stripper = _StopTokenStripper()
                 call_usage: CallUsage | None = None
                 call_model = ""
-                offered = None if closing else tool_defs
 
                 try:
                     kwargs: dict[str, Any] = {
@@ -718,8 +719,12 @@ class AIServiceCore:
                         "temperature": temperature,
                         "stream": True,
                     }
-                    if offered:
-                        kwargs["tools"] = offered
+                    if tool_defs:
+                        kwargs["tools"] = tool_defs
+                        if closing:
+                            # The history holds tool calls, so the request
+                            # still defines the tools; it forbids calling one.
+                            kwargs["tool_choice"] = "none"
                     if report_usage:
                         kwargs["stream_options"] = {"include_usage": True}
 
@@ -814,7 +819,7 @@ class AIServiceCore:
                         {
                             "usage": call_usage
                             or estimate_usage(
-                                prompt=[messages, offered],
+                                prompt=[messages, tool_defs],
                                 completion=[accumulated, tool_calls_raw or None],
                             ),
                             "model": call_model or active_model,
@@ -823,8 +828,8 @@ class AIServiceCore:
 
                 # --- Tool-call branch ---------------------------------
                 if closing:
-                    # The closing call was offered no tool: whatever it
-                    # names is neither run nor kept.
+                    # The closing call may call no tool: whatever it
+                    # names all the same is neither run nor kept.
                     tool_calls_raw = []
                 if finish_reason == "tool_calls" and tool_calls_raw:
                     assistant_msg: dict[str, Any] = {

@@ -27,7 +27,9 @@ database, a feed or a model.
   its own that holds one text message (§2.3, §3.1). It is offered the
   allowlist it was given and nothing else, and its usage is reported per
   call (§5.3). The system prompt is Shirley's own with the work step's
-  addendum; the case brief of a typed turn is not part of it.
+  addendum; the case brief of a typed turn is not part of it. A step that
+  has used all its tool rounds writes its note in one closing call without
+  tools, and still ends as ``round_limit``.
 * **Landing is the last write** (§9): the package, the ``job_landed`` line
   and the job's end, in one transaction of the store.
 * **Usage is added up per step and per job** (§5.3); the press stage's own
@@ -107,7 +109,7 @@ from services.agents.wording import (
     ended_at_limit_text,
     limit_reason_text,
 )
-from services.agents.work import WORK_STEP_ADDENDUM, work_step_text
+from services.agents.work import ROUND_CAP_INSTRUCTION, WORK_STEP_ADDENDUM, work_step_text
 from services.ai_models import Conversation, Message, MessageRole
 from services.ai_usage import CallUsage, add_usage
 from services.cases.proposals import PROPOSAL_TOOL, PROPOSAL_TOOL_NAME, items_from_tool_calls
@@ -393,6 +395,7 @@ class AgentCore(Protocol):
         tool_names: frozenset[str] | None = None,
         turn_key: TurnKey | None = None,
         report_usage: bool = False,
+        closing_instruction: str | None = None,
     ) -> AsyncGenerator[Any, None]:
         """Run one turn and yield its events; closing it gives its place back."""
         ...
@@ -807,6 +810,7 @@ class _Run:
                         tool_names=self._tools,
                         turn_key=key,
                         report_usage=True,
+                        closing_instruction=ROUND_CAP_INSTRUCTION,
                     )
                 ) as events:
                     async for event in events:

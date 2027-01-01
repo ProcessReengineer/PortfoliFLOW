@@ -12,7 +12,7 @@ import pytest
 
 from services.agents.context import NOTE_MAX_CHARS, StepNote
 from services.agents.plan import Plan, PlanStep
-from services.agents.work import WORK_STEP_ADDENDUM, work_step_text
+from services.agents.work import ROUND_CAP_INSTRUCTION, WORK_STEP_ADDENDUM, work_step_text
 
 _PLAN = Plan(
     steps=(
@@ -94,3 +94,17 @@ def test_the_addendum_tells_an_agent_what_it_is_and_what_it_cannot_do() -> None:
 def test_the_addendum_states_the_bound_of_a_note_as_the_module_has_it() -> None:
     """A changed bound changes the text with it."""
     assert WORK_STEP_ADDENDUM.endswith(f"It is cut after {NOTE_MAX_CHARS} characters.")
+
+
+def test_the_round_cap_instruction_is_pinned() -> None:
+    """A text a model reads: an edit is a conscious change (ADR-0152 §2.3).
+
+    It names no number — the cap is the core's — and it is one sentence.
+    """
+    assert ROUND_CAP_INSTRUCTION == (
+        "You have used all tool rounds of this step: call no further tool, and write "
+        "down what you have found so far — the figures with where each comes from, and "
+        "what remains open."
+    )
+    assert not any(character.isdigit() for character in ROUND_CAP_INSTRUCTION)
+    assert ROUND_CAP_INSTRUCTION.count(".") == 1

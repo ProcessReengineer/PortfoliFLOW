@@ -16,6 +16,11 @@ The four call sites — the typed web turn and the voice call's job in
 agent's work step in ``services/agents/job.py``, which keys on its job
 (ADR-0152 §3.1) — are pinned by count, so a new consumer is a deliberate
 change to this guard.
+
+One of the four, and only that one, passes ``closing_instruction=``: an
+agent's work step, which writes its note in a closing call when it has used
+all its tool rounds (ADR-0152 §2.3). A live turn at the cap ends as it
+always did.
 """
 
 from __future__ import annotations
@@ -50,6 +55,24 @@ def _call_sites() -> list[tuple[str, int, bool]]:
     return sites
 
 
+def _sites_passing(keyword_name: str) -> dict[str, int]:
+    """Return, per file, how many ``*.stream_response(...)`` calls pass ``keyword_name=``."""
+    counts: dict[str, int] = {}
+    for package in _SCANNED:
+        for path in sorted((_REPO_ROOT / package).rglob("*.py")):
+            label = path.relative_to(_REPO_ROOT).as_posix()
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=label)
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "stream_response"
+                    and any(keyword.arg == keyword_name for keyword in node.keywords)
+                ):
+                    counts[label] = counts.get(label, 0) + 1
+    return counts
+
+
 def test_every_runtime_stream_response_call_passes_a_turn_key() -> None:
     """No runtime call of ``stream_response`` leaves the key to the default."""
     unkeyed = [f"{path}:{line}" for path, line, keyed in _call_sites() if not keyed]
@@ -64,3 +87,9 @@ def test_the_runtime_call_sites_are_the_four_known_ones() -> None:
     for path, _line, _keyed in _call_sites():
         counts[path] = counts.get(path, 0) + 1
     assert counts == _EXPECTED_SITES, [f"{path}:{line}" for path, line, _ in _call_sites()]
+
+
+def test_only_a_work_step_asks_for_a_closing_call() -> None:
+    """The typed turn, the call job and the Telegram turn pass no ``closing_instruction``."""
+    assert _sites_passing("closing_instruction") == {"services/agents/job.py": 1}
+    assert _sites_passing("turn_key") == _EXPECTED_SITES

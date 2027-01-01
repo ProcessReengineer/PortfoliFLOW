@@ -500,6 +500,7 @@ class AIServiceCore:
         tool_names: frozenset[str] | None = None,
         turn_key: TurnKey | None = None,
         report_usage: bool = False,
+        closing_instruction: str | None = None,
     ) -> AsyncGenerator[StreamEvent, None]:
         """Drive one Shirley turn end-to-end, yielding :class:`StreamEvent`.
 
@@ -519,7 +520,10 @@ class AIServiceCore:
           tool-result message, and continue the loop.
         * On ``stop`` / other finish reasons, yield ``stream_finished``
           with the assembled :class:`Message` and return.
-        * Honour the iteration cap (:data:`_MAX_TOOL_ITERATIONS`).
+        * Honour the iteration cap (:data:`_MAX_TOOL_ITERATIONS`): after
+          the last tool round the turn ends with a fixed sentence — or,
+          with ``closing_instruction``, with one more completion that is
+          offered no tool.
 
         Errors are surfaced as ``error`` events; the generator returns
         without yielding ``stream_finished`` when an error path is
@@ -564,6 +568,13 @@ class AIServiceCore:
                 §5.3). ``False`` (the default) sends the request exactly as
                 before and yields no such event: the live turns do not ask.
                 An agent's work step does.
+            closing_instruction: What a turn that has used all its tool
+                rounds is told in one closing completion call (ADR-0152
+                §2.3). The call is offered no tool; its text is the turn's
+                answer, and its usage is reported like any call's. ``None``
+                (the default) ends such a turn as before, with the fixed
+                sentence and the text of its last completion: the live
+                turns pass none. An agent's work step does.
 
         Yields:
             :class:`StreamEvent` records describing the turn.
@@ -610,6 +621,7 @@ class AIServiceCore:
                 llm=llm,
                 tool_names=tool_names,
                 report_usage=report_usage,
+                closing_instruction=closing_instruction,
             ):
                 yield event
         finally:
@@ -626,6 +638,7 @@ class AIServiceCore:
         llm: ResolvedLLM,
         tool_names: frozenset[str] | None = None,
         report_usage: bool = False,
+        closing_instruction: str | None = None,
     ) -> AsyncGenerator[StreamEvent, None]:
         """Body of :meth:`stream_response` assuming the turn has been admitted by the turn gate.
 
@@ -659,6 +672,13 @@ class AIServiceCore:
         call that ended without an error. A call that reported none is
         estimated from what was sent and what came back. Without it the
         request and the events are what they were.
+
+        ``closing_instruction`` gives a turn that has used all its tool
+        rounds one closing completion (ADR-0152 §2.3): the instruction is
+        appended as a user message, the request carries no ``tools``, and
+        what comes back is the turn's answer whatever the call names. The
+        turn still reports the rounds it used. Without it the turn ends at
+        the cap as it always did.
         """
         # The turn's state is a local of the turn (ADR-0144 §5): it is
         # bound only for the duration of each tool dispatch below, never
@@ -677,14 +697,19 @@ class AIServiceCore:
                 messages = [{"role": "system", "content": system_prompt}, *messages]
             iteration = 0
             accumulated = ""
+            # Set once the tool rounds are used up and the turn was given a
+            # closing instruction: the pass that follows is offered no tool
+            # and is the turn's last.
+            closing = False
 
-            while iteration < _MAX_TOOL_ITERATIONS:
+            while iteration < _MAX_TOOL_ITERATIONS or closing:
                 accumulated = ""
                 tool_calls_raw: list[dict[str, Any]] = []
                 finish_reason: str | None = None
                 stripper = _StopTokenStripper()
                 call_usage: CallUsage | None = None
                 call_model = ""
+                offered = None if closing else tool_defs
 
                 try:
                     kwargs: dict[str, Any] = {
@@ -693,8 +718,8 @@ class AIServiceCore:
                         "temperature": temperature,
                         "stream": True,
                     }
-                    if tool_defs:
-                        kwargs["tools"] = tool_defs
+                    if offered:
+                        kwargs["tools"] = offered
                     if report_usage:
                         kwargs["stream_options"] = {"include_usage": True}
 
@@ -789,7 +814,7 @@ class AIServiceCore:
                         {
                             "usage": call_usage
                             or estimate_usage(
-                                prompt=[messages, tool_defs],
+                                prompt=[messages, offered],
                                 completion=[accumulated, tool_calls_raw or None],
                             ),
                             "model": call_model or active_model,
@@ -797,6 +822,10 @@ class AIServiceCore:
                     )
 
                 # --- Tool-call branch ---------------------------------
+                if closing:
+                    # The closing call was offered no tool: whatever it
+                    # names is neither run nor kept.
+                    tool_calls_raw = []
                 if finish_reason == "tool_calls" and tool_calls_raw:
                     assistant_msg: dict[str, Any] = {
                         "role": "assistant",
@@ -908,6 +937,10 @@ class AIServiceCore:
                         )
 
                     iteration += 1
+                    if iteration >= _MAX_TOOL_ITERATIONS and closing_instruction:
+                        messages.append({"role": "user", "content": closing_instruction})
+                        closing = True
+                        continue
                     if iteration >= _MAX_TOOL_ITERATIONS:
                         yield StreamEvent(
                             "chunk",

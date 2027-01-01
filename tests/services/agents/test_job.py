@@ -58,7 +58,12 @@ from services.agents.wording import (
     ended_at_limit_text,
     limit_reason_text,
 )
-from services.agents.work import WORK_STEP_ADDENDUM, case_line, work_step_text
+from services.agents.work import (
+    ROUND_CAP_INSTRUCTION,
+    WORK_STEP_ADDENDUM,
+    case_line,
+    work_step_text,
+)
 from services.ai_models import Conversation, MessageRole
 from services.ai_usage import CallUsage, add_usage
 from services.cases.proposals import PROPOSAL_TOOL, PROPOSAL_TOOL_NAME
@@ -475,6 +480,7 @@ async def test_a_work_step_is_one_turn_under_the_jobs_key_with_the_tools_it_was_
         assert stream["system_prompt"] == f"{_SOUL}\n\n{WORK_STEP_ADDENDUM}"
         assert stream["tool_names"] == _TOOLS
         assert stream["report_usage"] is True
+        assert stream["closing_instruction"] == ROUND_CAP_INSTRUCTION
         assert stream["tool_context"] is store.context
         assert stream["llm"] is store.llm
         assert stream["turn_key"] == TurnKey(
@@ -611,7 +617,20 @@ async def test_a_steps_note_is_its_answer_clipped() -> None:
     assert len(work[1].note or "") == NOTE_MAX_CHARS
 
 
-async def test_a_step_at_the_round_cap_ends_with_what_it_has_and_the_job_goes_on() -> None:
+async def test_a_step_at_the_round_cap_writes_its_note_and_the_job_goes_on() -> None:
+    """The closing call's text is the note, and the next step reads it (ADR-0152 §2.3)."""
+    found = "NAV is 12.4 EUR m (R-0007); the fee terms are still open."
+    turns = [_turn(found, iterations=_LIMITS.tool_rounds_per_step), _turn("Drafted.")]
+    store, core = _Store(), _Core(turns=turns)
+    result = await _run(store, core)
+    work = [step for step in store.ordered() if step.kind == "work"]
+    assert [step.outcome for step in work] == ["round_limit", "ended"]
+    assert work[0].note == found
+    assert found in core.streams[1]["conversation"].messages[0].content
+    assert result.outcome == "landed"
+
+
+async def test_a_step_at_the_round_cap_whose_closing_call_wrote_nothing_still_ends() -> None:
     turns = [_turn("", iterations=_LIMITS.tool_rounds_per_step), _turn("Drafted.")]
     store = _Store()
     result = await _run(store, _Core(turns=turns))

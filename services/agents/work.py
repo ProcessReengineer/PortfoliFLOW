@@ -5,7 +5,7 @@
 
 ADR-0152 §2.3: each work step is one turn with a conversation of its own —
 the ask, the plan, the step's instruction and the notes of the steps before
-it, bounded — and its answer is the step's note. This module holds the two
+it, bounded — and its answer is the step's note. This module holds the
 texts of such a turn; the runner builds the conversation and runs it.
 
 * :data:`WORK_STEP_ADDENDUM` is appended to the system prompt of a work
@@ -13,6 +13,9 @@ texts of such a turn; the runner builds the conversation and runs it.
   ``prompts/Soul_Shirley.md`` stays byte-identical, and what an agent is
   told beyond it is this text, in code.
 * :func:`work_step_text` is the one user message of the step's conversation.
+* :data:`ROUND_CAP_INSTRUCTION` is what a step is told when it has used all
+  its tool rounds: one closing call without tools writes its note, so that a
+  step that "ends with what it has" (ADR-0152 §2.3) says what that is.
 
 Standard library and the package's own pure modules only.
 """
@@ -50,6 +53,14 @@ WORK_STEP_ADDENDUM: Final = (
     "- Write plain text: no table, no markup, no link, no web address. Write in the "
     "ask's language.\n"
     f"- Keep the note to what matters. It is cut after {NOTE_MAX_CHARS} characters."
+)
+
+#: What a work step is told in its closing call, once it has used all its
+#: tool rounds (ADR-0152 §2.3). The call is offered no tool.
+ROUND_CAP_INSTRUCTION: Final = (
+    "You have used all tool rounds of this step: call no further tool, and write "
+    "down what you have found so far — the figures with where each comes from, and "
+    "what remains open."
 )
 
 
@@ -121,4 +132,4 @@ def work_step_text(
     )
 
 
-__all__ = ["WORK_STEP_ADDENDUM", "case_line", "work_step_text"]
+__all__ = ["ROUND_CAP_INSTRUCTION", "WORK_STEP_ADDENDUM", "case_line", "work_step_text"]

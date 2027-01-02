@@ -17,7 +17,8 @@ Coverage
   every row names its case and its people; every job is listed for a reader
   who asked for none of them.
 * LS-03: the filters — at work, one final state, a case, the reader's own —
-  and that a place is counted among all queued jobs, whatever a filter keeps.
+  and that a place is counted among all queued jobs, whatever a filter keeps;
+  a case no job is on is no filter.
 * LS-04: the ended jobs are returned up to the number asked for, and the
   list says whether there are more.
 
@@ -28,7 +29,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -303,6 +304,20 @@ async def test_ls03_the_case_filter_and_the_readers_own(
         app_engine, scene.tenant_id, scene.ben, mine=True, state="stopped", case_id=scene.ben_case
     )
     assert _ids(bens_ended.ended) == [scene.ben_stopped]
+
+
+async def test_ls03_a_case_no_job_is_on_is_no_filter(app_engine: AsyncEngine, seed_tenant) -> None:
+    scene = await _scene(app_engine, seed_tenant, "LS-03c")
+
+    everything = await _read(app_engine, scene.tenant_id, scene.anna)
+    assert await _read(app_engine, scene.tenant_id, scene.anna, case_id=uuid4()) == everything
+
+    # The other filters are still read.
+    at_work = await _read(app_engine, scene.tenant_id, scene.anna, state="at-work")
+    narrowed = await _read(
+        app_engine, scene.tenant_id, scene.anna, state="at-work", case_id=uuid4()
+    )
+    assert narrowed == at_work and narrowed.ended == ()
 
 
 # ---------------------------------------------------------------------------

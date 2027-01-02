@@ -20,6 +20,9 @@ Coverage
 * SF-06: an ask, a title and a reason pass through as they stand.
 * SF-07: a job that moved on between two of the list's three reads is
   listed once, where the later read found it; a case's badge.
+* SF-08: the note of agents that are off — the machine at zero before the
+  tenant's switch, each with the sentence a start is refused with; none
+  while agents are on.
 """
 
 from __future__ import annotations
@@ -42,6 +45,7 @@ from services.agents.surface import (
     ENDED_STATE_FILTERS,
     PLAN_PENDING_TEXT,
     STATE_WORDS,
+    OffNote,
     StepCell,
     case_badge,
     clock_or_day,
@@ -50,6 +54,7 @@ from services.agents.surface import (
     ended_text,
     items_to_review,
     job_row,
+    off_note,
     ordinal,
     planned_steps,
     queued_cell,
@@ -57,6 +62,8 @@ from services.agents.surface import (
     settle_groups,
 )
 from services.agents.wording import (
+    AGENTS_OFF_FOR_TENANT_TEXT,
+    AGENTS_OFF_ON_MACHINE_TEXT,
     CASE_CLOSED_REASON,
     RESTARTED_REASON,
     STEP_FAILED_REASON,
@@ -505,3 +512,32 @@ def test_sf07_a_cases_badge_has_four_digits_at_least() -> None:
     ]
     assert _row(_job("running")).case_badge == "CASE-0042"
     assert _row(_job("running"), cases={}).case_badge is None
+
+
+# ---------------------------------------------------------------------------
+# SF-08: the note of agents that are off
+# ---------------------------------------------------------------------------
+
+_MACHINE_AT_ZERO = replace(_LIMITS, machine_running=0)
+
+
+def test_sf08_no_note_while_agents_are_on() -> None:
+    assert off_note(tenant_on=True, limits=_LIMITS) is None
+    assert off_note(tenant_on=True, limits=replace(_LIMITS, machine_running=1)) is None
+
+
+def test_sf08_the_tenants_switch_gives_the_tenants_note() -> None:
+    note = off_note(tenant_on=False, limits=_LIMITS)
+    assert note == OffNote(scope="tenant", lead=AGENTS_OFF_FOR_TENANT_TEXT)
+    assert AGENTS_OFF_FOR_TENANT_TEXT == "Agents are switched off for this tenant."
+
+
+def test_sf08_a_machine_at_zero_gives_the_machines_note() -> None:
+    note = off_note(tenant_on=True, limits=_MACHINE_AT_ZERO)
+    assert note == OffNote(scope="machine", lead=AGENTS_OFF_ON_MACHINE_TEXT)
+    assert AGENTS_OFF_ON_MACHINE_TEXT == "Agents are switched off on this machine."
+
+
+def test_sf08_the_machine_is_named_before_the_tenants_switch() -> None:
+    note = off_note(tenant_on=False, limits=_MACHINE_AT_ZERO)
+    assert note is not None and note.scope == "machine"

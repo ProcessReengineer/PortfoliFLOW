@@ -1,0 +1,15 @@
+{# The note of agents that are off (M-AG-1 r1, view A3: lines 9426-9429 for
+   the tenant, 9859-9862 for the machine; D-AG-M-9). It stands above the
+   Section's list, or above its empty state. The lead is the sentence a start
+   is refused with (services.agents.wording); an owner is told where the
+   tenant's switch is.
+
+   Context: off (a services.agents.surface.OffNote), is_owner. #}
+    <div class="pf-note pf-note--info" role="status" data-pf-ag="off" data-pf-ag-scope="{{ off.scope }}">{{ pf_icon("info") }}
+        <p class="pf-note__lead">{{ off.lead }}</p><span></span>
+    {% if off.scope == "machine" %}
+        <p class="pf-note__sub">The operator has set the number of agents that may run here to zero. No agent can be started. What agents did before stays readable here.</p>
+    {% else %}
+        <p class="pf-note__sub">No agent can be started. What agents did before stays readable here.{% if is_owner %} An owner switches them on under <a href="/admin#providers-credentials">Admin › Providers &amp; Credentials</a>.{% endif %}</p>
+    {% endif %}
+    </div>

@@ -35,6 +35,11 @@ are three statements, and a job can move on between two of them. It is then
 found twice, and :func:`settle_groups` lists it once, where the later read
 found it.
 
+While agents are off, the Section says so above its list (:func:`off_note`):
+for the machine while its number of agents is zero, else for the tenant
+while its switch is off. A job accepted before stays on the list and is
+worked to its end — the switch governs starts only.
+
 A number in a sentence is read from the record or from the limit it states.
 Nothing here is a time estimate or a percentage (ADR-0152 §2: the person
 sees "step 3 of 6", not a time).
@@ -55,7 +60,12 @@ from uuid import UUID
 
 from services.agents.admission import WAIT_REASONS, AdmissionLimits
 from services.agents.stop import may_stop
-from services.agents.wording import short_limit_reason, wait_reason_text
+from services.agents.wording import (
+    AGENTS_OFF_FOR_TENANT_TEXT,
+    AGENTS_OFF_ON_MACHINE_TEXT,
+    short_limit_reason,
+    wait_reason_text,
+)
 
 if TYPE_CHECKING:
     from core.repositories.agent_job_repository import AgentJobDTO
@@ -220,6 +230,41 @@ class JobList:
     ended: tuple[JobRow, ...] = ()
     has_older: bool = False
     cases: tuple[CaseNamed, ...] = ()
+
+
+@dataclass(frozen=True)
+class OffNote:
+    """Why no agent can be started here, as the Section's note leads with it.
+
+    Attributes:
+        scope: ``"machine"`` or ``"tenant"`` — whose setting holds the
+            starts back.
+        lead: The note's first sentence, the one a start is refused with.
+    """
+
+    scope: str
+    lead: str
+
+
+def off_note(*, tenant_on: bool, limits: AdmissionLimits) -> OffNote | None:
+    """Return the note of a Section whose agents are off; ``None`` while they are on.
+
+    The machine is asked first: while its number of agents is zero the
+    tenant's switch changes nothing, so the note names the setting that
+    holds every start back.
+
+    Args:
+        tenant_on: Whether the tenant's switch is on (ADR-0152 §12).
+        limits: The limits of the machine; zero agents is off (§4.2).
+
+    Returns:
+        The machine's note, else the tenant's, else ``None``.
+    """
+    if limits.machine_running == 0:
+        return OffNote(scope="machine", lead=AGENTS_OFF_ON_MACHINE_TEXT)
+    if not tenant_on:
+        return OffNote(scope="tenant", lead=AGENTS_OFF_FOR_TENANT_TEXT)
+    return None
 
 
 def case_badge(case_number: int) -> str:
@@ -467,6 +512,7 @@ __all__ = [
     "CaseNamed",
     "JobList",
     "JobRow",
+    "OffNote",
     "StepCell",
     "StepStanding",
     "case_badge",
@@ -476,6 +522,7 @@ __all__ = [
     "ended_text",
     "items_to_review",
     "job_row",
+    "off_note",
     "ordinal",
     "planned_steps",
     "queued_cell",

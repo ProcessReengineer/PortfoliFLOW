@@ -900,7 +900,8 @@ async def read_job_list(
         state: ``None`` for every state, ``"at-work"`` for the queued and
             the running jobs, or one of the four final states. Any other
             value is read as ``None``.
-        case_id: Keep only the jobs of this case.
+        case_id: Keep only the jobs of this case. A case no job is on is
+            read as ``None``: the Case control does not offer it.
         mine: Keep only the jobs the reader asked for.
         ended_shown: How many ended jobs to return at most.
 
@@ -913,6 +914,8 @@ async def read_job_list(
         return JobList(any_job=False)
     if state != AT_WORK_FILTER and state not in ENDED_STATE_FILTERS:
         state = None
+    if case_id is not None and all(mark.case_id != case_id for mark in case_marks):
+        case_id = None
     asked_by = reader_id if mine else None
 
     def kept(job: AgentJobDTO) -> bool:

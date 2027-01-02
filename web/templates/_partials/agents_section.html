@@ -1,12 +1,27 @@
-{# The Agents Section's list (ADR-0152 §10.1; M-AG-1 r1, views A1 and A2:
-   lines 8554-8712 and 9065-9073). Loaded by agents_section_lazy.html, and
-   re-rendered whole by its own filter form and by "Show older"; the stamp
-   in the Section's head is written out of band with it.
+{# The Agents Section's list (ADR-0152 §10.1; M-AG-1 r1, views A1, A2 and
+   A3: lines 8554-8712, 9065-9073 and 9424-9506). Loaded by
+   agents_section_lazy.html, and re-rendered whole by its own filter form
+   and by "Show older"; the stamp in the Section's head is written out of
+   band with it.
 
    One table in two groups (D-AG-M-1): the jobs at work in the order they
    were asked, then the ended ones, newest first, a page at a time (D-AG-M-2).
    The columns are D-AG-M-3's, the Step cell's words D-AG-M-4's, the states
    D-AG-M-5's. What a role may not use is not rendered (D-AG-M-21).
+
+   While agents are off (D-AG-M-9) the note stands above the list and no
+   filter is offered; a job accepted before is still listed under "At work".
+
+   While a job is at work the list reads itself again (D-AG-M-8): the last
+   element of [data-pf-ag=list] asks for this very list every
+   reread_seconds and takes that element from the answer, so the rows, the
+   note and the stamp move and the filter bar stays as the person holds it.
+   Its trigger is filtered on the Section being shown — shell.js hides a
+   Section with the hidden attribute — and must give true or false. A list
+   without a job at work has no such element and is not read again. The
+   three requests of the list are kept apart on the root (hx-sync): a
+   filter change or "Show older" replaces a re-read under way, and a
+   re-read is dropped while one of them is.
 
    Everything a person or a model wrote — the ask, a step's title, a reason,
    a case's title, a name — is escaped by autoescape and nothing else
@@ -14,20 +29,25 @@
 
    Context (web/routes/agents.py::agents_section): jobs (a
    services.agents.surface.JobList), filters (state, case, mine as the
-   controls hold them), case_options, can_start, older_href, as_of. #}
+   controls hold them), case_options, can_start, is_owner, off (a
+   services.agents.surface.OffNote or none), older_href, reread_href,
+   reread_seconds, as_of. #}
 <div class="pf-agents" data-pf-ag="root">
 {% if not jobs.any_job %}
+{% if off %}{% include "_partials/agents_off_note.html" %}{% endif %}
     <div class="pf-empty" data-pf-ag="empty">
         <p class="pf-empty__lead">No agent has worked here yet.</p>
-        {% if can_start %}<p>An agent is Shirley working on a longer ask in the background. Start one on a case — with <b>Start agent…</b> on the case page, or in the dock while Shirley is consulting for a case. Its proposals land in that case for review. <a href="/cases">Go to Cases</a></p>
+        {% if can_start and not off %}<p>An agent is Shirley working on a longer ask in the background. Start one on a case — with <b>Start agent…</b> on the case page, or in the dock while Shirley is consulting for a case. Its proposals land in that case for review. <a href="/cases">Go to Cases</a></p>
         {% else %}<p>What agents prepare for the team's cases is listed here, step by step.</p>{% endif %}
     </div>
 {% else %}
+{% if not off %}
 <form class="pf-filters" data-pf-ag="filters"
       hx-get="/api/agents/section"
       hx-target="closest [data-pf-ag='root']"
       hx-swap="outerHTML"
-      hx-trigger="change">
+      hx-trigger="change"
+      hx-sync="closest [data-pf-ag='root']:replace">
     <label class="pf-filters__field"><span class="pf-label">State</span>
         <select class="pf-select" name="state">
             <option value=""{% if not filters.state %} selected{% endif %}>All states</option>
@@ -44,7 +64,10 @@
         </select></label>
     {% if can_start %}<label class="pf-chip"><input type="checkbox" name="mine" value="1"{% if filters.mine %} checked{% endif %}> Asked by me</label>{% endif %}
 </form>
+{% endif %}
 
+<div data-pf-ag="list">
+{% if off %}{% include "_partials/agents_off_note.html" %}{% endif %}
 <div class="pf-scroll-x"><table class="pf-table" data-pf-ag="table">
     <thead><tr><th>Ask</th><th>Case</th><th>Asked by</th><th>Since</th><th>State</th><th>Step</th><th><span class="pf-sr">Actions</span></th></tr></thead>
     <tbody>
@@ -57,11 +80,21 @@
             <tr class="pf-table__group"><td colspan="7">Ended <span class="pf-table__group-note">— newest first</span></td></tr>
             {% for row in jobs.ended %}{% include "_partials/agents_row.html" %}{% endfor %}
             {% if older_href %}
-                <tr class="pf-table__older" data-pf-ag="older"><td colspan="7"><button type="button" class="pf-btn pf-btn--quiet" hx-get="{{ older_href }}" hx-target="closest [data-pf-ag='root']" hx-swap="outerHTML">Show older</button></td></tr>
+                <tr class="pf-table__older" data-pf-ag="older"><td colspan="7"><button type="button" class="pf-btn pf-btn--quiet" hx-get="{{ older_href }}" hx-target="closest [data-pf-ag='root']" hx-swap="outerHTML" hx-sync="closest [data-pf-ag='root']:replace">Show older</button></td></tr>
             {% endif %}
         {% endif %}
     </tbody>
 </table></div>
+{% if jobs.running or jobs.queued %}
+<div data-pf-ag="reread" hidden
+     hx-get="{{ reread_href }}"
+     hx-trigger="every {{ reread_seconds }}s [!document.querySelector('[data-pf-section=agents]').hidden]"
+     hx-target="closest [data-pf-ag='list']"
+     hx-select="[data-pf-ag='list']"
+     hx-swap="outerHTML"
+     hx-sync="closest [data-pf-ag='root']:drop"></div>
+{% endif %}
+</div>
 {% endif %}
 </div>
 <span class="pf-view__asof" id="agents-asof" hx-swap-oob="outerHTML">As of {{ as_of }} UTC</span>

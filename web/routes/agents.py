@@ -19,7 +19,16 @@ filters.
   rendered: an auditor gets no *Asked by me*.
 * **The filters** narrow the list and are never a boundary. A value a
   control does not offer is read as no filter, so an address someone edited
-  lists everything rather than failing.
+  lists everything rather than failing. That holds for a case no job is on.
+* **Agents off** (M-AG-1 r1, view A3; D-AG-M-9). While the machine's number
+  of agents is zero, or the tenant's switch is off, the Section says so
+  above its list and offers no filter, so none is read. The switch governs
+  starts only: a job accepted before is still listed under "At work" and is
+  read again like any other.
+* **Reading again** (D-AG-M-8). While a job is queued or running the list
+  asks for itself again every :data:`REREAD_SECONDS`, as long as the Section
+  is shown, and moves the stamp; the filter bar is left as the person holds
+  it. A list without a job at work is not read again.
 * **The Section reads the database and needs no runner.** The limits a
   waiting job's reason is written with are the runner's, or where the
   process has none, the same two settings the runner is built from.
@@ -31,7 +40,7 @@ state, a case's id and two flags. No log line is written here.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Final, cast
 from urllib.parse import urlencode
@@ -50,8 +59,11 @@ from services.agents.surface import (
     ENDED_PAGE,
     ENDED_STATE_FILTERS,
     case_badge,
+    off_note,
 )
+from services.agents.switch import agents_enabled_for_tenant
 from services.auth.session import SessionDTO
+from services.investments.credential_resolver import CredentialResolver
 from web.auth import require_session
 from web.permissions import get_authenticated_user
 from web.settings import WebSettings
@@ -64,6 +76,10 @@ SECTION_URL: Final = "/api/agents/section"
 ENDED_PAGES_MAX: Final = 25
 """How many pages of ended jobs one list shows at most. Beyond it "Show
 older" is no longer offered; a filter reaches what is older."""
+
+REREAD_SECONDS: Final = 10
+"""How many seconds pass before a list with a job at work is read again
+(D-AG-M-8: "about every ten seconds")."""
 
 
 @dataclass(frozen=True)
@@ -87,8 +103,7 @@ class ListFilters:
         """The case filter as an id, or ``None``."""
         return UUID(self.case) if self.case else None
 
-    def older_href(self) -> str:
-        """The address of the same list with one more page of ended jobs."""
+    def _href(self, shown: int) -> str:
         query: dict[str, str] = {}
         if self.state:
             query["state"] = self.state
@@ -96,8 +111,21 @@ class ListFilters:
             query["case"] = self.case
         if self.mine:
             query["mine"] = "1"
-        query["shown"] = str(self.shown + ENDED_PAGE)
-        return f"{SECTION_URL}?{urlencode(query)}"
+        if shown != ENDED_PAGE:
+            query["shown"] = str(shown)
+        return f"{SECTION_URL}?{urlencode(query)}" if query else SECTION_URL
+
+    def older_href(self) -> str:
+        """The address of the same list with one more page of ended jobs."""
+        return self._href(self.shown + ENDED_PAGE)
+
+    def reread_href(self) -> str:
+        """The address of this very list, for reading it again."""
+        return self._href(self.shown)
+
+    def unnarrowed(self) -> ListFilters:
+        """The same number of ended jobs with nothing filtered."""
+        return ListFilters(state="", case="", mine=False, shown=self.shown)
 
 
 def parse_filters(*, state: str, case: str, mine: str, shown: str, can_start: bool) -> ListFilters:
@@ -163,26 +191,35 @@ async def agents_section(
     """The Section's list, with its stamp out of band (ADR-0152 §10.1, §10.5).
 
     One table in two groups — the jobs at work, then the ended ones — or the
-    Section's empty state where the tenant has no job. The response replaces
-    the lazy shell on the first load and the list itself after a filter
-    change or "Show older".
+    Section's empty state where the tenant has no job; above it the note of
+    agents that are off. The response replaces the lazy shell on the first
+    load and the list itself after a filter change or "Show older"; a list
+    that reads itself again takes its table from it.
     """
     can_start = user.has_role("owner", "member")
+    is_owner = user.has_role("owner")
     filters = parse_filters(state=state, case=case, mine=mine, shown=shown, can_start=can_start)
+    limits = _limits(request)
     now = _now()
     engine = request.app.state.engine
     async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db:
+        tenant_on = await agents_enabled_for_tenant(CredentialResolver(session=db))
+        off = off_note(tenant_on=tenant_on, limits=limits)
+        if off is not None:
+            filters = filters.unnarrowed()
         jobs = await read_job_list(
             db,
             reader_id=user.id,
-            reader_is_owner=user.has_role("owner"),
-            limits=_limits(request),
+            reader_is_owner=is_owner,
+            limits=limits,
             now=now,
             state=filters.state or None,
             case_id=filters.case_id,
             mine=filters.mine,
             ended_shown=filters.shown,
         )
+    if filters.case and all(str(mark.case_id) != filters.case for mark in jobs.cases):
+        filters = replace(filters, case="")
     more_pages = filters.shown < ENDED_PAGES_MAX * ENDED_PAGE
     return cast(
         HTMLResponse,
@@ -201,7 +238,11 @@ async def agents_section(
                     for mark in jobs.cases
                 ],
                 "can_start": can_start,
+                "is_owner": is_owner,
+                "off": off,
                 "older_href": filters.older_href() if jobs.has_older and more_pages else None,
+                "reread_href": filters.reread_href(),
+                "reread_seconds": REREAD_SECONDS,
                 "as_of": f"{now:%Y-%m-%d %H:%M}",
             },
         ),
@@ -210,6 +251,7 @@ async def agents_section(
 
 __all__ = [
     "ENDED_PAGES_MAX",
+    "REREAD_SECONDS",
     "SECTION_URL",
     "ListFilters",
     "agents_section",

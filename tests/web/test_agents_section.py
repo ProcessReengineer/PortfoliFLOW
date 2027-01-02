@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) 2025-2026 Sönke Pinkernelle
 
-"""The Agents Section's list (ADR-0152 §10.1, §10.5, §6.6; mockup M-AG-1 r1, A1 and A2).
+"""The Agents Section's list (ADR-0152 §10.1, §10.5, §6.6; mockup M-AG-1 r1, A1 to A3).
 
 Three kinds of test, by what they need:
 
 * **No database, no app** — AS-01 the filters of a request; AS-02 the list's
   template rendered with autoescape, as the app renders it.
-* **The app on the live compose Postgres** — AS-03 to AS-07.
+* **The app on the live compose Postgres** — AS-03 to AS-07, AS-10 to AS-12.
 
 Coverage
 --------
@@ -25,6 +25,17 @@ Coverage
 * AS-06: the filters through the address; an auditor is offered no *Asked
   by me* and the flag is not read for one.
 * AS-07: the ended group shows a page and offers "Show older".
+* AS-08: the address a list reads itself again with; the filters without
+  what narrows.
+* AS-09: the template while agents are off — the note by cause and by
+  role, no filter, the group at work under the note, the empty state; and
+  the element that reads the list again, only with a job at work.
+* AS-10: agents off through the app — the tenant's switch and the machine
+  at zero, by role, with and without a job at work; a filter in the address
+  is not read.
+* AS-11: a list with a job at work reads itself again and keeps what it
+  shows; one without is not read again.
+* AS-12: a case no job is on, in an edited address, is no filter.
 
 The words of a row are pinned in ``tests/services/agents/test_surface.py``.
 """
@@ -43,6 +54,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from jinja2 import Environment, FileSystemLoader
+from markupsafe import Markup
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -53,17 +65,25 @@ from core.repositories import (
     AgentJobStepMark,
     CaseProposalRepository,
     CaseRepository,
+    ScopedSettingRepository,
     tenant_context,
 )
 from core.tenant_constants import SENTINEL_TENANT_ID
 from services.agents.admission import AdmissionLimits
-from services.agents.surface import ENDED_PAGE, JobList, job_row
+from services.agents.surface import ENDED_PAGE, JobList, OffNote, job_row
+from services.agents.switch import AGENTS_PROVIDER, AGENTS_SWITCH_KEY
 from services.password_hashing import hash_password
 from tests._db_fixtures import DATABASE_URL, DATABASE_URL_SUPERUSER
 from tests.services.agents._job_seed import file_job
 from web.main import create_app
 from web.routes import agents as agents_routes
-from web.routes.agents import ENDED_PAGES_MAX, SECTION_URL, ListFilters, parse_filters
+from web.routes.agents import (
+    ENDED_PAGES_MAX,
+    REREAD_SECONDS,
+    SECTION_URL,
+    ListFilters,
+    parse_filters,
+)
 from web.settings import WebSettings
 
 _PASSWORD = "correct-horse-battery-staple"
@@ -83,6 +103,14 @@ _TEMPLATES = Path(__file__).resolve().parents[2] / "web" / "templates"
 _LIMITS = AdmissionLimits(
     person_running=3, person_unfinished=6, tenant_running=3, machine_running=3
 )
+_OFF_NOTE = (
+    '<div class="pf-note pf-note--info" role="status" data-pf-ag="off" data-pf-ag-scope="%s">'
+)
+_TENANT_OFF = OffNote(scope="tenant", lead="Agents are switched off for this tenant.")
+_MACHINE_OFF = OffNote(scope="machine", lead="Agents are switched off on this machine.")
+_ADMIN_LINK = '<a href="/admin#providers-credentials">Admin › Providers &amp; Credentials</a>'
+_LIST = '<div data-pf-ag="list">'
+_REREAD = '<div data-pf-ag="reread" hidden'
 
 
 # ---------------------------------------------------------------------------
@@ -203,12 +231,18 @@ def _rows(jobs: list[AgentJobDTO], *, reader: UUID = _ANNA, **values: Any) -> tu
 
 def _render(jobs: JobList, **context: Any) -> str:
     environment = Environment(loader=FileSystemLoader(_TEMPLATES), autoescape=True)
+    # The app's icon helper reads the vendored set; here an icon is its name.
+    environment.globals["pf_icon"] = lambda name: Markup(f'<svg data-icon="{name}"></svg>')
     values: dict[str, Any] = {
         "jobs": jobs,
         "filters": _parsed(),
         "case_options": [{"value": "c-1", "badge": "CASE-0042", "title": "General meeting"}],
         "can_start": True,
+        "is_owner": False,
+        "off": None,
         "older_href": None,
+        "reread_href": SECTION_URL,
+        "reread_seconds": REREAD_SECONDS,
         "as_of": "2026-12-31 10:00",
     }
     values.update(context)
@@ -331,6 +365,157 @@ def test_as02_what_a_person_or_a_model_wrote_shows_as_characters() -> None:
 
 
 # ---------------------------------------------------------------------------
+# AS-08: the address a list reads itself again with
+# ---------------------------------------------------------------------------
+
+
+def test_as08_a_list_reads_itself_again_at_its_own_address() -> None:
+    case_id = uuid4()
+    assert _parsed().reread_href() == SECTION_URL
+    assert _parsed(shown="40").reread_href() == f"{SECTION_URL}?shown=40"
+    href = _parsed(state="at-work", case=str(case_id), mine="1").reread_href()
+    assert href == f"{SECTION_URL}?state=at-work&case={case_id}&mine=1"
+    # An address holds a state, a case's id and two flags, never an ask.
+    assert set(href.split("?")[1].replace("&", "=").split("=")[::2]) == {"state", "case", "mine"}
+
+
+def test_as08_without_what_narrows_the_pages_shown_stay() -> None:
+    narrowed = _parsed(state="failed", case=str(uuid4()), mine="1", shown="60")
+    assert narrowed.unnarrowed() == ListFilters(state="", case="", mine=False, shown=60)
+    assert narrowed.unnarrowed().older_href() == f"{SECTION_URL}?shown=80"
+
+
+# ---------------------------------------------------------------------------
+# AS-09: the template while agents are off, and the element that reads again
+# ---------------------------------------------------------------------------
+
+
+def _mixed() -> JobList:
+    return JobList(
+        any_job=True,
+        running=_rows([_job("running")]),
+        queued=_rows([_job("queued", reason="machine")]),
+        ended=_rows([_job("landed", plan=_PLAN)]),
+        cases=(_CASE,),
+    )
+
+
+def test_as09_off_for_the_tenant_the_note_stands_above_the_table_and_no_filter_is_offered() -> None:
+    body = _render(
+        JobList(any_job=True, ended=_rows([_job("landed", plan=_PLAN)]), cases=(_CASE,)),
+        off=_TENANT_OFF,
+    )
+    assert body.count(_OFF_NOTE % "tenant") == 1
+    assert '<svg data-icon="info"></svg>' in body
+    assert '<p class="pf-note__lead">Agents are switched off for this tenant.</p>' in body
+    assert "No agent can be started. What agents did before stays readable here.</p>" in body
+    assert "An owner switches them on" not in body
+    assert 'data-pf-ag="filters"' not in body and "<form" not in body
+    assert body.index(_LIST) < body.index('data-pf-ag="off"') < body.index("<table")
+    assert _ROW.findall(body) == ["landed"]
+    assert _REREAD not in body
+    assert body.rstrip().endswith(_STAMP + "As of 2026-12-31 10:00 UTC</span>")
+    assert "data-mock-" not in body
+
+
+def test_as09_an_owner_is_told_where_the_tenants_switch_is() -> None:
+    listed = JobList(any_job=True, ended=_rows([_job("stopped")]), cases=(_CASE,))
+    owner = _render(listed, off=_TENANT_OFF, is_owner=True)
+    assert "stays readable here. An owner switches them on under " + _ADMIN_LINK + ".</p>" in owner
+    # The machine is the operator's: nobody is sent to Admin for it.
+    assert "Admin" not in _render(listed, off=_MACHINE_OFF, is_owner=True)
+
+
+def test_as09_off_on_the_machine_the_note_names_the_operators_setting() -> None:
+    body = _render(_mixed(), off=_MACHINE_OFF)
+    assert body.count(_OFF_NOTE % "machine") == 1
+    assert '<p class="pf-note__lead">Agents are switched off on this machine.</p>' in body
+    assert (
+        '<p class="pf-note__sub">The operator has set the number of agents that may run '
+        "here to zero. No agent can be started. What agents did before stays readable "
+        "here.</p>" in body
+    )
+    assert 'data-pf-ag="filters"' not in body
+
+
+def test_as09_a_job_still_at_work_is_listed_under_the_note_and_read_again() -> None:
+    body = _render(_mixed(), off=_TENANT_OFF)
+    assert _ROW.findall(body) == ["running", "queued", "landed"]
+    assert "— 1 running · 1 queued, in the order they were asked" in body
+    assert body.index('data-pf-ag="off"') < body.index("At work") < body.index("Ended")
+    assert body.count(_REREAD) == 1
+
+
+def test_as09_off_without_any_job_the_note_stands_above_the_empty_state() -> None:
+    for note in (_TENANT_OFF, _MACHINE_OFF):
+        body = _render(JobList(any_job=False), off=note, is_owner=True)
+        assert body.index('data-pf-ag="off"') < body.index('data-pf-ag="empty"')
+        assert '<p class="pf-empty__lead">No agent has worked here yet.</p>' in body
+        # Nobody is invited to start one while none can be started.
+        assert "Start agent" not in body and "Go to Cases" not in body
+        assert "What agents prepare for the team's cases is listed here, step by step." in body
+        assert "<table" not in body and _LIST not in body and _REREAD not in body
+
+
+def test_as09_no_note_while_agents_are_on() -> None:
+    assert 'data-pf-ag="off"' not in _render(_mixed())
+    assert 'data-pf-ag="off"' not in _render(JobList(any_job=False))
+
+
+def test_as09_a_list_with_a_job_at_work_reads_itself_again() -> None:
+    body = _render(_mixed(), reread_href=f"{SECTION_URL}?state=at-work&shown=40")
+    assert body.count(_REREAD) == 1
+    element = body[body.index(_REREAD) :].split("></div>")[0]
+    assert f'hx-get="{SECTION_URL}?state=at-work&amp;shown=40"' in element
+    assert (
+        "hx-trigger=\"every 10s [!document.querySelector('[data-pf-section=agents]').hidden]\""
+        in element
+    )
+    assert "hx-target=\"closest [data-pf-ag='list']\"" in element
+    assert "hx-select=\"[data-pf-ag='list']\"" in element
+    assert 'hx-swap="outerHTML"' in element
+    assert "hx-sync=\"closest [data-pf-ag='root']:drop\"" in element
+    # The element is the last thing in the part it replaces, after the table.
+    part = body[body.index(_LIST) :]
+    assert part.index("</table></div>") < part.index(_REREAD)
+    assert part.split(_REREAD)[1].split("></div>")[1].strip().startswith("</div>")
+    # The filter bar is outside that part, so a re-read leaves it alone.
+    assert body.index('data-pf-ag="filters"') < body.index(_LIST)
+    assert REREAD_SECONDS == 10
+
+
+@pytest.mark.parametrize("state", ["running", "queued"])
+def test_as09_one_job_at_work_is_enough_to_read_again(state: str) -> None:
+    rows = _rows([_job(state)])
+    listed = JobList(
+        any_job=True,
+        running=rows if state == "running" else (),
+        queued=rows if state == "queued" else (),
+        cases=(_CASE,),
+    )
+    assert _render(listed).count(_REREAD) == 1
+
+
+def test_as09_a_list_without_a_job_at_work_is_not_read_again() -> None:
+    only_ended = JobList(any_job=True, ended=_rows([_job("failed", reason="a step failed")]))
+    assert _REREAD not in _render(only_ended)
+    assert _REREAD not in _render(JobList(any_job=True, cases=(_CASE,)))
+    assert _REREAD not in _render(JobList(any_job=False))
+
+
+def test_as09_a_filter_change_and_show_older_replace_a_re_read_under_way() -> None:
+    body = _render(
+        JobList(any_job=True, ended=_rows([_job("landed", plan=_PLAN)]), has_older=True),
+        older_href=f"{SECTION_URL}?shown=40",
+    )
+    assert body.count("hx-sync=\"closest [data-pf-ag='root']:replace\"") == 2
+    form = body[body.index("<form") :].split(">")[0]
+    assert "hx-sync=" in form
+    older = body[body.index('data-pf-ag="older"') :].split("</tr>")[0]
+    assert "hx-sync=" in older
+
+
+# ---------------------------------------------------------------------------
 # Fixtures of the app's tests
 # ---------------------------------------------------------------------------
 
@@ -390,8 +575,14 @@ async def web_client_factory(seeded_users: dict[str, UUID], monkeypatch: pytest.
     stack = AsyncExitStack()
     await stack.__aenter__()
 
-    async def _make(role: str = "owner") -> tuple[AsyncClient, Any]:
-        app = create_app(settings)
+    async def _make(
+        role: str = "owner", *, machine_at_zero: bool = False
+    ) -> tuple[AsyncClient, Any]:
+        app = create_app(
+            settings.model_copy(update={"agent_concurrency_limit": 0})
+            if machine_at_zero
+            else settings
+        )
         await stack.enter_async_context(app.router.lifespan_context(app))
         client = AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver")
         await stack.enter_async_context(client)
@@ -626,3 +817,181 @@ async def test_as07_the_ended_group_shows_a_page_and_offers_the_next(
     assert "Ask 0</td>" in second
     assert 'data-pf-ag="older"' not in second
     assert "Stopped before it started" in second
+
+
+# ---------------------------------------------------------------------------
+# AS-10: agents off
+# ---------------------------------------------------------------------------
+
+
+async def _switch_off(engine: AsyncEngine, owner: UUID) -> None:
+    """Store the tenant's switch as an owner stores it under Admin: off."""
+    async with tenant_context(engine, SENTINEL_TENANT_ID, user_id=owner) as session:
+        await ScopedSettingRepository(session).upsert(
+            scope="tenant",
+            provider=AGENTS_PROVIDER,
+            key=AGENTS_SWITCH_KEY,
+            is_secret=False,
+            value_plain="false",
+        )
+
+
+@pytest.mark.parametrize("role", ["owner", "member", "auditor"])
+async def test_as10_off_for_the_tenant_the_note_the_jobs_at_work_and_the_ended_ones(
+    web_client_factory: Any, seeded_users: dict[str, UUID], role: str
+) -> None:
+    client, app = await web_client_factory(role)
+    await _scene(app.state.engine, seeded_users)
+    await _switch_off(app.state.engine, seeded_users["owner"])
+
+    response = await client.get(SECTION_URL)
+    assert response.status_code == 200
+    body = response.text
+
+    assert body.count(_OFF_NOTE % "tenant") == 1
+    assert '<p class="pf-note__lead">Agents are switched off for this tenant.</p>' in body
+    assert "No agent can be started. What agents did before stays readable here." in body
+    assert (_ADMIN_LINK in body) is (role == "owner")
+    assert 'data-pf-ag="filters"' not in body and "Asked by me" not in body
+    # The switch governs starts only: what was accepted before is still at work.
+    assert _ROW.findall(body) == ["running", "queued", "failed"]
+    assert body.index('data-pf-ag="off"') < body.index("At work") < body.index("Ended")
+    assert body.count(_REREAD) == 1
+    assert _STAMP + "As of 2026-12-31 10:00 UTC</span>" in body
+
+
+async def test_as10_off_for_the_tenant_a_filter_in_the_address_is_not_read(
+    web_client_factory: Any, seeded_users: dict[str, UUID]
+) -> None:
+    client, app = await web_client_factory("member")
+    scene = await _scene(app.state.engine, seeded_users)
+    await _switch_off(app.state.engine, seeded_users["owner"])
+
+    address = f"{SECTION_URL}?state=failed&case={scene['owners_case']}&mine=1"
+    body = (await client.get(address)).text
+    assert _ROW.findall(body) == ["running", "queued", "failed"]
+    assert f'hx-get="{SECTION_URL}"' in body[body.index(_REREAD) :]
+
+
+async def test_as10_off_for_the_tenant_without_a_job_at_work_nothing_is_read_again(
+    web_client_factory: Any, seeded_users: dict[str, UUID]
+) -> None:
+    client, app = await web_client_factory("owner")
+    owner = seeded_users["owner"]
+    case_id = await _case(app.state.engine, owner, "General meeting")
+    job = await file_job(app.state.engine, SENTINEL_TENANT_ID, owner, case_id, asked_at=_ASKED)
+    async with tenant_context(app.state.engine, SENTINEL_TENANT_ID, user_id=owner) as session:
+        await AgentJobRepository(session).fail(
+            job.job.job_id, reason="its case was closed", now=_ASKED + timedelta(minutes=5)
+        )
+    await _switch_off(app.state.engine, owner)
+
+    body = (await client.get(SECTION_URL)).text
+    assert body.count(_OFF_NOTE % "tenant") == 1
+    assert _ROW.findall(body) == ["failed"]
+    assert "At work" not in body.split("<tbody>")[1]
+    assert _REREAD not in body
+
+
+@pytest.mark.parametrize("role", ["owner", "auditor"])
+async def test_as10_off_for_the_tenant_without_any_job(
+    web_client_factory: Any, seeded_users: dict[str, UUID], role: str
+) -> None:
+    client, app = await web_client_factory(role)
+    await _switch_off(app.state.engine, seeded_users["owner"])
+
+    body = (await client.get(SECTION_URL)).text
+    assert body.index('data-pf-ag="off"') < body.index('data-pf-ag="empty"')
+    assert "No agent has worked here yet." in body
+    assert "Start agent" not in body and "Go to Cases" not in body
+    assert "<table" not in body and _REREAD not in body
+
+
+@pytest.mark.parametrize("role", ["owner", "member", "auditor"])
+async def test_as10_off_on_the_machine_the_note_and_the_reason_of_a_waiting_job(
+    web_client_factory: Any, seeded_users: dict[str, UUID], role: str
+) -> None:
+    client, app = await web_client_factory(role, machine_at_zero=True)
+    owner = seeded_users["owner"]
+    case_id = await _case(app.state.engine, owner, "General meeting")
+    await file_job(app.state.engine, SENTINEL_TENANT_ID, owner, case_id, asked_at=_ASKED)
+
+    body = (await client.get(SECTION_URL)).text
+    assert body.count(_OFF_NOTE % "machine") == 1
+    assert "The operator has set the number of agents that may run here to zero." in body
+    assert "Admin" not in body
+    assert 'data-pf-ag="filters"' not in body
+    assert _ROW.findall(body) == ["queued"]
+    assert "1st in the queue" in body
+    assert body.count(_REREAD) == 1
+
+
+async def test_as10_the_machine_is_named_before_the_tenants_switch(
+    web_client_factory: Any, seeded_users: dict[str, UUID]
+) -> None:
+    client, app = await web_client_factory("owner", machine_at_zero=True)
+    await _switch_off(app.state.engine, seeded_users["owner"])
+
+    body = (await client.get(SECTION_URL)).text
+    assert body.count(_OFF_NOTE % "machine") == 1
+    assert 'data-pf-ag-scope="tenant"' not in body
+
+
+# ---------------------------------------------------------------------------
+# AS-11: a list with a job at work reads itself again
+# ---------------------------------------------------------------------------
+
+
+async def test_as11_a_list_with_a_job_at_work_asks_for_itself_and_keeps_what_it_shows(
+    web_client_factory: Any, seeded_users: dict[str, UUID]
+) -> None:
+    client, app = await web_client_factory("member")
+    scene = await _scene(app.state.engine, seeded_users)
+
+    plain = (await client.get(SECTION_URL)).text
+    assert plain.count(_REREAD) == 1
+    assert f'hx-get="{SECTION_URL}"' in plain[plain.index(_REREAD) :]
+    assert plain.index('data-pf-ag="filters"') < plain.index(_LIST) < plain.index("<table")
+    assert 'data-pf-ag="off"' not in plain
+
+    address = f"{SECTION_URL}?state=at-work&case={scene['members_case']}&mine=1"
+    narrowed = (await client.get(address)).text
+    assert _ROW.findall(narrowed) == ["running", "queued"]
+    again = narrowed[narrowed.index(_REREAD) :].split("></div>")[0]
+    assert f'hx-get="{address.replace("&", "&amp;")}"' in again
+
+    # What the element asks for is the list it stands in.
+    second = (await client.get(address)).text
+    assert _ROW.findall(second) == ["running", "queued"]
+    assert _STAMP + "As of 2026-12-31 10:00 UTC</span>" in second
+
+
+async def test_as11_a_list_without_a_job_at_work_is_not_read_again(
+    web_client_factory: Any, seeded_users: dict[str, UUID]
+) -> None:
+    client, app = await web_client_factory("owner")
+    await _scene(app.state.engine, seeded_users)
+
+    ended_only = (await client.get(f"{SECTION_URL}?state=failed")).text
+    assert _ROW.findall(ended_only) == ["failed"]
+    assert _REREAD not in ended_only
+
+
+# ---------------------------------------------------------------------------
+# AS-12: a case no job is on is no filter
+# ---------------------------------------------------------------------------
+
+
+async def test_as12_a_case_without_a_job_in_an_edited_address_lists_everything(
+    web_client_factory: Any, seeded_users: dict[str, UUID]
+) -> None:
+    client, app = await web_client_factory("member")
+    await _scene(app.state.engine, seeded_users)
+    without_a_job = await _case(app.state.engine, seeded_users["member"], "No agent here")
+
+    for case in (without_a_job, uuid4()):
+        body = (await client.get(f"{SECTION_URL}?case={case}&state=at-work")).text
+        assert _ROW.findall(body) == ["running", "queued"]
+        assert '<option value="" selected>All cases</option>' in body
+        assert str(case) not in body
+        assert f'hx-get="{SECTION_URL}?state=at-work"' in body[body.index(_REREAD) :]

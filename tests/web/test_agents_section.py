@@ -25,23 +25,28 @@ Coverage
 * AS-06: the filters through the address; an auditor is offered no *Asked
   by me* and the flag is not read for one.
 * AS-07: the ended group shows a page and offers "Show older".
-* AS-08: the address a list reads itself again with; the filters without
-  what narrows.
+* AS-08: the address a list reads itself again at, which is not the
+  address a person asks at; the filters without what narrows.
 * AS-09: the template while agents are off — the note by cause and by
   role, no filter, the group at work under the note, the empty state; and
-  the element that reads the list again, only with a job at work.
+  the table that reads itself again, only with a job at work, with the note
+  and the filter bar outside it and an id on what can hold the focus.
 * AS-10: agents off through the app — the tenant's switch and the machine
   at zero, by role, with and without a job at work; a filter in the address
   is not read.
 * AS-11: a list with a job at work reads itself again and keeps what it
   shows; one without is not read again.
 * AS-12: a case no job is on, in an edited address, is no filter.
+* AS-13: the address of the re-read leaves the idle timer alone (ADR-0148
+  §2) — read from the source, no database — and answers with the list a
+  person gets, for each role.
 
 The words of a row are pinned in ``tests/services/agents/test_surface.py``.
 """
 
 from __future__ import annotations
 
+import ast
 import re
 from contextlib import AsyncExitStack
 from dataclasses import replace
@@ -80,6 +85,7 @@ from web.routes import agents as agents_routes
 from web.routes.agents import (
     ENDED_PAGES_MAX,
     REREAD_SECONDS,
+    REREAD_URL,
     SECTION_URL,
     ListFilters,
     parse_filters,
@@ -109,8 +115,7 @@ _OFF_NOTE = (
 _TENANT_OFF = OffNote(scope="tenant", lead="Agents are switched off for this tenant.")
 _MACHINE_OFF = OffNote(scope="machine", lead="Agents are switched off on this machine.")
 _ADMIN_LINK = '<a href="/admin#providers-credentials">Admin › Providers &amp; Credentials</a>'
-_LIST = '<div data-pf-ag="list">'
-_REREAD = '<div data-pf-ag="reread" hidden'
+_REREAD = '<tbody data-pf-ag="reread" hidden'
 
 
 # ---------------------------------------------------------------------------
@@ -241,7 +246,7 @@ def _render(jobs: JobList, **context: Any) -> str:
         "is_owner": False,
         "off": None,
         "older_href": None,
-        "reread_href": SECTION_URL,
+        "reread_href": REREAD_URL,
         "reread_seconds": REREAD_SECONDS,
         "as_of": "2026-12-31 10:00",
     }
@@ -269,7 +274,8 @@ def test_as02_one_table_in_two_groups_with_their_heads() -> None:
         assert f"<th>{heading}</th>" in body
     assert '<span class="pf-state pf-state--running">Running</span>' in body
     assert (
-        '<a class="pf-table__link" href="/cases/' + str(_CASE.case_id) + '">CASE-0042</a>' in body
+        'class="pf-table__link" id="agents-case-' in body
+        and ' href="/cases/' + str(_CASE.case_id) + '">CASE-0042</a>' in body
     )
     assert 'Anna<span class="pf-self">you</span>' in body
     assert "Ben</td>" in body
@@ -299,8 +305,8 @@ def test_as02_show_older_is_the_last_row_of_the_ended_group() -> None:
         older_href=f"{SECTION_URL}?shown=40",
     )
     assert (
-        f'<button type="button" class="pf-btn pf-btn--quiet" hx-get="{SECTION_URL}?shown=40"'
-        in body
+        '<button type="button" class="pf-btn pf-btn--quiet" id="agents-older" '
+        f'hx-get="{SECTION_URL}?shown=40"' in body
     )
     assert body.index('data-pf-ag="older"') > body.index('data-pf-ag="row"')
 
@@ -371,10 +377,13 @@ def test_as02_what_a_person_or_a_model_wrote_shows_as_characters() -> None:
 
 def test_as08_a_list_reads_itself_again_at_its_own_address() -> None:
     case_id = uuid4()
-    assert _parsed().reread_href() == SECTION_URL
-    assert _parsed(shown="40").reread_href() == f"{SECTION_URL}?shown=40"
+    assert _parsed().reread_href() == REREAD_URL
+    assert _parsed(shown="40").reread_href() == f"{REREAD_URL}?shown=40"
     href = _parsed(state="at-work", case=str(case_id), mine="1").reread_href()
-    assert href == f"{SECTION_URL}?state=at-work&case={case_id}&mine=1"
+    assert href == f"{REREAD_URL}?state=at-work&case={case_id}&mine=1"
+    # The page's own request has an address of its own; a person's keeps the Section's.
+    assert REREAD_URL != SECTION_URL and REREAD_URL.startswith(SECTION_URL + "/")
+    assert _parsed().older_href().startswith(SECTION_URL + "?")
     # An address holds a state, a case's id and two flags, never an ask.
     assert set(href.split("?")[1].replace("&", "=").split("=")[::2]) == {"state", "case", "mine"}
 
@@ -411,7 +420,9 @@ def test_as09_off_for_the_tenant_the_note_stands_above_the_table_and_no_filter_i
     assert "No agent can be started. What agents did before stays readable here.</p>" in body
     assert "An owner switches them on" not in body
     assert 'data-pf-ag="filters"' not in body and "<form" not in body
-    assert body.index(_LIST) < body.index('data-pf-ag="off"') < body.index("<table")
+    # As the mockup draws it: the note, and the table's box right after it.
+    after_the_note = body[body.index("</div>", body.index('data-pf-ag="off"')) + len("</div>") :]
+    assert after_the_note.lstrip().startswith('<div class="pf-scroll-x"><table')
     assert _ROW.findall(body) == ["landed"]
     assert _REREAD not in body
     assert body.rstrip().endswith(_STAMP + "As of 2026-12-31 10:00 UTC</span>")
@@ -454,7 +465,7 @@ def test_as09_off_without_any_job_the_note_stands_above_the_empty_state() -> Non
         # Nobody is invited to start one while none can be started.
         assert "Start agent" not in body and "Go to Cases" not in body
         assert "What agents prepare for the team's cases is listed here, step by step." in body
-        assert "<table" not in body and _LIST not in body and _REREAD not in body
+        assert "<table" not in body and _REREAD not in body
 
 
 def test_as09_no_note_while_agents_are_on() -> None:
@@ -463,25 +474,52 @@ def test_as09_no_note_while_agents_are_on() -> None:
 
 
 def test_as09_a_list_with_a_job_at_work_reads_itself_again() -> None:
-    body = _render(_mixed(), reread_href=f"{SECTION_URL}?state=at-work&shown=40")
+    body = _render(_mixed(), off=_TENANT_OFF, reread_href=f"{REREAD_URL}?state=at-work&shown=40")
     assert body.count(_REREAD) == 1
-    element = body[body.index(_REREAD) :].split("></div>")[0]
-    assert f'hx-get="{SECTION_URL}?state=at-work&amp;shown=40"' in element
+    element = body[body.index(_REREAD) :].split("></tbody>")[0]
+    assert f'hx-get="{REREAD_URL}?state=at-work&amp;shown=40"' in element
     assert (
         "hx-trigger=\"every 10s [!document.querySelector('[data-pf-section=agents]').hidden]\""
         in element
     )
-    assert "hx-target=\"closest [data-pf-ag='list']\"" in element
-    assert "hx-select=\"[data-pf-ag='list']\"" in element
+    assert 'hx-target="closest table"' in element
+    assert "hx-select=\"[data-pf-ag='table']\"" in element
     assert 'hx-swap="outerHTML"' in element
     assert "hx-sync=\"closest [data-pf-ag='root']:drop\"" in element
-    # The element is the last thing in the part it replaces, after the table.
-    part = body[body.index(_LIST) :]
-    assert part.index("</table></div>") < part.index(_REREAD)
-    assert part.split(_REREAD)[1].split("></div>")[1].strip().startswith("</div>")
-    # The filter bar is outside that part, so a re-read leaves it alone.
-    assert body.index('data-pf-ag="filters"') < body.index(_LIST)
+    # It is the table's second body, empty and hidden, and the table is what it replaces.
+    table = body[body.index("<table") : body.index("</table>")]
+    assert table.count("<tbody") == 2 and table.index("</tbody>") < table.index(_REREAD)
+    assert table.split(_REREAD)[1].split(">", 1)[1].strip() == "</tbody>"
+    # The note and the box the table scrolls in are outside it: a re-read leaves them alone.
+    assert body.index('data-pf-ag="off"') < body.index('<div class="pf-scroll-x">')
+    assert body.index('<div class="pf-scroll-x">') < body.index("<table")
+    assert 'data-pf-ag="list"' not in body
     assert REREAD_SECONDS == 10
+
+
+def test_as09_the_filter_bar_is_outside_the_table_that_reads_itself_again() -> None:
+    body = _render(_mixed())
+    assert body.index("</form>") < body.index("<table") < body.index(_REREAD)
+
+
+def test_as09_what_can_hold_the_focus_in_the_table_has_an_id() -> None:
+    listed = JobList(
+        any_job=True,
+        running=_rows([_job("running")]),
+        ended=_rows([_job("landed", plan=_PLAN)]),
+        has_older=True,
+        cases=(_CASE,),
+    )
+    body = _render(listed, older_href=f"{SECTION_URL}?shown=40")
+    table = body[body.index("<table") : body.index("</table>")]
+    focusable = re.findall(r"<(?:a|button)\b[^>]*>", table)
+    assert len(focusable) == 3  # two links to a case and "Show older"
+    ids = [re.search(r' id="([^"]+)"', tag) for tag in focusable]
+    assert all(ids), focusable
+    assert len({found.group(1) for found in ids if found}) == 3
+    for row in (*listed.running, *listed.ended):
+        assert f'id="agents-case-{row.job_id}"' in table
+    assert 'id="agents-older"' in table
 
 
 @pytest.mark.parametrize("state", ["running", "queued"])
@@ -870,7 +908,7 @@ async def test_as10_off_for_the_tenant_a_filter_in_the_address_is_not_read(
     address = f"{SECTION_URL}?state=failed&case={scene['owners_case']}&mine=1"
     body = (await client.get(address)).text
     assert _ROW.findall(body) == ["running", "queued", "failed"]
-    assert f'hx-get="{SECTION_URL}"' in body[body.index(_REREAD) :]
+    assert f'hx-get="{REREAD_URL}"' in body[body.index(_REREAD) :]
 
 
 async def test_as10_off_for_the_tenant_without_a_job_at_work_nothing_is_read_again(
@@ -950,14 +988,15 @@ async def test_as11_a_list_with_a_job_at_work_asks_for_itself_and_keeps_what_it_
 
     plain = (await client.get(SECTION_URL)).text
     assert plain.count(_REREAD) == 1
-    assert f'hx-get="{SECTION_URL}"' in plain[plain.index(_REREAD) :]
-    assert plain.index('data-pf-ag="filters"') < plain.index(_LIST) < plain.index("<table")
+    assert f'hx-get="{REREAD_URL}"' in plain[plain.index(_REREAD) :]
+    assert plain.index('data-pf-ag="filters"') < plain.index("<table") < plain.index(_REREAD)
     assert 'data-pf-ag="off"' not in plain
 
     address = f"{SECTION_URL}?state=at-work&case={scene['members_case']}&mine=1"
     narrowed = (await client.get(address)).text
     assert _ROW.findall(narrowed) == ["running", "queued"]
-    again = narrowed[narrowed.index(_REREAD) :].split("></div>")[0]
+    again = narrowed[narrowed.index(_REREAD) :].split("></tbody>")[0]
+    address = address.replace(SECTION_URL, REREAD_URL)
     assert f'hx-get="{address.replace("&", "&amp;")}"' in again
 
     # What the element asks for is the list it stands in.
@@ -994,4 +1033,55 @@ async def test_as12_a_case_without_a_job_in_an_edited_address_lists_everything(
         assert _ROW.findall(body) == ["running", "queued"]
         assert '<option value="" selected>All cases</option>' in body
         assert str(case) not in body
-        assert f'hx-get="{SECTION_URL}?state=at-work"' in body[body.index(_REREAD) :]
+        assert f'hx-get="{REREAD_URL}?state=at-work"' in body[body.index(_REREAD) :]
+
+
+# ---------------------------------------------------------------------------
+# AS-13: the address of the re-read
+# ---------------------------------------------------------------------------
+
+
+def _dependencies_of(function: str) -> set[str]:
+    """Every name inside a ``Depends(…)`` among the defaults of a route of the Section."""
+    source = (Path(__file__).resolve().parents[2] / "web/routes/agents.py").read_text("utf-8")
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == function:
+            return {
+                call.args[0].id
+                for call in node.args.defaults
+                if isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Name)
+                and call.func.id == "Depends"
+                and isinstance(call.args[0], ast.Name)
+            }
+    raise AssertionError(f"no route {function}")
+
+
+def test_as13_the_re_read_depends_on_nothing_that_resets_the_idle_timer() -> None:
+    # ADR-0148 §2. ``get_authenticated_user`` reaches ``require_session`` too.
+    assert _dependencies_of("agents_section_again") == {"require_session_without_touch"}
+    assert _dependencies_of("agents_section") == {"require_session", "get_authenticated_user"}
+
+
+@pytest.mark.parametrize("role", ["owner", "member", "auditor"])
+async def test_as13_the_re_read_answers_with_the_list_a_person_gets(
+    web_client_factory: Any, seeded_users: dict[str, UUID], role: str
+) -> None:
+    client, app = await web_client_factory(role)
+    scene = await _scene(app.state.engine, seeded_users)
+
+    for query in ("", f"?state=at-work&case={scene['members_case']}", "?shown=40"):
+        asked = await client.get(SECTION_URL + query)
+        again = await client.get(REREAD_URL + query)
+        assert again.status_code == 200
+        assert again.text == asked.text
+    assert _ROW.findall(again.text) == ["running", "queued", "failed"]
+
+
+async def test_as13_the_re_read_needs_a_session(web_client_factory: Any) -> None:
+    client, _ = await web_client_factory("member")
+    client.cookies.clear()
+
+    response = await client.get(REREAD_URL, headers={"HX-Request": "true"})
+    assert response.status_code == 401
+    assert response.headers.get("HX-Redirect") == "/login"

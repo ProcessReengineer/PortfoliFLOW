@@ -51,6 +51,7 @@ _POLL_ROUTE = "/__test__/a-background-poll"
 
 # The routes a page calls by itself, every 15 seconds (ADR-0148 §2).
 _POLLS: dict[str, str] = {
+    "web/routes/agents.py": "agents_section_again",
     "web/routes/market_data.py": "poll_refresh",
     "web/routes/overview.py": "poll_overview_refresh",
     "web/routes/watch_desk.py": "poll_briefing",

@@ -25,10 +25,16 @@ filters.
   above its list and offers no filter, so none is read. The switch governs
   starts only: a job accepted before is still listed under "At work" and is
   read again like any other.
-* **Reading again** (D-AG-M-8). While a job is queued or running the list
+* **Reading again** (D-AG-M-8). While a job is queued or running the table
   asks for itself again every :data:`REREAD_SECONDS`, as long as the Section
-  is shown, and moves the stamp; the filter bar is left as the person holds
-  it. A list without a job at work is not read again.
+  is shown, and moves the stamp; the note and the filter bar are left as
+  they stand. A list without a job at work is not read again.
+* **Two addresses, one list.** A person's requests — the first load, a
+  filter change, "Show older" — go to :data:`SECTION_URL` and reset the idle
+  timer. The request the page sends by itself goes to :data:`REREAD_URL`,
+  which leaves the timer alone (ADR-0148 §2: "A route added later that a
+  page calls on a timer takes this dependency"): a tab left open on a job
+  at work does not keep its session alive.
 * **The Section reads the database and needs no runner.** The limits a
   waiting job's reason is written with are the runner's, or where the
   process has none, the same two settings the runner is built from.
@@ -46,12 +52,12 @@ from typing import Final, cast
 from urllib.parse import urlencode
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
 from core.repositories._session import tenant_context
-from core.repositories.user_repository import UserDTO
+from core.repositories.user_repository import UserDTO, UserRepository
 from services.agents.admission import AdmissionLimits
 from services.agents.store import read_job_list
 from services.agents.surface import (
@@ -64,7 +70,7 @@ from services.agents.surface import (
 from services.agents.switch import agents_enabled_for_tenant
 from services.auth.session import SessionDTO
 from services.investments.credential_resolver import CredentialResolver
-from web.auth import require_session
+from web.auth import require_session, require_session_without_touch
 from web.permissions import get_authenticated_user
 from web.settings import WebSettings
 
@@ -72,6 +78,10 @@ router = APIRouter()
 
 SECTION_URL: Final = "/api/agents/section"
 """The address of the list: the lazy shell's, the filter form's and "Show older"'s."""
+
+REREAD_URL: Final = "/api/agents/section/again"
+"""The address the table reads itself again at. The same list, asked for by
+the page and not by a person: it leaves the idle timer alone (ADR-0148 §2)."""
 
 ENDED_PAGES_MAX: Final = 25
 """How many pages of ended jobs one list shows at most. Beyond it "Show
@@ -103,7 +113,7 @@ class ListFilters:
         """The case filter as an id, or ``None``."""
         return UUID(self.case) if self.case else None
 
-    def _href(self, shown: int) -> str:
+    def _href(self, base: str, shown: int) -> str:
         query: dict[str, str] = {}
         if self.state:
             query["state"] = self.state
@@ -113,15 +123,15 @@ class ListFilters:
             query["mine"] = "1"
         if shown != ENDED_PAGE:
             query["shown"] = str(shown)
-        return f"{SECTION_URL}?{urlencode(query)}" if query else SECTION_URL
+        return f"{base}?{urlencode(query)}" if query else base
 
     def older_href(self) -> str:
         """The address of the same list with one more page of ended jobs."""
-        return self._href(self.shown + ENDED_PAGE)
+        return self._href(SECTION_URL, self.shown + ENDED_PAGE)
 
     def reread_href(self) -> str:
-        """The address of this very list, for reading it again."""
-        return self._href(self.shown)
+        """The address this very list is read again at, by the page itself."""
+        return self._href(REREAD_URL, self.shown)
 
     def unnarrowed(self) -> ListFilters:
         """The same number of ended jobs with nothing filtered."""
@@ -178,24 +188,35 @@ def _limits(request: Request) -> AdmissionLimits:
     )
 
 
-@router.get(SECTION_URL, response_class=HTMLResponse)
-async def agents_section(
-    request: Request,
-    state: str = "",
-    case: str = "",
-    mine: str = "",
-    shown: str = "",
-    session: SessionDTO = Depends(require_session),
-    user: UserDTO = Depends(get_authenticated_user),
-) -> HTMLResponse:
-    """The Section's list, with its stamp out of band (ADR-0152 §10.1, §10.5).
+async def _reader(request: Request, session: SessionDTO) -> UserDTO:
+    """The person behind a session, read without a touch of the idle timer.
 
-    One table in two groups — the jobs at work, then the ended ones — or the
-    Section's empty state where the tenant has no job; above it the note of
-    agents that are off. The response replaces the lazy shell on the first
-    load and the list itself after a filter change or "Show older"; a list
-    that reads itself again takes its table from it.
+    What :func:`web.permissions.get_authenticated_user` does for a person's
+    request, for the request a page sends by itself: that dependency reaches
+    ``require_session`` and would reset the timer.
+
+    Raises:
+        HTTPException(401): If the session's user is gone or was deactivated.
     """
+    engine = request.app.state.engine
+    async with tenant_context(engine, session.tenant_id, user_id=session.user_id) as db:
+        user = await UserRepository(db).get_by_id(session.user_id)
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="user not active")
+    return user
+
+
+async def _list_response(
+    request: Request,
+    session: SessionDTO,
+    user: UserDTO,
+    *,
+    state: str,
+    case: str,
+    mine: str,
+    shown: str,
+) -> HTMLResponse:
+    """Read the list for one reader and render it, with its stamp out of band."""
     can_start = user.has_role("owner", "member")
     is_owner = user.has_role("owner")
     filters = parse_filters(state=state, case=case, mine=mine, shown=shown, can_start=can_start)
@@ -249,12 +270,58 @@ async def agents_section(
     )
 
 
+@router.get(SECTION_URL, response_class=HTMLResponse)
+async def agents_section(
+    request: Request,
+    state: str = "",
+    case: str = "",
+    mine: str = "",
+    shown: str = "",
+    session: SessionDTO = Depends(require_session),
+    user: UserDTO = Depends(get_authenticated_user),
+) -> HTMLResponse:
+    """The Section's list, as a person asks for it (ADR-0152 §10.1, §10.5).
+
+    One table in two groups — the jobs at work, then the ended ones — or the
+    Section's empty state where the tenant has no job; above it the note of
+    agents that are off. The response replaces the lazy shell on the first
+    load and the list itself after a filter change or "Show older".
+    """
+    return await _list_response(
+        request, session, user, state=state, case=case, mine=mine, shown=shown
+    )
+
+
+@router.get(REREAD_URL, response_class=HTMLResponse)
+async def agents_section_again(
+    request: Request,
+    state: str = "",
+    case: str = "",
+    mine: str = "",
+    shown: str = "",
+    session: SessionDTO = Depends(require_session_without_touch),
+) -> HTMLResponse:
+    """The same list, as the page asks for it by itself (D-AG-M-8).
+
+    The table of a list with a job at work takes its next self from this
+    answer. Nobody acted, so the idle timer is left alone (ADR-0148 §2):
+    the session is resolved without a touch and the person is read here,
+    not through a dependency that touches.
+    """
+    user = await _reader(request, session)
+    return await _list_response(
+        request, session, user, state=state, case=case, mine=mine, shown=shown
+    )
+
+
 __all__ = [
     "ENDED_PAGES_MAX",
     "REREAD_SECONDS",
+    "REREAD_URL",
     "SECTION_URL",
     "ListFilters",
     "agents_section",
+    "agents_section_again",
     "parse_filters",
     "router",
 ]

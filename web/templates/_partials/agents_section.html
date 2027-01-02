@@ -12,16 +12,18 @@
    While agents are off (D-AG-M-9) the note stands above the list and no
    filter is offered; a job accepted before is still listed under "At work".
 
-   While a job is at work the list reads itself again (D-AG-M-8): the last
-   element of [data-pf-ag=list] asks for this very list every
-   reread_seconds and takes that element from the answer, so the rows, the
-   note and the stamp move and the filter bar stays as the person holds it.
-   Its trigger is filtered on the Section being shown — shell.js hides a
-   Section with the hidden attribute — and must give true or false. A list
-   without a job at work has no such element and is not read again. The
-   three requests of the list are kept apart on the root (hx-sync): a
-   filter change or "Show older" replaces a re-read under way, and a
-   re-read is dropped while one of them is.
+   While a job is at work the table reads itself again (D-AG-M-8): its
+   second, empty tbody asks every reread_seconds for this very list at the
+   address that leaves the idle timer alone (ADR-0148 §2), and the table
+   takes its next self from the answer. So the rows and the stamp move; the
+   note, the filter bar and the box the table scrolls in stay as they are.
+   What can hold the focus inside the table carries an id, so htmx gives
+   the focus back after a re-read. The trigger is filtered on the Section
+   being shown — shell.js hides a Section with the hidden attribute — and
+   must give true or false. A list without a job at work has no such tbody
+   and is not read again. The three requests of the list are kept apart on
+   the root (hx-sync): a filter change or "Show older" replaces a re-read
+   under way, and a re-read is dropped while one of them is.
 
    Everything a person or a model wrote — the ask, a step's title, a reason,
    a case's title, a name — is escaped by autoescape and nothing else
@@ -66,7 +68,6 @@
 </form>
 {% endif %}
 
-<div data-pf-ag="list">
 {% if off %}{% include "_partials/agents_off_note.html" %}{% endif %}
 <div class="pf-scroll-x"><table class="pf-table" data-pf-ag="table">
     <thead><tr><th>Ask</th><th>Case</th><th>Asked by</th><th>Since</th><th>State</th><th>Step</th><th><span class="pf-sr">Actions</span></th></tr></thead>
@@ -80,21 +81,20 @@
             <tr class="pf-table__group"><td colspan="7">Ended <span class="pf-table__group-note">— newest first</span></td></tr>
             {% for row in jobs.ended %}{% include "_partials/agents_row.html" %}{% endfor %}
             {% if older_href %}
-                <tr class="pf-table__older" data-pf-ag="older"><td colspan="7"><button type="button" class="pf-btn pf-btn--quiet" hx-get="{{ older_href }}" hx-target="closest [data-pf-ag='root']" hx-swap="outerHTML" hx-sync="closest [data-pf-ag='root']:replace">Show older</button></td></tr>
+                <tr class="pf-table__older" data-pf-ag="older"><td colspan="7"><button type="button" class="pf-btn pf-btn--quiet" id="agents-older" hx-get="{{ older_href }}" hx-target="closest [data-pf-ag='root']" hx-swap="outerHTML" hx-sync="closest [data-pf-ag='root']:replace">Show older</button></td></tr>
             {% endif %}
         {% endif %}
     </tbody>
+    {% if jobs.running or jobs.queued %}
+    <tbody data-pf-ag="reread" hidden
+           hx-get="{{ reread_href }}"
+           hx-trigger="every {{ reread_seconds }}s [!document.querySelector('[data-pf-section=agents]').hidden]"
+           hx-target="closest table"
+           hx-select="[data-pf-ag='table']"
+           hx-swap="outerHTML"
+           hx-sync="closest [data-pf-ag='root']:drop"></tbody>
+    {% endif %}
 </table></div>
-{% if jobs.running or jobs.queued %}
-<div data-pf-ag="reread" hidden
-     hx-get="{{ reread_href }}"
-     hx-trigger="every {{ reread_seconds }}s [!document.querySelector('[data-pf-section=agents]').hidden]"
-     hx-target="closest [data-pf-ag='list']"
-     hx-select="[data-pf-ag='list']"
-     hx-swap="outerHTML"
-     hx-sync="closest [data-pf-ag='root']:drop"></div>
-{% endif %}
-</div>
 {% endif %}
 </div>
 <span class="pf-view__asof" id="agents-asof" hx-swap-oob="outerHTML">As of {{ as_of }} UTC</span>

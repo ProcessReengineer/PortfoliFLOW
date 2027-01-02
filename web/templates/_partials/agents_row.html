@@ -1,8 +1,10 @@
 {# One row of the Agents list (M-AG-1 r1, lines 8582-8590 and 8703). The ask
-   is text until the record's page exists; the act cell is empty until Stop. #}
+   is text until the record's page exists; the act cell is empty until Stop.
+   A link or a button in a row carries an id: the table reads itself again
+   while a job is at work, and htmx gives the focus back to an id only. #}
 <tr class="pf-table__row" data-pf-ag="row" data-pf-ag-state="{{ row.state }}">
     <td>{{ row.ask }}</td>
-    <td>{% if row.case_number is not none %}<a class="pf-table__link" href="/cases/{{ row.case_id }}">{{ row.case_badge }}</a><span class="pf-table__sub">{{ row.case_title }}</span>{% endif %}</td>
+    <td>{% if row.case_number is not none %}<a class="pf-table__link" id="agents-case-{{ row.job_id }}" href="/cases/{{ row.case_id }}">{{ row.case_badge }}</a><span class="pf-table__sub">{{ row.case_title }}</span>{% endif %}</td>
     <td data-pf-ag="who">{{ row.requester or "" }}{% if row.requester_is_reader %}<span class="pf-self">you</span>{% endif %}</td>
     <td data-pf-ag="when">{{ row.since }}{% if row.since_sub %}<span class="pf-table__sub">{{ row.since_sub }}</span>{% endif %}</td>
     <td><span class="pf-state pf-state--{{ row.state }}">{{ row.state_word }}</span></td>
